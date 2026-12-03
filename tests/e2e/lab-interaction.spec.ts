@@ -1,3 +1,4 @@
+import {showCADPanel} from './helpers/cad-panels';
 import {test,expect} from "@playwright/test";
 
 test("a circuit learner can disconnect one mistaken wire without resetting code",async({page})=>{
@@ -44,17 +45,17 @@ test("robot obstacles can be selected and keyboard-moved without overlaps",async
 test("CAD nudge is reversible and persists across reload",async({page})=>{
  await page.goto("/3d-lab#robot-cad");
  const cad=page.locator("#robot-cad");
- await cad.getByRole("button",{name:"Add Arduino Uno",exact:true}).click();
- await cad.getByLabel("CAD display units").selectOption("cm");
+ await showCADPanel(cad,'components');await cad.getByRole("button",{name:"Add Arduino Uno",exact:true}).click();
+ await showCADPanel(cad,'inspect');await cad.getByLabel("CAD display units").selectOption("cm");
  const field=cad.getByLabel("X offset (cm)",{exact:true});
- await cad.getByRole("button",{name:"Nudge X plus 0.5 cm"}).click();
+ await showCADPanel(cad,'inspect');await cad.getByRole("button",{name:"Nudge X plus 0.5 cm"}).click();
  await expect(field).toHaveValue("0.5");
  await cad.getByRole("button",{name:"Undo CAD edit"}).click();
  await expect(field).toHaveValue("0");
- await cad.getByRole("button",{name:"Nudge X minus 0.5 cm"}).click();
+ await showCADPanel(cad,'inspect');await cad.getByRole("button",{name:"Nudge X minus 0.5 cm"}).click();
  await expect(field).toHaveValue("-0.5");
  await page.reload();
  await page.getByRole("tab",{name:/CAD Workspace/}).click();
- await cad.getByLabel("CAD display units").selectOption("cm");
+ await showCADPanel(cad,'inspect');await cad.getByLabel("CAD display units").selectOption("cm");
  await expect(field).toHaveValue("-0.5");
 });

@@ -6,7 +6,7 @@ The `/3d-lab#robot-cad` section adds a mechanical assembly editor separate from 
 
 - Select a model from the assembly tree or click its mesh in the 3D scene.
 - Move it with X/Y/Z translation handles; rotate with the rotation gizmo.
-- Enter position offsets in centimetres and rotations in degrees.
+- Enter position offsets in millimetres (default) or centimetres; rotations are in degrees. Saved coordinates remain in centimetres.
 - Optional 0.5 cm translation and 15-degree rotation snapping.
 - Top, front, side and perspective camera positions; orbit and zoom.
 - Snap to reference mount restores the model's default mounting pose. It does not find physical mounting holes or validate fasteners.
@@ -44,7 +44,7 @@ The first precision-editing milestone is implemented in the existing workspace:
 
 - **Display units** defaults to millimetres, with a centimetre option. Position values convert only at the UI boundary; saved coordinates, model geometry and v1/v2 backups remain in centimetres. Position limits remain ±360 cm (±3600 mm); rotations remain ±360°. Rendered bounds are labelled in mm.
 - **Move step** offers 1, 2, 5 and 10 mm; **Rotation step** offers 1, 5, 15, 45 and 90 degrees. These control the actual Three.js translation/rotation gizmo snapping. Numeric fields use these step sizes; nudges and batch translations use the move step even when gizmo snapping is off. The visual reference grid remains 10 mm, independent of the selected snapping interval.
-- **Assembly & precision tools** jumps to the assembly tree in the left panel. Clicking a name selects the active inspector/gizmo component. Checkboxes form a separate batch selection, with Select all/Clear controls. Batch selection clears on assembly edits, imports, reloads and undo/redo to avoid stale index selections. It is not a persistent group or a multi-object gizmo.
+- **Assembly (count)** opens the assembly tree in the left panel. Clicking a name selects the active inspector/gizmo component. Checkboxes form a separate batch selection, with Select all/Clear controls. Batch selection clears on assembly edits, imports, reloads and undo/redo to avoid stale index selections. It is not a persistent group or a multi-object gizmo.
 - **Duplicate selected parts** clones library instances with a +10 mm X/Z offset, retains rotations/visibility, creates unlocked copies outside saved groups, and copies only wires with both ends selected. External wires are not copied. Legacy template groups cannot be duplicated. Part/wire/coordinate limits are validated before committing any changes.
 - **Move selection** translates checked components together. **Align X/Y/Z origins** matches checked components to the active component's model origin along one axis. Include the active component in the checkbox selection. Legacy reference mounting offsets are included. Alignment does not match faces, shafts or mounting holes.
 - **Measure between model origins** reports Euclidean distance and signed X/Y/Z differences in mm, from the active component to the selected destination. It works without WebGL, includes legacy reference mounts and does not measure surfaces or minimum clearance.
@@ -61,8 +61,8 @@ The next assembly milestone adds persistent flat groups and geometry locks to v1
 ### Using groups
 
 1. Tick at least two components in the assembly tree.
-2. In **Saved groups & locks**, enter a name and choose **Group selected parts**.
-3. **Select group: …** checks those members and makes the first member active. Use the existing batch movement/alignment tools to edit them together.
+2. Open **Groups** under the assembly tree, enter a name and choose **Group selected parts**.
+3. **Select group: …** checks those members and makes the first member active. Switch to **Transform** to move or align them together.
 4. Rename the group with **Save name**, or **Ungroup** to remove its membership without deleting components, locks or wires.
 
 Groups have unique, trimmed names of 1–60 characters and unique IDs; at most 50 groups are accepted. Each component belongs to at most one group. Regrouping transfers selected members out of previous groups and removes emptied groups. Version-2 part removal reindexes group members alongside wire endpoints; singleton groups remain valid. Duplicating parts does not duplicate group membership, and duplicates start unlocked. Groups are selection sets, not mechanical joints, nested assemblies or a shared rotation pivot.
@@ -90,3 +90,27 @@ Batch-selected rows are highlighted, and visible checked models receive blue bou
 5. Authenticated cloud project storage/versioning, followed by dimensioned drawing/BOM exports and suitable manufacturing formats.
 
 These remain separate phases; origin measurements and illustrative kit models do not make this an AutoCAD-equivalent or a manufacturing-certified CAD system.
+
+
+## Compact application layout — December 2026
+
+The CAD workspace is a bounded application frame rather than a long page of expanded forms. `/3d-lab#robot-cad` and `#cad` open it in the full workspace automatically; **Back to lab page** (or Escape outside a menu) returns to the surrounding lab. The embedded editor is also height-bounded.
+
+- **Project setup** contains the robot template, LED example, circuit-project selector and empty-circuit action. It closes after an action, outside click or Escape. Replacement projects remain undoable.
+- **New / Undo / Redo / Save / Open / Export / Import assembly** stay in the top command bar. Save/Open retain the existing manual snapshot slot. Device autosave, the file format and project limits are unchanged. Failed/corrupt storage is reported in the visible status bar; original corrupt data is not silently replaced.
+- The left browser switches between **Components** and **Assembly (count)**. The component catalogue scrolls independently; the assembly tree and its **Transform / Groups / Measure** tools have their own bounded regions.
+- The canvas takes the central column. View presets and Wire mode stay above it; Check, Run preview and Stop remain immediately below it, in view without scrolling the page. WebGL is still opt-in and numeric editing works without it.
+- The right inspector switches between **Inspect / Wiring / Test & code**. Position/rotation fields, units, snapping, locks and fit checks are under Inspect. Terminal selection and cable lists are under Wiring. Supported preview instructions, test-button/audio controls and sketch editing/downloads are under Test & code. Turning on Wire mode reveals Wiring automatically.
+- On phones, the canvas stays above a single switchable bottom panel (**Components & assembly / Inspector & testing**), instead of stacking all three desktop columns. Narrow toolbars scroll horizontally. The tree's part-name and lock buttons stay within each row.
+- Panel tabs support Left/Right/Home/End keys, selected-state semantics and a single tab stop per strip. Panels remain mounted when hidden, so tab changes do not clear a pending wire, group draft, selection or assembly. Native disclosure summaries participate in the full-workspace focus trap.
+
+### Deployment/version distinction
+
+The public `stembuild.vercel.app` deployment was checked during this change. Vercel reports production commit `a3aba8ed320f04af1547f32f70d3fe7098ddb721` (CLI source), not this branch's base `2f758728288d268712b6dd2df3c3f044a334c140`. That explains why surrounding headings and features differ between production and this preview. This change is scoped to CAD and its workspace navigation/tests; it does not copy production-only source, promote a deployment, change a domain, or alter the database schema. Reconcile production's source before any later production promotion.
+
+### Layout verification
+
+Browser coverage checks the bounded frame at 1366×768, 1024×768, 390×844 and 320×640; tab/menu keyboard controls; readable, non-overflowing tree rows; corrupt-save warnings; and the retained CAD workflows. Existing software-WebGL checks still exercise actual transforms, gizmo locking, all 40 models, terminal dragging and the alarm-model click, alongside save/import/export, groups, precision, undo/redo and circuit-preview lifecycle coverage. These are desktop Chromium/software-rendering checks, not real-phone performance measurements.
+
+
+Final checks: **148 unit tests and 29 targeted CAD/browser checks pass**, together with TypeScript, lint (four existing image warnings) and a 124-page Next.js production build. The local build used a placeholder database URL and a schema-engine-path override to avoid the sandbox-blocked Prisma binary download; it did not run migrations or validate a live database connection. Preview deployment uses the project's existing deployment pipeline and environment.

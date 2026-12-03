@@ -52,7 +52,7 @@ export function LabModeSelector() {
   useEffect(() => {
     const followHash = () => {
       const destination = modeFromHash(window.location.hash);
-      if (destination) setMode(destination);
+      if (destination) { setMode(destination); if(destination === "cad") setFocused(true); }
     };
     followHash();
     window.addEventListener("hashchange", followHash);
@@ -91,7 +91,7 @@ export function LabModeSelector() {
       if (!focused) return;
       if (event.key === "Escape") { event.preventDefault(); setFocused(false); tabs.current[mode]?.focus(); }
       if (event.key === "Tab") {
-        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button,select,input,textarea,a[href],[tabindex="0"]')).filter(node => node.getClientRects().length && !node.hasAttribute('disabled') && node.tabIndex >= 0);
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button,select,input,textarea,summary,a[href],[tabindex="0"]')).filter(node => node.getClientRects().length && !node.hasAttribute('disabled') && node.tabIndex >= 0);
         const first = controls[0], last = controls.at(-1);
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }

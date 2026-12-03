@@ -1,3 +1,4 @@
+import {showCADPanel} from './helpers/cad-panels';
 import { expect, test } from "@playwright/test";
 
 test("home highlights the 3D Lab and it opens in low-data Circuit Builder mode", async ({ page }) => {
@@ -40,9 +41,9 @@ test("switching workspace retains circuit assembly and preserves robotics and CA
   const cad = page.locator("#robot-cad");
   await expect(cad).toBeVisible();
   // CAD now opens on an empty worktable; add a component before editing coordinates.
-  await cad.getByRole("button", { name: "Add Arduino Uno", exact: true }).click();
- await cad.getByLabel("CAD display units").selectOption("cm");
-  await cad.getByLabel("X offset (cm)", { exact: true }).fill("4");
+  await showCADPanel(cad,'components');await cad.getByRole("button", { name: "Add Arduino Uno", exact: true }).click();
+ await showCADPanel(cad,'inspect');await cad.getByLabel("CAD display units").selectOption("cm");
+  await showCADPanel(cad,'inspect');await cad.getByLabel("X offset (cm)", { exact: true }).fill("4");
 
   await page.getByRole("tab", { name: /Circuit Builder/ }).click();
   await expect(page.getByRole("button", { name: "Run blink preview" })).toBeEnabled();

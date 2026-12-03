@@ -8,11 +8,11 @@ type Props={assembly:CADAssembly;ids:number[];onSelectGroup:(ids:number[])=>void
 export function CADGroupTools({assembly,ids,onSelectGroup,onEdit}:Props){
  const [name,setName]=useState('');
  return <details className="cad-group-tools" open><summary>Saved groups &amp; locks</summary>
-  <p>Groups save with the project. Select a group to tick its parts for precision tools. Each part belongs to one group.</p>
+  <p>Save a selection as a named group.</p>
   <label>New group name<input value={name} maxLength={60} placeholder="e.g. Sensor assembly" onChange={e=>setName(e.target.value)}/></label>
   <button className="btn" disabled={ids.length<2||!name.trim()} onClick={()=>onEdit(()=>createCADGroup(assembly,ids,name,crypto.randomUUID()))}>Group selected parts</button>
   <div className="inline"><button className="btn" disabled={!ids.length||ids.every(i=>assembly.parts[i].locked)} onClick={()=>onEdit(()=>lockCADParts(assembly,ids,true))}>Lock selection</button><button className="btn" disabled={!ids.some(i=>assembly.parts[i].locked)} onClick={()=>onEdit(()=>lockCADParts(assembly,ids,false))}>Unlock selection</button></div>
-  <p>Locks protect positions, rotations and removal—not wiring or visibility. Undo, import, project replacement and explicit unlocks can change locked parts.</p>
+  <details className="cad-help"><summary>About groups &amp; locks</summary><p>Each part belongs to one group. Locks protect geometry and removal, not wiring or visibility. Undo and project replacement can restore different geometry.</p></details>
   {!assembly.groups?.length?<p>No saved groups yet. Tick two or more parts above to create one.</p>:<ul className="cad-group-list">{assembly.groups.map(group=><GroupRow key={`${group.id}:${group.name}`} assembly={assembly} group={group} onSelect={()=>onSelectGroup(group.parts)} onEdit={onEdit}/>)}</ul>}
  </details>;
 }
