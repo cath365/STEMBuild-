@@ -23,3 +23,25 @@
 .lab-focus .cad-project-details{max-height:75px;overflow:auto;flex-shrink:0}.lab-focus .cad-test{background:var(--surface)}
 @media(max-width:1100px){.cad-workspace-layout{grid-template-columns:180px minmax(0,1fr) 280px}.cad-stage-panel,.cad-library-panel,.cad-wiring-panel{padding:8px}}
 @media(max-width:760px){.cad-workspace-layout{display:flex;flex-direction:column}.lab-focus .cad-workspace-layout{overflow:auto}.cad-library-panel .cad-library{max-height:160px;grid-template-columns:repeat(4,minmax(0,1fr))}.cad-stage-panel .robot-cad-canvas,.lab-focus .cad-stage-panel .robot-cad-canvas{height:340px;min-height:340px;flex:none}.lab-focus .cad-stage-panel{overflow:visible;flex-shrink:0}.cad-properties{max-height:180px}.cad-wiring-panel{overflow:visible}.lab-focus .cad-wiring-panel{overflow:visible;flex-shrink:0}.lab-focus .cad-test{position:static}}
+
+/* Precision editing stays usable without WebGL and on narrow screens. */
+.cad-precision-toolbar{display:flex;flex-wrap:wrap;gap:8px;padding:8px 0;border-top:1px solid var(--border);flex-shrink:0}
+.cad-precision-toolbar label{flex:1;min-width:95px;font-size:11px}
+.cad-precision-toolbar select,.cad-measure-tools select{display:block;width:100%;min-width:0;padding:6px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text)}
+.cad-assembly-tree{max-height:220px;overflow:auto;margin:8px 0}
+.cad-tree-row{display:flex;gap:5px;align-items:center;padding:3px 0}
+.cad-tree-row>input{width:16px;height:16px;flex-shrink:0}
+.cad-tree-row .btn{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere}
+.cad-tree-row .btn[aria-pressed=true]{border-color:var(--logo-action);background:var(--surface-2)}
+.cad-tree-row small{display:block;font-size:10px;font-weight:400}
+.cad-batch-tools,.cad-measure-tools{border-top:1px solid var(--border);margin-top:8px;padding-top:8px;font-size:11px}
+.cad-precision-tools summary{font-size:12px;font-weight:700;cursor:pointer;padding-bottom:8px}
+.cad-precision-tools output{display:block;font-family:monospace;margin-top:8px;line-height:1.6}
+
+.cad-group-tools{border-top:1px solid var(--border);margin-top:8px;padding-top:8px;font-size:11px}
+.cad-group-tools label{display:block;font-size:11px}.cad-group-tools input{min-width:0;max-width:100%;margin:4px 0}
+.cad-group-list{list-style:none;padding:0;margin:8px 0}.cad-group-list>li{border:1px solid var(--border);border-radius:4px;padding:8px;margin:8px 0;background:var(--surface-2)}
+.cad-select-group{width:100%;text-align:left;overflow-wrap:anywhere}.cad-group-tools .inline{flex-wrap:wrap}
+.cad-tree-row .cad-part-lock{flex:0 0 auto;font-size:10px;padding:5px}
+.cad-tree-row[data-batch-selected=true]{background:var(--surface-2);box-shadow:inset 3px 0 var(--logo-action);border-radius:4px;padding-left:5px}
+.cad-lock-notice{border-left:3px solid var(--logo-action);padding:6px 8px;background:var(--surface-2);font-size:11px}

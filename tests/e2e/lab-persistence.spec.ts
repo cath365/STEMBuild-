@@ -41,12 +41,14 @@ test("CAD autosave survives reload without overwriting manual Save/Load slot",as
  await page.getByRole("tab",{name:/CAD Workspace/}).click();
  const cad=page.locator("#robot-cad");
  await cad.getByRole("button",{name:"Add Arduino Uno",exact:true}).click();
+ await cad.getByLabel("CAD display units").selectOption("cm");
  const offset=cad.getByLabel("X offset (cm)",{exact:true});
  await offset.fill("4");
  await cad.getByRole("button",{name:"Save assembly",exact:true}).click();
  await offset.fill("9");
  await page.reload();
  await page.getByRole("tab",{name:/CAD Workspace/}).click();
+ await cad.getByLabel("CAD display units").selectOption("cm");
  await expect(offset).toHaveValue("9");
  await cad.getByRole("button",{name:"Load assembly",exact:true}).click();
  await expect(offset).toHaveValue("4");

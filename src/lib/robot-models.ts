@@ -1,3 +1,4 @@
+import {robotMountOrigins} from './cad-precision';
 // Dimensions are centimetres. Uno PCB footprint follows Arduino's published
 // 68.6 x 53.4 mm specification. Other models represent generic kit hardware.
 export function createRobotModels(T:any,car:any){
@@ -28,5 +29,7 @@ export function createRobotModels(T:any,car:any){
  cylinder(wheels,1.1,1.1,0xb8c1ca,0,1.2,-9);box(wheels,2,.25,2,0x8b9aaa,0,3.2,-9);
  const motors=new T.Group();car.add(motors);
  for(const x of [-7,7]){box(motors,2.2,2.1,5.5,0xe9bd35,x,3.3,0);cylinder(motors,.85,2.7,0xc1c8cf,x,3.3,-3.7,'z');cylinder(motors,.3,3,0xd4dde5,x,3.3,0,'x');for(const dx of [-.5,.5])box(motors,.12,.12,.55,0xc1a56b,x+dx,3.3,-5.25);}
- return [chassis,uno,driver,battery,sensor,wheels,motors];
+ const models=[chassis,uno,driver,battery,sensor,wheels,motors];
+ models.forEach((model,i)=>model.position.set(...robotMountOrigins[i]));
+ return models;
 }

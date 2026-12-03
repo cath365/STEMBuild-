@@ -37,3 +37,56 @@ An assembly supports 100 total parts and 300 wires to bound import size and rend
 Fresh CAD sessions now start with an empty version-2 assembly. New empty project clears the current table as an undoable edit; Load robot template explicitly adds the legacy seven-part version-1 preset. Existing autosaves and manual backups still restore without being discarded. Version-2 projects can remove individual components; incident wires are removed and remaining endpoints reindexed. Both versions retain import/export and device saving.
 
 Check circuit / Run circuit preview support only one visible Arduino Uno, one red LED and one 330 Ω resistor with direct-terminal series wiring on D8. Connections, LED polarity, component bypass, power-to-ground shorts and starter sketch compatibility are checked. Numeric delay changes affect the blink and the 3D LED glows when enabled. Edits, Stop, and leaving the CAD workspace stop the preview. No arbitrary code, breadboard bus topology, analogue electrical solver, or free-form robot physics is provided by this CAD test. Other parts remain design-only; the dedicated builders retain their supported simulations.
+
+## Precision workspace — December 2026
+
+The first precision-editing milestone is implemented in the existing workspace:
+
+- **Display units** defaults to millimetres, with a centimetre option. Position values convert only at the UI boundary; saved coordinates, model geometry and v1/v2 backups remain in centimetres. Position limits remain ±360 cm (±3600 mm); rotations remain ±360°. Rendered bounds are labelled in mm.
+- **Move step** offers 1, 2, 5 and 10 mm; **Rotation step** offers 1, 5, 15, 45 and 90 degrees. These control the actual Three.js translation/rotation gizmo snapping. Numeric fields use these step sizes; nudges and batch translations use the move step even when gizmo snapping is off. The visual reference grid remains 10 mm, independent of the selected snapping interval.
+- **Assembly & precision tools** jumps to the assembly tree in the left panel. Clicking a name selects the active inspector/gizmo component. Checkboxes form a separate batch selection, with Select all/Clear controls. Batch selection clears on assembly edits, imports, reloads and undo/redo to avoid stale index selections. It is not a persistent group or a multi-object gizmo.
+- **Duplicate selected parts** clones library instances with a +10 mm X/Z offset, retains rotations/visibility, creates unlocked copies outside saved groups, and copies only wires with both ends selected. External wires are not copied. Legacy template groups cannot be duplicated. Part/wire/coordinate limits are validated before committing any changes.
+- **Move selection** translates checked components together. **Align X/Y/Z origins** matches checked components to the active component's model origin along one axis. Include the active component in the checkbox selection. Legacy reference mounting offsets are included. Alignment does not match faces, shafts or mounting holes.
+- **Measure between model origins** reports Euclidean distance and signed X/Y/Z differences in mm, from the active component to the selected destination. It works without WebGL, includes legacy reference mounts and does not measure surfaces or minimum clearance.
+- All geometry edits use the existing undo/redo, device autosave and circuit-preview stopping lifecycle. Units and step settings are session UI preferences, not project metadata, and reset on reload.
+
+### Validation of this milestone
+
+The production build, TypeScript checks and 141 unit tests pass, including six new precision-editing tests. Browser coverage includes mm/cm conversions, legacy mounting-origin measurements, duplication with wires, atomic batch movement, alignment, undo/redo, save/reload, circuit-preview stopping and phone-width overflow checks. Software-WebGL tests use matching local Three.js bundles to verify actual rendered transforms after mm edits, batch operations, duplication and undo; existing CAD wire dragging and alarm model-click tests are retained. Browser checks do not validate physical manufacturing tolerances or performance on real mobile hardware.
+
+## Saved groups, geometry locks and selection feedback
+
+The next assembly milestone adds persistent flat groups and geometry locks to v1/v2 assembly files using optional `groups` and per-part `locked` fields. Older files without these fields still load unchanged.
+
+### Using groups
+
+1. Tick at least two components in the assembly tree.
+2. In **Saved groups & locks**, enter a name and choose **Group selected parts**.
+3. **Select group: …** checks those members and makes the first member active. Use the existing batch movement/alignment tools to edit them together.
+4. Rename the group with **Save name**, or **Ungroup** to remove its membership without deleting components, locks or wires.
+
+Groups have unique, trimmed names of 1–60 characters and unique IDs; at most 50 groups are accepted. Each component belongs to at most one group. Regrouping transfers selected members out of previous groups and removes emptied groups. Version-2 part removal reindexes group members alongside wire endpoints; singleton groups remain valid. Duplicating parts does not duplicate group membership, and duplicates start unlocked. Groups are selection sets, not mechanical joints, nested assemblies or a shared rotation pivot.
+
+### Locking
+
+- Lock/unlock one component from its tree row or inspector, a checked selection, or all members of a saved group.
+- Locked parts reject position/rotation edits and removal in model helpers, not just the UI. Numeric fields, nudges and reference-pose reset are disabled; the real Three.js transform gizmo detaches.
+- Batch movement rejects a selection containing locked parts atomically. Alignment can use a locked active component as the fixed reference; non-reference locked parts must be unlocked in the UI.
+- Wiring, visibility, measurements, grouping and duplication remain available. Locks are editing aids, not access controls: undo/redo, explicit unlock, imports, manual load and new/example project replacement can restore different geometry.
+- Group membership, names and locks participate in undo/redo, device saves, autosaves and validated JSON import/export. These are still local projects, not cloud collaboration.
+
+Batch-selected rows are highlighted, and visible checked models receive blue bounding-box outlines in 3D. Hidden parts remain selectable but have no visible outline. Outlines are selection feedback, not collision/clearance indicators. Helpers are released when selection shrinks and when the renderer closes. Selection is tied to the history revision, so undo cannot accidentally revive stale checked indices. Camera presets now update the picking matrix immediately; clicking a model directly after changing views does not use the previous camera matrix.
+
+### Validation
+
+148 unit tests pass, including seven new group/lock cases covering malformed imports, immutable edits, lock enforcement, member reindexing and duplication. 21 targeted CAD browser checks pass with real Three.js/software WebGL, including group creation/rename, save/reload, export/import, lock undo/redo, invalid-import retention, phone-width layout, 3D selection outlines, gizmo detachment and existing circuit/wiring workflows. These do not establish real-device mobile performance or manufacturing accuracy.
+
+### Remaining roadmap
+
+1. Multi-object rotation gizmos and shared pivots (groups, locks and batch-selection feedback are now implemented).
+2. 2D sketch entities, dimension constraints and a reviewed geometry-kernel prototype for extrusion/cuts.
+3. Surface/hole mating, joints and clearance calculations on validated mechanical models.
+4. Shared schematic/CAD electrical data and broader supported firmware/simulation adapters.
+5. Authenticated cloud project storage/versioning, followed by dimensioned drawing/BOM exports and suitable manufacturing formats.
+
+These remain separate phases; origin measurements and illustrative kit models do not make this an AutoCAD-equivalent or a manufacturing-certified CAD system.

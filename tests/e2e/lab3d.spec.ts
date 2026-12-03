@@ -164,7 +164,7 @@ test('CAD workspace edits real 3D parts, undo/redo and device save restore assem
  }
  await page.goto('/3d-lab');await page.getByRole('tab',{name:/CAD Workspace/}).click();const cad=page.locator('#robot-cad');
  if(process.env.TEST_THREE_BUNDLES){await cad.getByRole('button',{name:'Launch CAD workspace',exact:true}).click();await expect(cad).toContainText('3D assembly ready.');}
- await cad.getByRole('button',{name:'Load robot template',exact:true}).click();const x=cad.getByLabel('X offset (cm)',{exact:true});await x.fill('4');
+ await cad.getByRole('button',{name:'Load robot template',exact:true}).click();await cad.getByLabel('CAD display units').selectOption('cm');const x=cad.getByLabel('X offset (cm)',{exact:true});await x.fill('4');
  if(process.env.TEST_THREE_BUNDLES){await expect(cad.locator('canvas')).toHaveAttribute('data-cad-offset','[4,0,0]');await expect(cad.locator('canvas')).toHaveAttribute('data-cad-position','[4,7.5,-4]');}
  await cad.getByRole('button',{name:'Undo CAD edit',exact:true}).click();await expect(x).toHaveValue('0');
  await cad.getByRole('button',{name:'Redo CAD edit',exact:true}).click();await expect(x).toHaveValue('4');
