@@ -15,7 +15,7 @@ const ladder = [
   { level: "1", name: "Foundations", tools: "Multimeter, breadboard, resistor colour code, Ohm’s law", here: ["calculators", "multimeter", "bench-psu"] },
   { level: "2", name: "Building, coding and connecting", tools: "Arduino programming, digital logic, serial monitor, IoT and MQTT", here: ["virtual-arduino", "logic", "hardware-monitor", "iot-sandbox", "network-lab", "software-lab", "developer-studio"] },
   { level: "3", name: "Seeing signals and measuring power", tools: "Oscilloscope, sensors and calibration, electronic load, thermal camera", here: ["oscilloscope", "sensor-bench", "electronic-load", "thermal-camera", "solar-design"] },
-  { level: "4", name: "Designing products and automating machines", tools: "PCB design and prototyping, parametric CAD and 3D printing, PLCs and HMIs", here: ["pcb-designer", "3d-printing", "plc-trainer", "electrical-lab"], external: "Then move on to the free professional desktop apps: KiCad (PCB), FreeCAD (CAD), LTspice (simulation)" },
+  { level: "4", name: "Designing products and automating machines", tools: "PCB design and prototyping, parametric CAD and 3D printing, PLCs and HMIs", here: ["pcb-designer", "3d-printing", "design-studio", "plc-trainer", "electrical-lab"], external: "Then move on to the free professional desktop apps: KiCad (PCB), FreeCAD (CAD), LTspice (simulation)" },
   { level: "5", name: "Advanced systems", tools: "ROS 2, control systems, computer vision, TinyML", here: [], external: "Free and open source: ROS 2, OpenCV, Edge Impulse" },
 ];
 

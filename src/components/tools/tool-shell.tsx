@@ -2,7 +2,7 @@ import Link from "next/link";
 import { PublicHeader } from "@/components/public-header";
 import { PublicFooter } from "@/components/public-footer";
 import { PageHeader } from "@/components/page-header";
-import { BoxIcon, CalculatorIcon, ChipIcon, LoadIcon, LogicIcon, MultimeterIcon, PcbIcon, PlcIcon, PrinterIcon, RouteIcon, ScopeIcon, SensorIcon, ThermalIcon, UsbIcon } from "@/components/icons";
+import { BoxIcon, CalculatorIcon, ChipIcon, CubeIcon, LoadIcon, LogicIcon, MultimeterIcon, PcbIcon, PlcIcon, PrinterIcon, RouteIcon, ScopeIcon, SensorIcon, ThermalIcon, UsbIcon } from "@/components/icons";
 
 export type ToolInfo = { slug: string; href: string; name: string; level: string; summary: string; replaces: string; icon: (props: { className?: string }) => React.ReactElement };
 
@@ -27,6 +27,7 @@ export const VIRTUAL_TOOLS: ToolInfo[] = [
   { slug: "thermal-camera", href: "/tools/thermal-camera", name: "Thermal camera", level: "Level 3", icon: ThermalIcon, summary: "Find hot spots and faults on a live board. Learn emissivity, reflected temperature, level/span and resolution limits.", replaces: "Infrared thermal imaging camera" },
   { slug: "pcb-designer", href: "/tools/pcb-designer", name: "PCB design & prototyping", level: "Level 3–4", icon: PcbIcon, summary: "Place, route and design-rule-check two-layer boards, then export real Gerber and drill files for a fab, CNC mill or home etching.", replaces: "PCB CAD software, fab DRC, prototyping workshop" },
   { slug: "3d-printing", href: "/tools/3d-printing", name: "CAD & 3D printing lab", level: "Level 3–4", icon: PrinterIcon, summary: "Design parametric enclosures and brackets, export STL, slice to real G-code, simulate the print and troubleshoot failures.", replaces: "Parametric CAD, slicer, FDM 3D printer" },
+  { slug: "design-studio", href: "/tools/design-studio", name: "Design & 3D print studio", level: "Level 4", icon: CubeIcon, summary: "Sketch any shape, turn it into a 3D part, mount motors, batteries and boards, check it will really work, then prepare it for the 3D printer you choose.", replaces: "CAD software, slicer pre-check, parts calculator" },
   { slug: "plc-trainer", href: "/tools/plc-trainer", name: "PLC training rig & HMI", level: "Level 3–4", icon: PlcIcon, summary: "Program ladder logic with timers and counters, run it against motor, traffic, conveyor and tank simulations, add an HMI and commission it.", replaces: "PLC trainer, I/O panel, HMI touch screen" },
   { slug: "real-kits", href: "/tools/real-kits", name: "Real hardware kits", level: "All levels", icon: BoxIcon, summary: "Kit lists for each field priced from your own local suppliers, and do-it-for-real tasks with the evidence to record.", replaces: "Shopping lists, practical worksheets" },
   { slug: "hardware-monitor", href: "/hardware-monitor", name: "Live hardware monitor", level: "Real hardware", icon: UsbIcon, summary: "When you do have a board: plug it in over USB and graph its real serial output.", replaces: "Arduino IDE Serial Monitor & Plotter" },
