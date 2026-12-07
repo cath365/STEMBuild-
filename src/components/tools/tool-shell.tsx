@@ -2,7 +2,7 @@ import Link from "next/link";
 import { PublicHeader } from "@/components/public-header";
 import { PublicFooter } from "@/components/public-footer";
 import { PageHeader } from "@/components/page-header";
-import { CalculatorIcon, ChipIcon, LogicIcon, MultimeterIcon, ScopeIcon, UsbIcon } from "@/components/icons";
+import { CalculatorIcon, ChipIcon, CubeIcon, LogicIcon, MultimeterIcon, ScopeIcon, UsbIcon } from "@/components/icons";
 
 export type ToolInfo = { slug: string; href: string; name: string; level: string; summary: string; replaces: string; icon: (props: { className?: string }) => React.ReactElement };
 
@@ -14,6 +14,7 @@ export const VIRTUAL_TOOLS: ToolInfo[] = [
   { slug: "logic", href: "/tools/logic", name: "Logic gate lab", level: "Level 2", icon: LogicIcon, summary: "AND, OR, NOT, XOR and the rest, with truth tables, adders and real-world logic circuits.", replaces: "74HC logic ICs, breadboard" },
   { slug: "virtual-arduino", href: "/tools/virtual-arduino", name: "Virtual Arduino Uno", level: "Level 2", icon: ChipIcon, summary: "Write Arduino C++, compile it in the browser and run it on an emulated ATmega328P with LEDs, buttons, sensors and a serial monitor.", replaces: "Arduino Uno, USB cable, LEDs, sensors" },
   { slug: "oscilloscope", href: "/tools/oscilloscope", name: "Oscilloscope & signal generator", level: "Level 3", icon: ScopeIcon, summary: "Watch signals change over time through filters, PWM and rectifiers, with timebase, volts/div, trigger and measurements.", replaces: "Oscilloscope, function generator" },
+  { slug: "design-studio", href: "/tools/design-studio", name: "Design & 3D print studio", level: "Level 4", icon: CubeIcon, summary: "Sketch any shape, turn it into a 3D part, mount motors, batteries and boards, check it will really work, then prepare it for the 3D printer you choose.", replaces: "CAD software, slicer pre-check, parts calculator" },
   { slug: "hardware-monitor", href: "/hardware-monitor", name: "Live hardware monitor", level: "Real hardware", icon: UsbIcon, summary: "When you do have a board: plug it in over USB and graph its real serial output.", replaces: "Arduino IDE Serial Monitor & Plotter" },
 ];
 

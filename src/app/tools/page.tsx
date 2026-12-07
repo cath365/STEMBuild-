@@ -15,7 +15,7 @@ const ladder = [
   { level: "1", name: "Foundations", tools: "Multimeter, breadboard, resistor colour code, Ohm’s law", here: ["calculators", "multimeter"] },
   { level: "2", name: "Building and coding", tools: "Arduino programming, digital logic, serial monitor", here: ["virtual-arduino", "logic", "hardware-monitor"] },
   { level: "3", name: "Seeing signals", tools: "Oscilloscope, function generator, filters, PWM", here: ["oscilloscope"] },
-  { level: "4", name: "Designing products", tools: "PCB design (KiCad), circuit simulation (LTspice), CAD", here: [], external: "Free desktop apps: KiCad, LTspice, FreeCAD" },
+  { level: "4", name: "Designing products", tools: "CAD, 3D printing, PCB design (KiCad), circuit simulation (LTspice)", here: ["design-studio"], external: "Free desktop apps: KiCad, LTspice, FreeCAD" },
   { level: "5", name: "Advanced systems", tools: "ROS 2, control systems, computer vision, TinyML", here: [], external: "Free and open source: ROS 2, OpenCV, Edge Impulse" },
 ];
 
