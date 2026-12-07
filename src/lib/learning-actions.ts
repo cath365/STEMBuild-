@@ -6,6 +6,7 @@ import { storeEvidence, deleteEvidence } from "@/lib/evidence-storage";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireRole } from "@/lib/session";
+import { POLICIES, enforceRateLimit } from "@/lib/rate-limit";
 import { clampDurationMs, latestOpenStart, recordLearningEvent, resolveAssignedLessonContext, type LearningEventInput } from "@/lib/learning-events";
 import { recomputeLessonProgress } from "@/lib/progress";
 import { parseCaptureJson } from "@/lib/serial-capture";
@@ -296,6 +297,7 @@ export async function submitPractical(formData: FormData) {
 
   if (!started) throw new Error("Start this attempt and select a board before submitting evidence.");
   if (!studentNotes || studentNotes.length > 4000 || codeSnippet.length > 12000) throw new Error("Build notes are required (up to 4,000 characters); code must be 12,000 characters or fewer.");
+  await enforceRateLimit(POLICIES.evidenceUploadsPerUser, user.id);
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
   const pathname = `evidence/${user.id}/${taskId}/${randomUUID()}-${safeName}`;
   const blob = await storeEvidence(pathname, file);
@@ -452,6 +454,7 @@ export async function submitProject(projectId: string, formData: FormData) {
   }
   if (!started) throw new Error("Start this attempt and select a board before submitting evidence.");
   if (!studentNotes || studentNotes.length > 4000 || codeSnippet.length > 12000) throw new Error("Build notes are required (up to 4,000 characters); code must be 12,000 characters or fewer.");
+  await enforceRateLimit(POLICIES.evidenceUploadsPerUser, user.id);
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
   const pathname = `project-evidence/${user.id}/${projectId}/${randomUUID()}-${safeName}`;
   const blob = await storeEvidence(pathname, file);

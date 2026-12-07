@@ -25,8 +25,9 @@
 - Replace all DEMO passwords and remove/disable DEMO users.
 - Establish school/student consent and retention policies before collecting learner photos or identifying data.
 - Define who may download or delete evidence and how long evidence is retained.
-- Add audit logging for sensitive administrator and assessment changes before multi-school rollout.
-- Add application-level rate limiting to login and upload routes before public exposure at scale.
+- Account and content changes are recorded in the admin **Activity** page (`AuditLog`). Agree who reviews it and how long entries are kept.
+- Rate limiting is in place (see "Rate limiting" below). Confirm the limits suit your schools' shared networks.
+- Set `IP_HASH_SECRET` to a long random value so hashed network addresses in rate-limit counters cannot be reversed by guessing.
 - Back up PostgreSQL and document restore procedures.
 - Keep practical scoring teacher-controlled; AI assistance must not silently overwrite rubric results.
 - Verify AI Lab Coach privacy: a student can load only their own coach sessions and the model receives no quiz answer keys or other learners' records.
@@ -51,3 +52,25 @@ Teacher assigns lesson -> Student completes quiz -> Student submits practical ev
 
 
 Run `npx playwright install chromium` and `npm run verify:local` for the isolated demo browser verification. CI applies the same migration to PostgreSQL 16 and runs the browser workflow. Test only a dedicated synthetic database. After deployment, repeat evidence upload/download with the private Blob store and exercise live Gateway responses; local validation deliberately uses development storage and the rules-based coach fallback.
+
+## Rate limiting
+
+Counters live in the `RateLimitBucket` table, so every server instance shares them. Keys contain only hashes; raw IP addresses and emails are never stored.
+
+| What | Limit | Counted per |
+| --- | --- | --- |
+| Wrong email or password | 30 per 15 min | network (IP) — failures only, so a whole class can sign in from one school IP |
+| Wrong class code | 20 per 15 min | network |
+| New student accounts via class code | 80 per hour | network |
+| Invalid invitation / reset links | 20 per 15 min | network |
+| First-administrator setup | 10 per hour | network |
+| Practical and project evidence uploads | 30 per hour | learner |
+| Component media uploads | 60 per hour | administrator |
+| New AI Lab Coach plans | 20 per hour | learner |
+| Offline sync requests | 60 per 5 min | learner (HTTP 429 with `Retry-After`) |
+
+The existing per-account lockout (5 wrong passwords → 15 minutes) still applies on top. Limits are in `src/lib/rate-limit-policy.ts`.
+
+If the counter table cannot be reached, requests are allowed and the error is logged (fail open), so a database hiccup never locks every learner out. Per-IP limits trust `x-forwarded-for`, which Vercel sets; a self-hosted deployment must sit behind a proxy that overwrites that header.
+
+Expired counters are removed opportunistically; no cron job is needed.

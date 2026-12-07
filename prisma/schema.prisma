@@ -1185,3 +1185,12 @@ model HiddenActivity {
 
   @@unique([schoolId, kind, ref])
 }
+
+/// Shared fixed-window counters for rate limiting (see src/lib/rate-limit.ts). Keys hold only hashes.
+model RateLimitBucket {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}

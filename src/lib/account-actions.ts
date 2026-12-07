@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
 import { createSession, getCurrentUser, requireRole } from "@/lib/session";
 import { setupIsOpen } from "@/lib/setup";
+import { POLICIES, hitRateLimit, peekRateLimit, requestIp } from "@/lib/rate-limit";
 import { audit, canManageUser, requireAdmin } from "@/lib/admin-scope";
 import { parseClassList, pupilEmail, pupilPassword, uniqueUsername, usernameBase } from "@/lib/pupil-accounts";
 import { INVITE_TTL_MS, RESET_TTL_MS, hashToken, joinCodeCandidates, newJoinCode, newToken, tokenStatus, validateDisplayName, validateEmail, validateNewPassword } from "@/lib/account-tokens";
@@ -25,9 +26,15 @@ async function siteOrigin() {
 // ---------- Students: join a class with its code ----------
 
 export async function joinWithCode(_: FormState, formData: FormData): Promise<FormState> {
+  const ip = await requestIp();
+  const guesses = await peekRateLimit(POLICIES.joinCodeFailuresPerIp, ip);
+  if (!guesses.allowed) return { error: guesses.message };
   const candidates = joinCodeCandidates(String(formData.get("code") ?? ""));
   const classroom = candidates.length ? await db.classroom.findFirst({ where: { joinCode: { in: candidates } } }) : null;
-  if (!classroom || !classroom.joinOpen) return { error: BAD_CODE };
+  if (!classroom || !classroom.joinOpen) {
+    await hitRateLimit(POLICIES.joinCodeFailuresPerIp, ip);
+    return { error: BAD_CODE };
+  }
 
   const current = await getCurrentUser();
   if (current) {
@@ -50,6 +57,8 @@ export async function joinWithCode(_: FormState, formData: FormData): Promise<Fo
   const problem = validateNewPassword(password, String(formData.get("confirm") ?? ""), email.value);
   if (problem) return { error: problem };
   if (await db.user.findUnique({ where: { email: email.value } })) return { error: "An account already uses this email. Sign in first, then join the class from your dashboard." };
+  const signups = await hitRateLimit(POLICIES.signupsPerIp, ip);
+  if (!signups.allowed) return { error: signups.message };
 
   const passwordHash = await hashPassword(password);
   const student = await db.$transaction(async (tx) => {
@@ -134,6 +143,8 @@ export async function createAdminResetLink(userId: string, _: FormState): Promis
 // ---------- First run: the very first administrator ----------
 
 export async function createFirstAdmin(_: FormState, formData: FormData): Promise<FormState> {
+  const attempts = await hitRateLimit(POLICIES.setupPerIp, await requestIp());
+  if (!attempts.allowed) return { error: attempts.message };
   const name = validateDisplayName(String(formData.get("displayName") ?? ""));
   if ("error" in name) return { error: name.error };
   const email = validateEmail(String(formData.get("email") ?? ""));
@@ -164,8 +175,14 @@ export async function createFirstAdmin(_: FormState, formData: FormData): Promis
 // ---------- Public: accept an invitation, reset a password ----------
 
 export async function acceptTeacherInvite(token: string, _: FormState, formData: FormData): Promise<FormState> {
+  const ip = await requestIp();
+  const guesses = await peekRateLimit(POLICIES.tokenFailuresPerIp, ip);
+  if (!guesses.allowed) return { error: guesses.message };
   const invite = await db.accountToken.findUnique({ where: { tokenHash: hashToken(token) } });
-  if (!invite || invite.kind !== "TEACHER_INVITE" || tokenStatus(invite) !== "valid") return { error: "This invitation is no longer valid. Ask your administrator for a new link." };
+  if (!invite || invite.kind !== "TEACHER_INVITE" || tokenStatus(invite) !== "valid") {
+    await hitRateLimit(POLICIES.tokenFailuresPerIp, ip);
+    return { error: "This invitation is no longer valid. Ask your administrator for a new link." };
+  }
   const name = validateDisplayName(String(formData.get("displayName") ?? ""));
   if ("error" in name) return { error: name.error };
   const email = validateEmail(invite.email ?? String(formData.get("email") ?? ""));
@@ -187,8 +204,14 @@ export async function acceptTeacherInvite(token: string, _: FormState, formData:
 }
 
 export async function resetPasswordWithToken(token: string, _: FormState, formData: FormData): Promise<FormState> {
+  const ip = await requestIp();
+  const guesses = await peekRateLimit(POLICIES.tokenFailuresPerIp, ip);
+  if (!guesses.allowed) return { error: guesses.message };
   const reset = await db.accountToken.findUnique({ where: { tokenHash: hashToken(token) }, include: { user: true } });
-  if (!reset || reset.kind !== "PASSWORD_RESET" || !reset.user || tokenStatus(reset) !== "valid") return { error: "This reset link is no longer valid. Ask your teacher or administrator for a new one." };
+  if (!reset || reset.kind !== "PASSWORD_RESET" || !reset.user || tokenStatus(reset) !== "valid") {
+    await hitRateLimit(POLICIES.tokenFailuresPerIp, ip);
+    return { error: "This reset link is no longer valid. Ask your teacher or administrator for a new one." };
+  }
   if (!reset.user.isActive) return { error: "This account is not active. Contact your administrator." };
   const password = String(formData.get("password") ?? "");
   const problem = validateNewPassword(password, String(formData.get("confirm") ?? ""), reset.user.email);

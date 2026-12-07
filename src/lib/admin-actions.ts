@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
 import { audit, canManageUser, requireAdmin, requirePlatformAdmin } from "@/lib/admin-scope";
 import { componentBySlug } from "@/lib/build-catalog";
+import { POLICIES, enforceRateLimit } from "@/lib/rate-limit";
 import { deleteEvidence, storeEvidence } from "@/lib/evidence-storage";
 import { evidenceSignature } from "@/lib/validation";
 import { validateDisplayName, validateEmail, validateNewPassword } from "@/lib/account-tokens";
@@ -284,7 +285,8 @@ async function assertComponentMediaFile(value: FormDataEntryValue | null) {
 }
 
 export async function uploadComponentMedia(formData: FormData) {
-  await requirePlatformAdmin();
+  const { user } = await requirePlatformAdmin();
+  await enforceRateLimit(POLICIES.mediaUploadsPerUser, user.id);
   const componentSlug = String(formData.get("componentSlug") ?? "").trim();
   const kind = String(formData.get("kind") ?? "PHOTO");
   const altText = String(formData.get("altText") ?? "").trim();

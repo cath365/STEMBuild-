@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { verifyPassword } from "@/lib/password";
 import { cleanUsername } from "@/lib/pupil-accounts";
+import { POLICIES, hitRateLimit, peekRateLimit, requestIp } from "@/lib/rate-limit";
 import { createSession, destroySession } from "@/lib/session";
 
 export type LoginState = { error?: string };
@@ -17,8 +18,14 @@ export async function login(_: LoginState, formData: FormData): Promise<LoginSta
 
   if ((!login.includes("@") && username.length < 2) || password.length < 1) return genericError;
 
+  // Only failed attempts count, so a whole class can sign in from one school network.
+  const ip = await requestIp();
+  const network = await peekRateLimit(POLICIES.loginFailuresPerIp, ip);
+  if (!network.allowed) return { error: network.message };
+  const failed = async () => { await hitRateLimit(POLICIES.loginFailuresPerIp, ip); return genericError; };
+
   const user = username ? await db.user.findUnique({ where: { username } }) : await db.user.findUnique({ where: { email: login } });
-  if (!user || !user.isActive) return genericError;
+  if (!user || !user.isActive) return failed();
 
   if (user.lockedUntil && user.lockedUntil > new Date()) {
     return { error: "Sign-in is temporarily locked after repeated attempts. Try again later." };
@@ -34,7 +41,7 @@ export async function login(_: LoginState, formData: FormData): Promise<LoginSta
         lockedUntil: nextCount >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null,
       },
     });
-    return genericError;
+    return failed();
   }
 
   await db.user.update({
