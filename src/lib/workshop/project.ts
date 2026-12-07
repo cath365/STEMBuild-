@@ -2,6 +2,7 @@
 // circuit, in one document. The circuit is a Maker Studio StudioDoc, so wiring checks, simulation
 // and firmware use the existing engine; an electronic body points at its StudioDoc part.
 
+import { cleanSketch } from "./sketch";
 import type { StudioDoc } from "@/lib/studio/circuit";
 import { parseDoc as parseStudioDoc } from "@/lib/studio/doc";
 import { EMPTY_DOC } from "@/lib/studio/examples";
@@ -151,7 +152,7 @@ export function cleanPart(raw: unknown): PartDef | null {
   const features = Array.isArray(p.features) ? p.features.slice(0, PROJECT_LIMITS.features).map((f) => cleanFeature(f as Record<string, unknown>)).filter((f): f is Feature => !!f) : [];
   const mounts: Mount[] = Array.isArray(p.mounts) ? p.mounts.slice(0, 60).flatMap((m) => { const q = m as Record<string, unknown>; return idOk(q.id) ? [{ id: q.id, name: str(q.name, 60) || q.id, kind: (["shaft", "hinge", "surface"].includes(q.kind as string) ? q.kind : "screw") as Mount["kind"], at: v3(q.at), axis: axis(q.axis), ...(q.d !== undefined ? { d: value(q.d) } : {}) }] : []; }) : [];
   const material = (["PETG", "ABS", "TPU"].includes(p.material as string) ? p.material : "PLA") as PartDef["material"];
-  return { id: p.id, name: str(p.name, 80) || "Part", params, features, mounts, material, ...(colourOk(p.colour) ? { colour: p.colour.toLowerCase() } : {}), ...(num(p.scale, 0.01, 100) && p.scale !== 1 ? { scale: p.scale as number } : {}), revision: num(p.revision, 1, 1e6) ? Math.round(p.revision) : 1, ...(typeof p.source === "string" ? { source: p.source.slice(0, 300) } : {}) };
+  return { id: p.id, name: str(p.name, 80) || "Part", params, features, mounts, material, ...(colourOk(p.colour) ? { colour: p.colour.toLowerCase() } : {}), ...(num(p.scale, 0.01, 100) && p.scale !== 1 ? { scale: p.scale as number } : {}), revision: num(p.revision, 1, 1e6) ? Math.round(p.revision) : 1, ...(typeof p.source === "string" ? { source: p.source.slice(0, 300) } : {}), ...(p.sketch ? (() => { const sk = cleanSketch(p.sketch); return sk ? { sketch: sk } : {}; })() : {}) };
 }
 
 export function parseProject(raw: unknown): WorkshopProject | null {

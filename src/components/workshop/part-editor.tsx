@@ -9,6 +9,7 @@ import { FILAMENTS, filamentName, MAX_TOOLS } from "@/lib/workshop/filament";
 import { ACCEPT, FONTS, IMAGE_TYPES, imagePolys, lithophaneFeature, MESH_TYPES, meshFeature, outlineFeature, outlineSize, svgPolys, textFeature, textPolys } from "./file-import";
 import { SharePart } from "./share-part";
 import { AiDesigner } from "./ai-designer";
+import { SketchBoard } from "./sketch-board";
 import type { Value } from "@/lib/workshop/expr";
 import { toBinaryStl } from "@/lib/workshop/mesh-export";
 import { wid } from "@/lib/workshop/project";
@@ -109,6 +110,7 @@ function SizeAndFit({ part, result, onChange, onSplit }: { part: PartDef; result
 }
 
 export function PartEditor({ part, onChange, result, error, onSave, onPlace, onSplit }: Props) {
+  const [drawing, setDrawing] = useState(false);
   const [importNote, setImportNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const add = (f: Feature) => onChange({ ...part, features: [...part.features, f] });
@@ -151,6 +153,11 @@ export function PartEditor({ part, onChange, result, error, onSave, onPlace, onS
 
   return <div className="pcb-props ws-part-editor" data-testid="part-editor">
     <AiDesigner current={part} onDesign={onChange} defaultOpen={part.features.length <= 1} />
+    <div className="ws-draw-it">
+      <button type="button" onClick={() => setDrawing(true)} data-testid="open-sketch">✏ {part.sketch?.shapes.length ? "Change the drawing" : "Draw it (2D plan → 3D)"}</button>
+      <small className="pcb-muted">{part.sketch?.shapes.length ? `Drawn from ${part.sketch.shapes.length} shape${part.sketch.shapes.length === 1 ? "" : "s"}.` : "Draw outlines, rooms and holes on a plan; the part rises from it."}</small>
+    </div>
+    {drawing ? <SketchBoard part={part} onClose={() => setDrawing(false)} onDone={(p) => { setDrawing(false); onChange(p); }} /> : null}
     <label className="pcb-field"><span>Part name</span><input value={part.name} onChange={(e) => onChange({ ...part, name: e.target.value.slice(0, 80) })} data-testid="part-name" /></label>
     <label className="pcb-field"><span>Material</span><select value={part.material} onChange={(e) => onChange({ ...part, material: e.target.value as PartDef["material"] })}>{["PLA", "PETG", "ABS", "TPU"].map((m) => <option key={m}>{m}</option>)}</select></label>
     <ColourPicker label="Filament colour" value={part.colour ?? DEFAULT_COLOUR} onChange={(c) => onChange({ ...part, colour: c })} testid="part-colour" />

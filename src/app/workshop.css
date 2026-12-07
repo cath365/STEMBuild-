@@ -199,3 +199,54 @@
 .ws-bp-sheet > div { margin: 0 auto; box-shadow: 0 6px 20px #0006; background: #fff; }
 .ws-bp-sheet svg { display: block; width: 100%; height: auto; }
 .ws-bp-help { margin: 0; font-size: 11px; }
+
+/* Drawing board: 2D plan → 3D */
+.ws-sk { width: min(1500px, 100%); height: min(960px, 100%); grid-template-rows: auto auto minmax(0, 1fr); }
+.ws-sk .ws-bp-bar label { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; }
+.ws-sk .ws-bp-bar input { width: 52px; border: 1px solid var(--ide-line, #333); background: transparent; color: inherit; border-radius: 4px; padding: 3px 4px; font-size: 12px; }
+.ws-sk-tools { display: inline-flex; gap: 2px; }
+.ws-sk-tools button.active { background: #2f6fb5; border-color: #4f8fd6; color: #fff; }
+.ws-sk-tools kbd, .ws-sk-hint kbd { font-size: 10px; opacity: .7; border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; }
+.ws-bp-bar .ws-sk-done { background: #1f7a4d; border-color: #2ea56a; color: #fff; font-weight: 600; }
+.ws-sk-hint { margin: 0; font-size: 12px; background: #1d3557; border-radius: 4px; padding: 5px 8px; }
+.ws-sk-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); gap: 8px; min-height: 0; }
+.ws-sk-plan { position: relative; min-height: 0; background: #0f1724; border-radius: 4px; overflow: hidden; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.ws-sk-plan svg { display: block; touch-action: none; user-select: none; }
+.ws-sk-grid line { stroke-width: 1; }
+.ws-sk-grid .minor { stroke: #1c2838; }
+.ws-sk-grid .major { stroke: #2b3b52; }
+.ws-sk-grid .axis { stroke: #46618a; stroke-width: 1.5; }
+.ws-sk-shape { stroke-width: 1.5; }
+.ws-sk-shape.add { fill: #3b82f633; stroke: #6cb6ff; }
+.ws-sk-shape.wall { fill: #94a3b855; stroke: #cbd5e1; }
+.ws-sk-shape.cut { fill: #ef444433; stroke: #ff6b6b; stroke-dasharray: 5 3; }
+.ws-sk-shape.sel { stroke: #fbbf24; stroke-width: 2.5; }
+.ws-sk-centre { fill: none; stroke: #cbd5e188; stroke-dasharray: 8 4 2 4; stroke-width: 1; }
+.ws-sk-grip { fill: #fbbf24; stroke: #111; cursor: move; }
+.ws-sk-dim { fill: #e2e8f0; font: 11px system-ui, sans-serif; text-anchor: middle; dominant-baseline: middle; paint-order: stroke; stroke: #0f1724; stroke-width: 3px; pointer-events: none; }
+.ws-sk-draft { fill: #fbbf2422; stroke: #fbbf24; stroke-width: 1.5; }
+.ws-sk-rubber { stroke: #fbbf24; stroke-width: 1.5; stroke-dasharray: 6 4; fill: none; }
+.ws-sk-rubber.solid { stroke-dasharray: none; }
+.ws-sk-live { fill: #fde68a; font: 600 12px system-ui, sans-serif; paint-order: stroke; stroke: #0f1724; stroke-width: 3px; pointer-events: none; }
+.ws-sk-close { fill: none; stroke: #34d399; stroke-width: 2; }
+.ws-sk-cursor line { stroke: #fde68a; stroke-width: 1; pointer-events: none; }
+.ws-sk-status { margin: 0; padding: 3px 8px; font-size: 11px; background: #0b111b; color: #9fb0c8; }
+.ws-sk-welcome { position: absolute; left: 12px; top: 12px; max-width: 360px; background: #111c2ccc; border: 1px solid #2b3b52; border-radius: 6px; padding: 10px 12px; font-size: 12px; pointer-events: none; }
+.ws-sk-welcome ol { margin: 6px 0; padding-left: 18px; }
+.ws-sk-side { display: grid; grid-template-rows: minmax(220px, 1fr) auto minmax(0, auto) auto; gap: 6px; min-height: 0; }
+.ws-sk-3d { position: relative; min-height: 0; border-radius: 4px; overflow: hidden; }
+.ws-sk-3d canvas { display: block; width: 100%; height: 100%; }
+.ws-sk-fit3d { position: absolute; right: 6px; top: 6px; z-index: 1; border: 1px solid #4a5568; background: #1b2230cc; color: inherit; border-radius: 4px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
+.ws-sk-facts { margin: 0; font-size: 12px; }
+.ws-sk-list { list-style: none; margin: 0; padding: 0; overflow: auto; max-height: 240px; font-size: 12px; }
+.ws-sk-list li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
+.ws-sk-list li.sel { background: #fbbf2422; }
+.ws-sk-list .ws-sk-name { flex: 1 1 110px; }
+.ws-sk-list input { width: 50px; border: 1px solid var(--ide-line, #333); background: transparent; color: inherit; border-radius: 4px; padding: 2px 4px; font-size: 12px; }
+.ws-sk-list select { border: 1px solid var(--ide-line, #333); background: transparent; color: inherit; border-radius: 4px; font-size: 12px; }
+.ws-sk-list select option { color: #111; }
+.ws-sk-list small { flex-basis: 100%; }
+.ws-sk-note { margin: 0; font-size: 11px; }
+@media (max-width: 900px) { .ws-sk-body { grid-template-columns: 1fr; grid-template-rows: minmax(260px, 1fr) minmax(300px, 1fr); } }
+.ws-draw-it { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
+.ws-draw-it button { border: 1px solid #4f8fd6; background: #1d3557; color: inherit; border-radius: 4px; padding: 6px 8px; font-weight: 600; cursor: pointer; text-align: left; }

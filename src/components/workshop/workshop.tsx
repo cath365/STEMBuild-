@@ -19,6 +19,7 @@ import { freeSpot, moveBody as moveWithChildren, posedBodies, poseOf, toTransfor
 import { boxMesh } from "@/lib/workshop/blueprint";
 import { DRAWING_NOTE } from "@/lib/workshop/tasks";
 import { BlueprintViewer, type BlueprintSubject } from "./blueprint-viewer";
+import { SketchBoard } from "./sketch-board";
 import { checkInterference, type Clash } from "@/lib/workshop/kernel-client";
 import { AssemblyTools, solidSpecs } from "./assembly-tools";
 import { WirePanel } from "./wire-panel";
@@ -71,6 +72,7 @@ export function Workshop() {
   // G-code sliced in this session (large, so kept in memory, not in the project file).
   const [gcodes, setGcodes] = useState<GcodeFile[]>([]);
   const [blueprintOpen, setBlueprintOpen] = useState(false);
+  const [drawNew, setDrawNew] = useState<PartDef | null>(null);
   const [gizmo, setGizmo] = useState<"translate" | "rotate">("translate");
   const [newName, setNewName] = useState(NAMES[0]);
   // Wiring: the pin picked by the first click in the 3D view, and a traced net to highlight.
@@ -321,6 +323,7 @@ export function Workshop() {
         <label className="pcb-file-open">Open project file…<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void f.text().then((t) => { const p = parseProject(t); if (p) { commit(p); note("info", `Opened ${p.name}.`); } else note("error", "That file is not a Workshop project."); }); }} /></label>
       </div>
     </details>
+    <button type="button" className="ws-icon-btn" onClick={() => setDrawNew({ id: wid("p"), name: "Drawn part", params: [], features: [], mounts: [], material: "PLA", revision: 1 })} data-testid="open-draw" title="Draw a plan in 2D (outlines, rooms, holes) and the part rises from it in 3D">✏ Draw</button>
     <button type="button" className="ws-icon-btn" onClick={() => setBlueprintOpen(true)} disabled={!blueprintSubjects.length} data-testid="open-blueprint" title={blueprintSubjects.length ? "Front, back, side and top views with dimensions (A3)" : "Add or design a part first"}>Blueprint</button>
     <input className="pcb-name" aria-label="Project name" value={project.name} onChange={(e) => commit({ ...project, name: e.target.value.slice(0, 80) }, true)} />
     <button type="button" className="ws-icon-btn" onClick={undo} disabled={!past.length} aria-label="Undo">↶</button>
@@ -413,6 +416,7 @@ export function Workshop() {
   </div>;
 
   return <div className="workshop" data-testid="workshop">
+    {drawNew ? <SketchBoard part={drawNew} onClose={() => setDrawNew(null)} onDone={(p) => { setDrawNew(null); setEditing(p); setMode("part"); note("info", `${p.name}: made from your drawing. Press Save to keep it in the project.`); }} /> : null}
     {blueprintOpen && blueprintSubjects.length ? <BlueprintViewer subjects={blueprintSubjects} projectName={project.name} onClose={() => setBlueprintOpen(false)}
       onMade={(msg, title) => { commit({ ...project, revisions: [...project.revisions, { at: Date.now(), note: `${DRAWING_NOTE} ${title} (blueprint)` }] }); note("info", msg); }} /> : null}
     {/* 3D printing has its own remembered layout: only the project files on the left, a slim console, the most room for the printer. */}

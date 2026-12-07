@@ -58,6 +58,8 @@ export type PartDef = {
   material: "PLA" | "PETG" | "ABS" | "TPU";
   /** The part's filament colour (#rrggbb). Features may override it for multi-colour prints. */
   colour?: string;
+  /** The 2D sketch the part was drawn from, kept so it can be opened and changed again. */
+  sketch?: import("./sketch").Sketch;
   /** Uniform scale applied to the finished part (1 = as designed). */
   scale?: number;
   revision: number;
