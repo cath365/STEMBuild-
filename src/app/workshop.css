@@ -183,3 +183,19 @@
 .ws-file-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
 .ws-file-buttons button { border: 1px solid var(--ide-line); background: transparent; color: inherit; border-radius: 4px; padding: 2px 6px; font-size: 11px; cursor: pointer; }
 .ws-file-buttons button:hover { border-color: #4f8fd6; }
+
+/* Blueprint viewer */
+.ws-bp-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(5, 10, 18, .72); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.ws-bp { width: min(1280px, 100%); height: min(940px, 100%); display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 6px; background: var(--ide-surface, #1f1f1f); border: 1px solid var(--ide-line, #333); border-radius: 8px; padding: 10px; color: inherit; }
+.ws-bp-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ws-bp-bar b { font-size: 15px; margin-right: 6px; }
+.ws-bp-bar select, .ws-bp-bar button { border: 1px solid var(--ide-line, #333); background: transparent; color: inherit; border-radius: 4px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+.ws-bp-bar select option { color: #111; }
+.ws-bp-bar button:hover:not(:disabled) { border-color: #4f8fd6; }
+.ws-bp-zoom { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; }
+.ws-bp-close { margin-left: auto; }
+.ws-bp-facts { margin: 0; font-size: 12px; }
+.ws-bp-sheet { container-type: size; overflow: auto; background: #6b7280; border-radius: 4px; padding: 12px; }
+.ws-bp-sheet > div { margin: 0 auto; box-shadow: 0 6px 20px #0006; background: #fff; }
+.ws-bp-sheet svg { display: block; width: 100%; height: auto; }
+.ws-bp-help { margin: 0; font-size: 11px; }

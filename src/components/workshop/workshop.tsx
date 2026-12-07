@@ -15,7 +15,10 @@ import { KIT_MODELS } from "@/lib/workshop/catalog-kit";
 import { FitFaces } from "./fit-faces";
 import { CopyTools } from "./copy-tools";
 import { boxOverlap, worldBox, type Transform } from "@/lib/workshop/fit";
-import { freeSpot, moveBody as moveWithChildren, posedBodies, toTransform, worldBounds, type LocalBox } from "@/lib/workshop/kinematics";
+import { freeSpot, moveBody as moveWithChildren, posedBodies, poseOf, toTransform, worldBounds, type LocalBox } from "@/lib/workshop/kinematics";
+import { boxMesh } from "@/lib/workshop/blueprint";
+import { DRAWING_NOTE } from "@/lib/workshop/tasks";
+import { BlueprintViewer, type BlueprintSubject } from "./blueprint-viewer";
 import { checkInterference, type Clash } from "@/lib/workshop/kernel-client";
 import { AssemblyTools, solidSpecs } from "./assembly-tools";
 import { WirePanel } from "./wire-panel";
@@ -67,6 +70,7 @@ export function Workshop() {
   const [explode, setExplode] = useState(0);
   // G-code sliced in this session (large, so kept in memory, not in the project file).
   const [gcodes, setGcodes] = useState<GcodeFile[]>([]);
+  const [blueprintOpen, setBlueprintOpen] = useState(false);
   const [gizmo, setGizmo] = useState<"translate" | "rotate">("translate");
   const [newName, setNewName] = useState(NAMES[0]);
   // Wiring: the pin picked by the first click in the 3D view, and a traced net to highlight.
@@ -298,6 +302,16 @@ export function Workshop() {
     if (existing) { setSel(existing.id); setMode("assemble"); note("info", `${existing.name} is already in the assembly: selected.`); return; }
     if (def) addCustom(def);
   };
+  // What the blueprint can draw: the part being designed, the whole assembled model, the selected part.
+  const IDENTITY = { r: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] as [number, number, number] };
+  const blueprintSubjects: BlueprintSubject[] = [];
+  if (mode === "part" && editing && editMesh?.result) { const mesh = editMesh.result.mesh; blueprintSubjects.push({ id: "editing", label: `Part: ${editing.name}`, title: editing.name, bodies: () => [{ name: editing.name, mesh, pose: IDENTITY }] }); }
+  if (project.bodies.length) blueprintSubjects.push({ id: "model", label: `Whole model (${project.bodies.length} parts)`, title: project.name, note: hidden.size ? `${hidden.size} hidden parts left out` : undefined,
+    bodies: () => project.bodies.filter((b) => !hidden.has(b.id)).flatMap((b) => {
+      const mesh = b.kind === "stock" ? boxMesh(STOCK_BY_ID[b.stockId].size) : meshes[b.partId]?.result?.mesh;
+      return mesh ? [{ name: b.name, mesh, pose: poses.get(b.id) ?? poseOf(b.t) }] : [];
+    }) });
+  if (selBody) { const b = selBody; const mesh = b.kind === "stock" ? boxMesh(STOCK_BY_ID[b.stockId].size) : meshes[b.partId]?.result?.mesh; if (mesh) blueprintSubjects.push({ id: `sel:${b.id}`, label: `Selected: ${b.name}`, title: b.name, bodies: () => [{ name: b.name, mesh, pose: IDENTITY }] }); }
   const toolbar = <>
     <details className="pcb-menu"><summary className="ws-icon-btn">File ▾</summary>
       <div className="pcb-menu-body" role="menu" onClick={(e) => { if ((e.target as HTMLElement).closest("button")) (e.currentTarget.parentElement as HTMLDetailsElement).open = false; }}>
@@ -307,6 +321,7 @@ export function Workshop() {
         <label className="pcb-file-open">Open project file…<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void f.text().then((t) => { const p = parseProject(t); if (p) { commit(p); note("info", `Opened ${p.name}.`); } else note("error", "That file is not a Workshop project."); }); }} /></label>
       </div>
     </details>
+    <button type="button" className="ws-icon-btn" onClick={() => setBlueprintOpen(true)} disabled={!blueprintSubjects.length} data-testid="open-blueprint" title={blueprintSubjects.length ? "Front, back, side and top views with dimensions (A3)" : "Add or design a part first"}>Blueprint</button>
     <input className="pcb-name" aria-label="Project name" value={project.name} onChange={(e) => commit({ ...project, name: e.target.value.slice(0, 80) }, true)} />
     <button type="button" className="ws-icon-btn" onClick={undo} disabled={!past.length} aria-label="Undo">↶</button>
     <button type="button" className="ws-icon-btn" onClick={redo} disabled={!future.length} aria-label="Redo">↷</button>
@@ -398,6 +413,8 @@ export function Workshop() {
   </div>;
 
   return <div className="workshop" data-testid="workshop">
+    {blueprintOpen && blueprintSubjects.length ? <BlueprintViewer subjects={blueprintSubjects} projectName={project.name} onClose={() => setBlueprintOpen(false)}
+      onMade={(msg, title) => { commit({ ...project, revisions: [...project.revisions, { at: Date.now(), note: `${DRAWING_NOTE} ${title} (blueprint)` }] }); note("info", msg); }} /> : null}
     {/* 3D printing has its own remembered layout: only the project files on the left, a slim console, the most room for the printer. */}
     <WorkspaceShell id={mode === "print" ? "workshop-print" : "workshop"} label="3D Engineering Workshop" title={<strong>3D Engineering Workshop</strong>} toolbar={toolbar}
       left={mode === "print" ? { title: "Project files", content: files, defaultSize: 230 } : { title: "Engineering library", content: library, defaultSize: 270 }}
