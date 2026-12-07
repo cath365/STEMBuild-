@@ -94,3 +94,26 @@ test("the reader catches bad G-code: cold extrusion, no homing, outside the bed,
   assert.ok(r.errors.some((e) => /outside the 220 × 220 × 250 mm build volume/.test(e)));
   assert.ok(r.errors.some((e) => /below an earlier layer/.test(e)));
 });
+
+test("the Workshop prints on the Design Studio's real filament printers, with their own limits", async () => {
+  const { PRINTER_BY_ID, checkSettings } = await import("../../src/lib/workshop/slicer");
+  const { PRINTERS: REAL } = await import("../../src/lib/design/printers");
+  // Every FDM machine is there with the maker's build volume; resin and powder machines are not.
+  for (const r of REAL) {
+    const p = PRINTER_BY_ID[r.id];
+    if (r.technology !== "FDM") { assert.equal(p, undefined, r.id); continue; }
+    assert.deepEqual([p.bed[0], p.bed[1], p.height], r.volume, r.id);
+    assert.ok(p.real && p.real.model === r.model);
+  }
+  const mini = PRINTER_BY_ID["bambu-a1-mini"], ad5x = PRINTER_BY_ID["flashforge-ad5x"], giga = PRINTER_BY_ID["elegoo-giga"];
+  assert.equal(mini.kinematics, "bed-slinger");
+  assert.equal(ad5x.kinematics, "corexy");
+  assert.equal(giga.kinematics, "gantry");
+  // The A1 mini's bed heats to 80 °C: ABS at 100 °C is impossible, and an open frame warps ABS.
+  const abs = checkSettings(mini, DEFAULT_SETTINGS, "ABS");
+  assert.ok(abs.some((i) => i.severity === "error" && /bed heats to 80 °C/.test(i.message)));
+  assert.ok(abs.some((i) => i.severity === "warning" && /open printer/.test(i.message)));
+  assert.equal(checkSettings(mini, DEFAULT_SETTINGS, "PLA").filter((i) => i.severity === "error").length, 0);
+  // Learning printers keep their old behaviour.
+  assert.equal(PRINTER_BY_ID["generic-large-300"].real, undefined);
+});

@@ -14,13 +14,14 @@ import { buildPart, slicePart, type SliceOutput } from "@/lib/workshop/kernel-cl
 import { heatingSeconds, motionSeconds } from "@/lib/workshop/machine";
 import { bestOrientation, compareOrientations, type Orientation } from "@/lib/workshop/mesh-import";
 import { toBinaryStl, toThreeMf } from "@/lib/workshop/mesh-export";
-import { checkSettings, DEFAULT_SETTINGS, MATERIALS, PRINTERS, type Material, type SliceIssue, type SliceSettings } from "@/lib/workshop/slicer";
+import { MachineChooser } from "./machine-chooser";
+import { checkSettings, DEFAULT_SETTINGS, MATERIALS, type Material, type SliceIssue, type SliceSettings } from "@/lib/workshop/slicer";
 import type { PrintRecord } from "./my-parts";
 import { ColourPicker } from "./part-editor";
 import { DEFAULT_COLOUR } from "@/lib/workshop/cad";
 import { filamentName } from "@/lib/workshop/filament";
 import type { PrinterRig } from "./printer-rig";
-import { COMPONENTS, type ComponentId, type Quality } from "./printer-scene";
+import { componentsFor, type ComponentId, type Quality } from "./printer-scene";
 
 type Props = {
   rig: PrinterRig;
@@ -36,12 +37,14 @@ type Props = {
   onAssemble: (partId: string) => void;
   /** Project parts whose current revision has a finished print. */
   printedIds: string[];
+  /** A part was sliced: its G-code, for the project's file list. */
+  onGcode?: (name: string, text: string, printer: string) => void;
 };
 const download = (data: BlobPart, type: string, name: string) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
 export const fmtTime = (s: number) => (s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 type Sliced = { out: SliceOutput; check: GcodeCheck; issues: SliceIssue[]; partId: string; heat: number; motion: number; lineWidth: number };
 
-export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog, onSavePrinted, onPrinted, onAssemble, printedIds }: Props) {
+export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog, onSavePrinted, onPrinted, onAssemble, printedIds, onGcode }: Props) {
   const snap = useSyncExternalStore(rig.subscribe, rig.getSnapshot, rig.getSnapshot);
   const printer = rig.printer;
   const [partId, setPartId] = useState(parts[0]?.id ?? "");
@@ -64,6 +67,8 @@ export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog,
   const prof = useMemo(() => ({ ...printer, nozzle, filament }), [printer, nozzle, filament]);
   const settingIssues = useMemo(() => checkSettings(prof, settings, material), [prof, settings, material]);
   const m = snap;
+  const comps = componentsFor(printer);
+  const picked = comps.find((c) => c.id === (m.picked as ComponentId)) ?? null;
   const printing = ["heating", "homing", "printing", "pausing", "paused", "runout"].includes(m.state);
   // Axes can be moved by hand only when the printer is on, not printing, and not stopped by the emergency stop.
   const canMove = m.state !== "off" && m.state !== "estop" && !printing;
@@ -109,6 +114,7 @@ export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog,
       const nt = settings.nozzleTemp ?? MATERIALS[material].nozzle, bt = settings.bedTemp ?? MATERIALS[material].bed;
       setSliced({ out, check: c, issues: [...settingIssues, ...out.sliced.issues], partId: part.id, heat: heatingSeconds(nt, bt), motion: motionSeconds(c), lineWidth: prof.nozzle * 1.125 });
       setInspected(false); setSaved(false);
+      if (!c.errors.length) onGcode?.(`${part.name.replace(/[^\w-]+/g, "_")}_rev${part.revision}_${printer.id}.gcode`, out.gcode.gcode, printer.name);
       if (autoLoad && !c.errors.length) { rig.loadGcode(c, `${part.name} (rev ${part.revision})`, prof.nozzle * 1.125); setLayer(0); rig.scene?.showPaths(0); }
       onLog(c.errors.length ? "error" : "info", `Sliced ${part.name}: ${c.layers} layers, ${out.gcode.grams.toFixed(1)} g, ${(out.gcode.filamentMm / 1000).toFixed(2)} m of filament. G-code check: ${c.errors.length ? `${c.errors.length} errors` : "passed"}.`);
     } catch (e) { setError((e as Error).message); onLog("error", (e as Error).message); }
@@ -159,7 +165,7 @@ export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog,
   // The machine slices with the settings chosen here.
   useEffect(() => { rig.setSetup({ printer: prof, settings, material }); }, [rig, prof, settings, material]);
   // Nothing printable yet: the machine controls still offer ready-made designs and saved parts.
-  if (!parts.length) return <div className="pcb-props" data-testid="printer-panel"><h3>3D printer</h3><p>Nothing to print in this project yet. Use <b>Print…</b> on the printer (bottom-left of the 3D view) to pick a ready-made design or one of your saved parts, design your own (Design part), or import an STL / 3MF file in the part editor.</p></div>;
+  if (!parts.length) return <div className="pcb-props" data-testid="printer-panel"><h3>3D printer</h3><MachineChooser printer={printer} onChoose={onPrinter} /><p>Nothing to print in this project yet. Use <b>Print…</b> on the printer (bottom-left of the 3D view) to pick a ready-made design or one of your saved parts, design your own (Design part), or import an STL / 3MF file in the part editor.</p></div>;
   return <div className="pcb-props ws-printer-panel" data-testid="printer-panel">
     
     <div className="ws-printer-status" role="status" aria-live="polite" data-testid="printer-status" data-state={m.state} data-layer={m.layer} data-beads={m.beads} data-sounds={m.sounds.join(" ")} data-signals={m.signals.join(" ")} data-progress={m.progress.toFixed(4)}>
@@ -169,6 +175,8 @@ export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog,
       <span>X {m.homed.x ? m.pos.x.toFixed(1) : "?"} Y {m.homed.y ? m.pos.y.toFixed(1) : "?"} Z {m.homed.z ? m.pos.z.toFixed(2) : "?"}</span>
       {m.loaded ? <span data-testid="print-progress">Layer {Math.max(0, m.layer + 1)} of {rig.check?.layers ?? 0} · {(m.progress * 100).toFixed(1)} % · {fmtTime(m.printSeconds)} machine time{printing ? ` · about ${fmtTime(remaining)} left` : ""}</span> : null}
     </div>
+
+    <MachineChooser printer={printer} disabled={printing} onChoose={onPrinter} partSize={orient && orient.partId === part?.id ? orient.list[orient.chosen]?.size ?? null : null} />
 
     <NextStep m={m} part={part?.name ?? "the part"} sliced={!!sliced} loaded={loadedHere} busy={busy} error={!!sliced && sliced.check.errors.length > 0}
       onPower={() => rig.run("Power", (mm) => mm.powerOn())} onHome={() => rig.run("Home", (mm) => mm.home())} onSlice={() => void doSlice()} onSend={sendToPrinter}
@@ -189,7 +197,7 @@ export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog,
           {(a === "z" ? [-1, -0.1, 0.1, 1, 10] : [-10, -1, 1, 10, 50]).map((d) => <button type="button" key={d} disabled={!canMove} onClick={() => rig.run("Jog", (mm) => mm.jog(a, d))} data-testid={`jog-${a}${d > 0 ? "+" : ""}${d}`}>{d > 0 ? "+" : ""}{d}</button>)}
           <button type="button" disabled={!canMove} onClick={() => rig.run("Home", (mm) => mm.home([a]))}>⌂</button></div>)}
       </div>
-      <p className="pcb-muted">X moves the print head, Y moves the bed, Z lifts the gantry. Until an axis is homed the printer does not know where it is (shown as ?), so it cannot stop at the edges.</p>
+      <p className="pcb-muted">{printer.kinematics === "corexy" ? "X and Y move the print head; Z lowers the bed." : printer.kinematics === "gantry" ? "X moves the print head along the beam, Y moves the beam, Z lifts the whole gantry; the bed stays still." : "X moves the print head, Y moves the bed, Z lifts the gantry."} Until an axis is homed the printer does not know where it is (shown as ?), so it cannot stop at the edges.</p>
     </details>
 
     <details open={!sliced}><summary>Model and printability</summary>
@@ -207,7 +215,7 @@ export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog,
     </details>
 
     <details open={!sliced}><summary>Slicing settings</summary>
-      <label className="pcb-field"><span>Printer</span><select value={printer.id} disabled={printing} onChange={(e) => onPrinter(e.target.value)} data-testid="printer-profile">{PRINTERS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+      <p className="pcb-muted">Slicing for: <b>{printer.name}</b> (change it under Printer, at the top).</p>
       {printer.assumed ? <p className="pcb-muted">{printer.assumed}</p> : null}
       <div className="ws-row">
         <label className="pcb-field"><span>Nozzle (mm)</span><select value={nozzle} onChange={(e) => setNozzle(Number(e.target.value))}>{[0.2, 0.25, 0.4, 0.6, 0.8].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
@@ -304,9 +312,9 @@ export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog,
         <button type="button" className="pcb-primary" data-testid="assemble-project" onClick={() => onAssemble(part.id)}>Assemble My Project</button>
         <SharePart part={part} />
         <details className="ws-export"><summary data-testid="export-files">Export Printable Files</summary>
-          <button type="button" onClick={() => download(toBinaryStl(sliced.out.mesh, part.name) as BlobPart, "model/stl", `${part.name.replace(/[^w-]+/g, "_")}.stl`)} data-testid="export-stl">STL (mesh)</button>
-          <button type="button" onClick={() => download(toThreeMf(sliced.out.mesh, part.name) as BlobPart, "model/3mf", `${part.name.replace(/[^w-]+/g, "_")}.3mf`)} data-testid="export-3mf">3MF (mesh, millimetres)</button>
-          <button type="button" onClick={() => download(sliced.out.gcode!.gcode, "text/plain", `${part.name.replace(/[^w-]+/g, "_")}_${printer.id}.gcode`)} data-testid="export-gcode">G-code for {printer.name.split(" (")[0]}</button>
+          <button type="button" onClick={() => download(toBinaryStl(sliced.out.mesh, part.name) as BlobPart, "model/stl", `${part.name.replace(/[^\w-]+/g, "_")}.stl`)} data-testid="export-stl">STL (mesh)</button>
+          <button type="button" onClick={() => download(toThreeMf(sliced.out.mesh, part.name) as BlobPart, "model/3mf", `${part.name.replace(/[^\w-]+/g, "_")}.3mf`)} data-testid="export-3mf">3MF (mesh, millimetres)</button>
+          <button type="button" onClick={() => download(sliced.out.gcode!.gcode, "text/plain", `${part.name.replace(/[^\w-]+/g, "_")}_${printer.id}.gcode`)} data-testid="export-gcode">G-code for {printer.name.split(" (")[0]}</button>
         </details>
       </div>
     </section> : null}
@@ -316,13 +324,13 @@ export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog,
       <div className="ws-chips">{(["front", "nozzle", "bed", "top", "side", "back"] as const).map((v) => <button type="button" key={v} onClick={() => rig.scene?.focus(v)}>{v[0].toUpperCase() + v.slice(1)}</button>)}
         <button type="button" onClick={() => void rig.scene?.fullscreen()} data-testid="fullscreen">⛶ Full screen</button></div>
       <label className="pcb-check"><input type="checkbox" checked={!covers.shroud} onChange={(e) => { setCovers({ ...covers, shroud: !e.target.checked }); rig.scene?.setCover("shroud", !e.target.checked); }} data-testid="hide-shroud" /> Remove the print-head cover</label>
-      <label className="pcb-check"><input type="checkbox" checked={!covers.base} onChange={(e) => { setCovers({ ...covers, base: !e.target.checked }); rig.scene?.setCover("base", !e.target.checked); }} /> Remove the base cover (electronics)</label>
+      {printer.real ? null : <label className="pcb-check"><input type="checkbox" checked={!covers.base} onChange={(e) => { setCovers({ ...covers, base: !e.target.checked }); rig.scene?.setCover("base", !e.target.checked); }} /> Remove the base cover (electronics)</label>}
       <label className="pcb-field"><span>Graphics</span><select value={quality} onChange={(e) => onQuality(e.target.value as Quality)} data-testid="graphics"><option value="high">High (shadows, reflections)</option><option value="low">Low (laptops and phones)</option></select></label>
     </details>
 
     <details open={!!m.picked}><summary>Learn the parts</summary>
-      <div className="ws-chips">{COMPONENTS.map((c) => <button type="button" key={c.id} className={m.picked === c.id ? "active" : ""} onClick={() => { rig.picked = c.id; rig.scene?.focus(c.id); if (c.id === "electronics") { setCovers((v) => ({ ...v, base: false })); rig.scene?.setCover("base", false); } rig.run("Look", () => undefined); }}>{c.name}</button>)}</div>
-      {m.picked ? <p data-testid="component-info"><b>{COMPONENTS.find((c) => c.id === m.picked)!.name}.</b> {COMPONENTS.find((c) => c.id === (m.picked as ComponentId))!.what}</p> : <p className="pcb-muted">Click any part of the printer, or a name above.</p>}
+      <div className="ws-chips">{comps.map((c) => <button type="button" key={c.id} className={m.picked === c.id ? "active" : ""} onClick={() => { rig.picked = c.id; rig.scene?.focus(c.id); if (c.id === "electronics") { setCovers((v) => ({ ...v, base: false })); rig.scene?.setCover("base", false); } rig.run("Look", () => undefined); }}>{c.name}</button>)}</div>
+      {picked ? <p data-testid="component-info"><b>{picked.name}.</b> {picked.what}</p> : <p className="pcb-muted">Click any part of the printer, or a name above.</p>}
     </details>
 
     <details><summary>Practise faults (training scenarios)</summary>

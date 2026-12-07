@@ -90,7 +90,7 @@ function SizeAndFit({ part, result, onChange, onSplit }: { part: PartDef; result
   return <details open={manualOpen ?? !fits} onToggle={(e) => setManualOpen(e.currentTarget.open)} data-testid="size-fit"><summary>Size and fit {!fits ? <small className="pcb-bad">too big for this printer</small> : <small className="pcb-ok">fits</small>}</summary>
     <div className="ws-row">
       <label className="ws-val"><span>Scale (%)</span><input type="number" min={1} max={10000} step={5} value={Math.round(scale * 1000) / 10} onChange={(e) => { const v = Number(e.target.value) / 100; if (v >= 0.01 && v <= 100) onChange({ ...part, scale: v === 1 ? undefined : v }); }} data-testid="part-scale" /></label>
-      <label className="ws-val"><span>Check against</span><select value={printerId} onChange={(e) => setPrinterId(e.target.value)} data-testid="fit-printer">{PRINTERS.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+      <label className="ws-val"><span>Check against</span><select value={printerId} onChange={(e) => setPrinterId(e.target.value)} data-testid="fit-printer"><optgroup label="Real printers">{PRINTERS.filter((x) => x.real).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup><optgroup label="Learning printers">{PRINTERS.filter((x) => !x.real).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup></select></label>
     </div>
     {size ? <p className={fits ? "pcb-ok" : "pcb-bad"} data-testid="fit-verdict">{fits ? `Fits: ${size.map((v) => v.toFixed(0)).join(" × ")} mm on a ${limit.join(" × ")} mm printer.` : `${size.map((v) => v.toFixed(0)).join(" × ")} mm is bigger than this printer's ${limit.join(" × ")} mm.`}</p> : null}
     {size && !fits ? <>

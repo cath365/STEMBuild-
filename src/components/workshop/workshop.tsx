@@ -37,6 +37,7 @@ import { manifest } from "@/lib/workshop/manifest";
 import type { PrintRecord } from "@/lib/workshop/project";
 import { BodyProperties } from "./body-properties";
 import { DrawingButton } from "./drawing-button";
+import { ProjectFiles, type GcodeFile } from "./project-files";
 import { EnclosurePanel } from "./enclosure-panel";
 import { GroupTools } from "./group-tools";
 import { MeasureTool } from "./measure-tool";
@@ -64,6 +65,8 @@ export function Workshop() {
   const [log, setLog] = useState<{ at: number; kind: "info" | "warn" | "error"; text: string }[]>([]);
   const [meshes, setMeshes] = useState<Record<string, { key: string; result?: EvalResult; error?: string }>>({});
   const [explode, setExplode] = useState(0);
+  // G-code sliced in this session (large, so kept in memory, not in the project file).
+  const [gcodes, setGcodes] = useState<GcodeFile[]>([]);
   const [gizmo, setGizmo] = useState<"translate" | "rotate">("translate");
   const [newName, setNewName] = useState(NAMES[0]);
   // Wiring: the pin picked by the first click in the 3D view, and a traced net to highlight.
@@ -319,7 +322,9 @@ export function Workshop() {
     <label className="pcb-check" title="Machine sounds"><input type="checkbox" checked={!muted} onChange={(e) => setMuted(!e.target.checked)} /> Sound <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => setVolume(Number(e.target.value))} aria-label="Volume" style={{ width: 70 }} /></label>
   </>;
 
+  const files = <ProjectFiles project={project} meshes={meshes} gcodes={gcodes} onSaveProject={saveFile} onLog={(t) => note("info", t)} />;
   const library = <div className="pcb-lib" data-testid="workshop-library">
+    {files}
     <p className="ws-hint" data-testid="library-hint">Drag a part into the 3D view (or click <b>Add</b>). Then click it to select it, drag its arrows to move it, and use Snap and Fasten on the right.</p>
     <details open><summary>My Engineering Parts <small>({myParts.length})</small></summary>
       {myParts.length ? myParts.map((m) => <div key={m.def.id} className="ws-mypart" draggable title="Drag into the 3D view, or click Add" onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind: "mypart", id: m.def.id })); e.dataTransfer.effectAllowed = "copy"; }}>
@@ -362,7 +367,7 @@ export function Workshop() {
       note("info", `${editing.name} cut into ${pieces.length} pieces.${assemble ? " They are put together and glued in the assembly (use Explode to see them apart)." : ""} Print them one by one from Print…, then glue them with pegs or 3 mm filament in the peg holes.`);
       setEditing(pieces[0]);
     }} />;
-  else if (mode === "print") right = rig ? <PrinterPanel rig={rig} parts={project.parts} quality={quality} onQuality={setQuality} onLog={note}
+  else if (mode === "print") right = rig ? <PrinterPanel key={rig.printer.id} rig={rig} onGcode={(name, text, printer) => setGcodes((g) => [{ name, text, printer, at: Date.now() }, ...g.filter((x) => x.name !== name)].slice(0, 5))} parts={project.parts} quality={quality} onQuality={setQuality} onLog={note}
       onPrinter={(id) => { if (rig.machine.printing) return; rig.dispose(); setRig(new PrinterRig(PRINTER_BY_ID[id])); }}
       onSavePrinted={(def, printed) => savePart(def, { printed })}
       onPrinted={(def, record) => recordPrint(def, record)}
@@ -393,9 +398,9 @@ export function Workshop() {
   </div>;
 
   return <div className="workshop" data-testid="workshop">
-    {/* 3D printing has its own remembered layout: no parts library, a slim console, the most room for the printer. */}
+    {/* 3D printing has its own remembered layout: only the project files on the left, a slim console, the most room for the printer. */}
     <WorkspaceShell id={mode === "print" ? "workshop-print" : "workshop"} label="3D Engineering Workshop" title={<strong>3D Engineering Workshop</strong>} toolbar={toolbar}
-      left={mode === "print" ? undefined : { title: "Engineering library", content: library, defaultSize: 270 }}
+      left={mode === "print" ? { title: "Project files", content: files, defaultSize: 230 } : { title: "Engineering library", content: library, defaultSize: 270 }}
       right={{ title: mode === "print" ? "Printer" : "Properties", content: right, defaultSize: 340 }}
       bottom={{ title: "Console", content: bottom, defaultSize: mode === "print" ? 120 : 150, defaultOpen: true }}>
       <div ref={host} className="ws-viewport" data-testid="workshop-viewport" style={mode === "print" ? { display: "none" } : undefined}

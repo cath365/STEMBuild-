@@ -37,7 +37,7 @@ test('robot wheel: design → slice → inspect toolpaths → print with pause/r
   // 2. Load it onto the printer; 3. the printer profile.
   await page.getByRole('tab', { name: '3D print' }).click();
   await expect(page.getByTestId('printer-canvas')).toBeVisible();
-  await expect(page.getByTestId('printer-profile')).toHaveValue('generic-large-300');
+  await expect(page.getByTestId('machine-chooser')).toHaveAttribute('data-value', 'generic-large-300');
   await expect(page.getByTestId('printer-panel')).toContainText('not a manufacturer');
   await page.waitForTimeout(800);
   await shot(page, '1-machine');

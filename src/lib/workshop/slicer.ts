@@ -5,6 +5,8 @@
 // essentials of FFF printing for learning, not every option of an industrial slicer (no adaptive
 // layers, ironing, seam control, bridging detection or tree supports).
 
+import { PRINTERS as REAL_PRINTERS } from "@/lib/design/printers";
+
 export type Pt = [number, number];
 export type Loop = Pt[];
 export type PathKind = "wall-outer" | "wall-inner" | "skin" | "infill" | "support" | "skirt" | "brim" | "tower";
@@ -14,10 +16,22 @@ export type Layer = { index: number; z: number; height: number; paths: ToolPath[
 
 export type PrinterProfile = {
   id: string; name: string; bed: [number, number]; height: number; nozzle: number; filament: number; maxSpeed: number;
-  /** How the axes are arranged. "bed-slinger": the head moves in X on a gantry, the bed moves in Y, the gantry moves in Z. */
-  kinematics?: "bed-slinger";
+  /** How the axes are arranged.
+   * "bed-slinger": the head moves in X on a gantry, the bed moves in Y, the gantry moves in Z.
+   * "corexy": the head moves in X and Y at the top; the bed moves down one layer at a time.
+   * "gantry": the bed stays still; the head moves in X, the gantry in Y, and the whole frame rises in Z. */
+  kinematics?: "bed-slinger" | "corexy" | "gantry";
   /** Shown to the learner when the numbers are a generic assumption rather than a manufacturer's specification. */
   assumed?: string;
+  /** A real machine (from the manufacturer's specification): how to draw it and its limits. */
+  real?: {
+    brand: string; model: string;
+    body: "bambu-a1" | "prusa" | "ender" | "ad5x" | "enclosed" | "gantry";
+    enclosure: "open" | "enclosed" | "heated";
+    maxNozzleC: number | null; maxBedC: number | null;
+    colours: number; colourSystem?: string;
+    description: string; goodFor: string; limits: string; sources: string[];
+  };
 };
 export const PRINTERS: PrinterProfile[] = [
   { id: "generic-220", name: "Generic 220 × 220 × 250 mm (Ender-3 class)", bed: [220, 220], height: 250, nozzle: 0.4, filament: 1.75, maxSpeed: 150 },
@@ -35,6 +49,21 @@ export const PRINTERS: PrinterProfile[] = [
     assumed: "A generic large-format bed-slinger like the one in the reference picture: twin Z columns, X gantry, Y-moving bed, direct-drive head. The build volume, speeds and motors are typical values for this class of machine, not a manufacturer's specification.",
   },
 ];
+// The real filament (FDM) machines of the Design Studio, so the Workshop slices and prints for the same
+// printers. Resin and powder machines do not run G-code, so they are not here.
+for (const r of REAL_PRINTERS) {
+  if (r.technology !== "FDM") continue;
+  const body = r.kinematics === "gantry" ? "gantry" : r.kinematics === "corexy" ? (r.enclosure === "open" ? "ad5x" : "enclosed") : r.brand === "Bambu Lab" ? "bambu-a1" : r.brand.startsWith("Prusa") ? "prusa" : "ender";
+  PRINTERS.push({
+    id: r.id, name: `${r.brand} ${r.model} (${r.volume.join(" × ")} mm)`, bed: [r.volume[0], r.volume[1]], height: r.volume[2],
+    nozzle: r.nozzleMm ?? 0.4, filament: 1.75,
+    // Normal printing speed: the slicer's limit. Where the maker gives none, 200 mm/s (stated as assumed).
+    maxSpeed: r.maxSpeed ?? 200,
+    kinematics: r.kinematics === "bedslinger" ? "bed-slinger" : r.kinematics === "corexy" ? "corexy" : "gantry",
+    assumed: r.maxSpeed ? undefined : "The maker does not publish a top speed for this machine: STEMBuild assumes 200 mm/s.",
+    real: { brand: r.brand, model: r.model, body, enclosure: r.enclosure, maxNozzleC: r.maxNozzleC, maxBedC: r.maxBedC, colours: r.maxColours, colourSystem: r.colourSystem, description: r.description, goodFor: r.goodFor, limits: r.limits, sources: r.sources },
+  });
+}
 export const PRINTER_BY_ID: Record<string, PrinterProfile> = Object.fromEntries(PRINTERS.map((p) => [p.id, p]));
 export const MATERIALS = {
   PLA: { nozzle: 205, bed: 60, nozzleRange: [190, 220], bedRange: [45, 70], density: 1.24, fan: 100, note: "Easiest to print. Softens above ~55 °C." },
@@ -67,6 +96,10 @@ export function checkSettings(printer: PrinterProfile, s: SliceSettings, materia
   if (printer.filament !== 1.75 && printer.filament !== 2.85) out.push({ severity: "error", message: `Filament is sold as 1.75 mm or 2.85 mm; ${printer.filament} mm is not a standard size.` });
   if (nt < m.nozzleRange[0] || nt > m.nozzleRange[1]) out.push({ severity: nt < 170 ? "error" : "warning", message: `${material} prints at ${m.nozzleRange[0]}–${m.nozzleRange[1]} °C; ${nt} °C will ${nt < m.nozzleRange[0] ? "under-melt it (weak layers, clogging)" : "overheat it (stringing, burning)"}.` });
   if (bt < m.bedRange[0] || bt > m.bedRange[1]) out.push({ severity: "warning", message: `${material} usually needs a ${m.bedRange[0]}–${m.bedRange[1]} °C bed; at ${bt} °C the first layer may ${bt < m.bedRange[0] ? "not stick" : "go soft (elephant's foot)"}.` });
+  const real = printer.real;
+  if (real?.maxNozzleC && nt > real.maxNozzleC) out.push({ severity: "error", message: `The ${real.model} nozzle heats to ${real.maxNozzleC} °C at most; it cannot reach ${nt} °C.` });
+  if (real?.maxBedC && bt > real.maxBedC) out.push({ severity: "error", message: `The ${real.model} bed heats to ${real.maxBedC} °C at most; it cannot reach ${bt} °C.` });
+  if (real && material === "ABS" && real.enclosure === "open") out.push({ severity: "warning", message: `ABS shrinks as it cools and warps or cracks on an open printer like the ${real.model}. Use PLA or PETG here, or an enclosed printer.` });
   if (s.speed > printer.maxSpeed) out.push({ severity: "error", message: `${s.speed} mm/s is faster than this printer's ${printer.maxSpeed} mm/s.` });
   if (material === "TPU" && s.speed > 30) out.push({ severity: "warning", message: "TPU is flexible and buckles in the extruder when pushed fast: print it at 20–30 mm/s." });
   if (s.firstLayer < s.layerHeight * 0.8 || s.firstLayer > printer.nozzle * 0.9) out.push({ severity: "warning", message: `A ${s.firstLayer} mm first layer is unusual for a ${printer.nozzle} mm nozzle; around ${(printer.nozzle * 0.6).toFixed(2)} mm sticks best.` });

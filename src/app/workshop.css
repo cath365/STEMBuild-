@@ -149,3 +149,37 @@
 .ws-ai-examples { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .ws-ai-examples button { font-size: 11px; text-align: left; }
 .ws-pending { border: 1px solid var(--ide-line-2, #3c3c3c); padding: 8px 10px; margin: 8px 0; background: var(--ide-surface-2, #252526); }
+
+/* Printer chooser in the 3D print panel */
+.ws-machine-chooser { display: grid; gap: 6px; border: 1px solid var(--ide-line); border-radius: 6px; padding: 8px; margin: 6px 0; background: var(--ide-surface); }
+.ws-machine-now { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.ws-machine-now > div { display: grid; gap: 1px; min-width: 0; }
+.ws-machine-now strong { font-size: 14px; }
+.ws-machine-now button { flex: none; border: 1px solid #4f8fd6; background: hsl(217 45% 16%); color: inherit; border-radius: 4px; padding: 5px 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
+.ws-machine-brand { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+.ws-machine-facts { font-size: 11px; opacity: .8; }
+.ws-machine-size { font-weight: 800; font-size: 13px; }
+.ws-machine-pick { display: grid; gap: 6px; }
+.ws-seg { display: flex; border: 1px solid var(--ide-line); border-radius: 4px; overflow: hidden; }
+.ws-seg button { flex: 1; border: 0; background: transparent; color: inherit; padding: 4px 6px; font-size: 12px; cursor: pointer; }
+.ws-seg button.active { background: hsl(217 45% 16%); box-shadow: inset 0 -2px 0 #4f8fd6; font-weight: 700; }
+.ws-machine-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.ws-machine { display: grid; gap: 2px; align-content: start; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid var(--ide-line); border-radius: 6px; padding: 7px; cursor: pointer; }
+.ws-machine:hover:not(:disabled) { border-color: #4f8fd6; }
+.ws-machine.is-active { border-color: #4f8fd6; box-shadow: 0 0 0 1px #4f8fd6; }
+.ws-machine strong { font-size: 13px; line-height: 1.2; }
+.ws-machine:focus-visible, .ws-seg button:focus-visible, .ws-machine-now button:focus-visible { outline: 2px solid #7cb3ff; outline-offset: 1px; }
+.ws-fit { justify-self: start; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 1px 6px; }
+.ws-fit.is-ok { color: #0b3d2e; background: #a7f3d0; }
+.ws-fit.is-warn { color: #4a2c00; background: #fcd38d; }
+.ws-fit.is-fail { color: #fff; background: #c2410c; }
+
+/* Project files, listed in the left panel */
+.ws-files { border: 1px solid var(--ide-line); border-radius: 6px; padding: 6px 8px; margin: 0 0 8px; background: var(--ide-surface); }
+.ws-files h3 { margin: 0 0 4px; font-size: 13px; }
+.ws-files ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ws-file-part { display: grid; gap: 3px; font-size: 12px; overflow-wrap: anywhere; }
+.ws-file-part small { opacity: .75; }
+.ws-file-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.ws-file-buttons button { border: 1px solid var(--ide-line); background: transparent; color: inherit; border-radius: 4px; padding: 2px 6px; font-size: 11px; cursor: pointer; }
+.ws-file-buttons button:hover { border-color: #4f8fd6; }

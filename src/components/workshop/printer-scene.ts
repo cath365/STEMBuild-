@@ -1,4 +1,5 @@
-// The virtual 3D printer, drawn with three.js: a generic large-format "bed-slinger" (twin Z columns
+// The virtual 3D printer, drawn with three.js. Real machines (printer.real) are drawn by
+// printer-bodies.ts; every other profile is the learning printer below: a generic large-format "bed-slinger" (twin Z columns
 // with lead screws, an X gantry carrying a direct-drive print head, a bed that moves in Y), like the
 // reference picture. It is not a model of any commercial machine: dimensions follow the printer
 // profile (build volume) and typical proportions for this class of machine.
@@ -18,6 +19,7 @@ import { disposeTree } from "@/components/three/primitives";
 import type { GcodeCheck } from "@/lib/workshop/gcode";
 import type { PrinterMachine } from "@/lib/workshop/machine";
 import type { PrinterProfile } from "@/lib/workshop/slicer";
+import { buildRealBody, REAL_COMPONENTS, type Motion } from "./printer-bodies";
 
 export type Quality = "high" | "low";
 export type ComponentId =
@@ -42,9 +44,27 @@ export const COMPONENTS: { id: ComponentId; name: string; what: string }[] = [
   { id: "spool", name: "Filament spool and path", what: "1.75 mm filament comes off the spool, through a guide tube, into the extruder. It must unwind freely: a snag stops extrusion just like running out." },
 ];
 
+/** The clickable components of this printer, explained for it. */
+export function componentsFor(printer: PrinterProfile) {
+  if (!printer.real) return COMPONENTS;
+  const motion = printer.kinematics ?? "bed-slinger";
+  const own: Partial<Record<ComponentId, string>> = {
+    frame: `The ${printer.real.model}'s frame and body. It must be rigid: any wobble shows up as ripples on the print.`,
+    gantry: motion === "corexy"
+      ? "Core-XY: two long belts and two motors move the head in X and Y together, near the top. The bed only moves down, one layer at a time, so tall parts stay steady and the head can move fast."
+      : motion === "gantry"
+        ? "A flying gantry: the bed stays still; the head moves along the beam (X), the beam moves along the sides (Y), and the whole gantry rises one layer at a time (Z). That is how a 1 m tall part can be printed."
+        : "The arm the print head runs along (X). It rises one layer at a time (Z) while the bed slides forwards and backwards under the nozzle (Y).",
+    bed: "A heated plate with a removable sheet. Warm plastic sticks to it; once it cools, the part usually pops off when you flex the sheet.",
+    spool: printer.real.colours > 1 ? `1.75 mm filament comes off a spool and through a tube to the head. The ${printer.real.colourSystem ?? "colour unit"} holds several spools and swaps them automatically for multi-colour prints.` : undefined,
+  };
+  return COMPONENTS.filter((c) => REAL_COMPONENTS.includes(c.id)).map((c) => ({ ...c, what: own[c.id] ?? c.what }));
+}
+
 const MM_PER_TURN_BELT = 40, MM_PER_TURN_SCREW = 8;
 
 type Parts = {
+  motion: Motion; yCarriage: THREE.Group | null; inlet: THREE.Vector3; screenAt: THREE.Object3D; spoolAt: THREE.Object3D;
   head: THREE.Group; gantry: THREE.Group; bed: THREE.Group;
   xPulley: THREE.Object3D; yPulley: THREE.Object3D; zScrews: THREE.Object3D[]; extruderGear: THREE.Object3D;
   hotendFan: THREE.Object3D; partFan: THREE.Object3D; heater: THREE.MeshStandardMaterial; bedGlow: THREE.MeshStandardMaterial;
@@ -80,6 +100,9 @@ export class PrinterScene {
   private paths: THREE.Group = new THREE.Group();
   private filamentColour = new THREE.Color("#ff7a1a");
   private lastFil = "";
+  private key!: THREE.DirectionalLight;
+  /** The machine's size (world coordinates), for framing real machines. */
+  private extent = new THREE.Box3();
   onPick: (id: ComponentId | null) => void = () => undefined;
 
   constructor(private host: HTMLElement, printer: PrinterProfile, quality: Quality) {
@@ -108,7 +131,7 @@ export class PrinterScene {
     const key = new THREE.DirectionalLight("#ffffff", hi ? 2.2 : 1.6);
     key.position.set(-500, 900, 700);
     if (hi) { key.castShadow = true; key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -700, right: 700, top: 700, bottom: -700, near: 10, far: 3000 }); key.shadow.bias = -0.0004; }
-    this.scene.add(key);
+    this.scene.add(key); this.key = key;
     const fill = new THREE.DirectionalLight("#cfe0ff", 0.6); fill.position.set(600, 300, -400); this.scene.add(fill);
 
     this.root.rotation.x = -Math.PI / 2;
@@ -119,6 +142,7 @@ export class PrinterScene {
     this.orbit.minDistance = 30; this.orbit.maxDistance = 4000;
     this.orbit.addEventListener("change", () => { this.dirty = true; });
     this.build();
+    if (this.printer.real) this.frameRealMachine();
     this.view("front");
     this.renderer.domElement.addEventListener("pointerdown", this.pick);
     this.ro = new ResizeObserver(() => this.resize());
@@ -238,6 +262,7 @@ export class PrinterScene {
     return t;
   }
   private build() {
+    if (this.printer.real) return this.buildReal();
     const BX = this.printer.bed[0], BY = this.printer.bed[1], H = this.printer.height;
     const hi = this.quality === "high";
     const R = this.root;
@@ -392,6 +417,7 @@ export class PrinterScene {
     const filament = new THREE.Mesh(new THREE.BufferGeometry(), this.mat("white")); filament.userData.component = "spool"; R.add(filament);
 
     this.p = {
+      motion: "bed-slinger", yCarriage: null, inlet: new THREE.Vector3(0, 5, 106), screenAt: scr, spoolAt: spool,
       head, gantry, bed,
       xPulley: xMotor.spin, yPulley: yMotor.spin, zScrews, extruderGear: gear,
       hotendFan: hotendFan.rotor, partFan, heater, bedGlow,
@@ -402,6 +428,40 @@ export class PrinterScene {
     };
   }
 
+  private buildReal() {
+    const hi = this.quality === "high";
+    const kit = { mesh: this.mesh.bind(this), fan: this.fan.bind(this), hi };
+    const b = buildRealBody(this.printer, this.root, kit, this.paths, this.filamentColour);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), hi ? new THREE.ShadowMaterial({ opacity: 0.18 }) : new THREE.MeshBasicMaterial({ color: "#d3dae2" }));
+    floor.position.z = b.floorZ; floor.receiveShadow = hi; this.root.add(floor);
+    const filament = new THREE.Mesh(new THREE.BufferGeometry(), this.mat("white")); filament.userData.component = "spool"; this.root.add(filament);
+    const none = () => new THREE.Object3D();
+    const off = () => new THREE.MeshStandardMaterial();
+    this.p = {
+      motion: b.motion, yCarriage: b.yCarriage, inlet: b.inlet, screenAt: b.screenAt, spoolAt: b.spoolAt,
+      head: b.head, gantry: b.gantry, bed: b.bed,
+      // Motors, belts and screws are inside the real machines' covers: not drawn.
+      xPulley: none(), yPulley: none(), zScrews: [], extruderGear: b.extruderGear,
+      hotendFan: b.hotendFan, partFan: b.partFan, heater: b.heater, bedGlow: b.bedGlow,
+      xBelt: new THREE.Texture(), yBelt: new THREE.Texture(), screen: b.screen, screenCanvas: b.screenCanvas,
+      filament, spoolInlet: b.spoolInlet,
+      covers: { shroud: b.shroud, base: b.base },
+      endstops: { x: off(), y: off(), z: off() },
+    };
+  }
+  /** Size the lights, shadows and camera limits to the machine (from an A1 mini to a 1 m tall Giga). */
+  private frameRealMachine() {
+    this.root.updateMatrixWorld(true);
+    this.extent.makeEmpty();
+    for (const o of this.root.children) if (!(o instanceof THREE.Mesh && o.geometry instanceof THREE.PlaneGeometry)) this.extent.expandByObject(o);
+    const c = this.extent.getCenter(new THREE.Vector3()), r = this.extent.getSize(new THREE.Vector3()).length() / 2;
+    this.key.position.copy(c).add(new THREE.Vector3(-0.55, 1, 0.75).multiplyScalar(r * 2.2));
+    this.key.target.position.copy(c); this.scene.add(this.key.target);
+    Object.assign(this.key.shadow.camera, { left: -r * 1.3, right: r * 1.3, top: r * 1.3, bottom: -r * 1.3, near: 10, far: r * 8 });
+    this.key.shadow.camera.updateProjectionMatrix();
+    this.orbit.maxDistance = Math.max(4000, r * 6);
+  }
+
   // ───────────────────────────── following the machine ─────────────────────────────
 
   /** Put every moving part where the controller says it is. Call once per frame while animating. */
@@ -409,8 +469,12 @@ export class PrinterScene {
     const { x, y, z } = m.pos;
     const p = this.p;
     p.head.position.x = x;
-    p.gantry.position.z = z;
-    p.bed.position.y = -y;
+    if (p.motion === "bed-slinger") { p.gantry.position.z = z; p.bed.position.y = -y; }
+    else {
+      // The bed stays centred under the frame; the carriage moves the head in Y.
+      p.yCarriage!.position.y = y - this.printer.bed[1] / 2;
+      if (p.motion === "corexy") p.bed.position.z = -z; else p.gantry.position.z = z;
+    }
     p.xPulley.rotation.z = (x / MM_PER_TURN_BELT) * Math.PI * 2;
     p.yPulley.rotation.z = (y / MM_PER_TURN_BELT) * Math.PI * 2;
     for (const s of p.zScrews) s.rotation.z = (z / MM_PER_TURN_SCREW) * Math.PI * 2;
@@ -442,8 +506,9 @@ export class PrinterScene {
   setFans(hotend: number, part: number) { this.fanSpeed = { hotend, part }; }
 
   private updateFilament() {
-    const head = new THREE.Vector3(this.p.head.position.x, 5, this.p.gantry.position.z + 106);
-    const key = `${head.x.toFixed(1)},${head.z.toFixed(1)}`;
+    this.root.updateMatrixWorld(true);
+    const head = this.root.worldToLocal(this.p.head.getWorldPosition(new THREE.Vector3())).add(this.p.inlet);
+    const key = `${head.x.toFixed(1)},${head.y.toFixed(1)},${head.z.toFixed(1)}`;
     if (key === this.lastFil) return;
     this.lastFil = key;
     const a = this.p.spoolInlet, mid = new THREE.Vector3((a.x + head.x) / 2, (a.y + head.y) / 2 - 30, Math.max(a.z, head.z) + 40);
@@ -582,7 +647,7 @@ export class PrinterScene {
     x.fillStyle = m.state === "off" ? "#050607" : "#0d1b2a"; x.fillRect(0, 0, c.width, c.height);
     if (m.state === "off") { this.p.screen.needsUpdate = true; return; }
     x.fillStyle = "#13293d"; x.fillRect(0, 0, c.width, 46);
-    x.fillStyle = "#ffffff"; x.font = "bold 24px system-ui, sans-serif"; x.fillText("STEMBuild printer", 16, 32);
+    x.fillStyle = "#ffffff"; x.font = "bold 24px system-ui, sans-serif"; x.fillText(this.printer.real ? this.printer.real.model : "STEMBuild printer", 16, 32);
     const stateText: Record<string, string> = { idle: "Ready", jogging: "Moving", heating: "Heating…", homing: "Homing…", printing: "Printing", pausing: "Pausing…", paused: "Paused", runout: "Filament runout!", done: "Print finished", cancelled: "Cancelled", estop: "EMERGENCY STOP", off: "" };
     x.fillStyle = m.state === "estop" || m.state === "runout" ? "#ff5c5c" : "#7ee787"; x.font = "bold 22px system-ui, sans-serif"; x.textAlign = "right"; x.fillText(stateText[m.state] ?? m.state, c.width - 16, 32); x.textAlign = "left";
     x.font = "22px system-ui, sans-serif"; x.fillStyle = "#e6edf3";
@@ -608,12 +673,30 @@ export class PrinterScene {
   focus(id: ComponentId | "front" | "nozzle" | "top" | "side" | "back") {
     const p = this.p, BX = this.printer.bed[0];
     let target: THREE.Vector3, dist: number, dir = new THREE.Vector3(0.35, 0.45, 1);
+    if (this.printer.real && !["nozzle", "hotend", "extruder", "fans", "bed"].includes(id)) {
+      // Real machines: views framed on the machine's own size.
+      const c = this.extent.getCenter(new THREE.Vector3());   // already in world coordinates
+      const r = this.extent.getSize(new THREE.Vector3()).length() / 2;
+      switch (id) {
+        case "screen": target = this.world(p.screenAt); dist = 300; dir = new THREE.Vector3(0.1, 0.3, 1); break;
+        case "spool": target = this.world(p.spoolAt); dist = 600; dir = new THREE.Vector3(0.6, 0.3, 1); break;
+        case "gantry": target = this.world(p.yCarriage ?? p.gantry).add(new THREE.Vector3(BX / 2, 60, 0)); dist = r * 1.6; break;
+        case "top": target = c; dist = r * 3; dir = new THREE.Vector3(0, 1, 0.01); break;
+        case "side": target = c; dist = r * 3; dir = new THREE.Vector3(1, 0.2, 0); break;
+        case "back": target = c; dist = r * 3; dir = new THREE.Vector3(-0.3, 0.3, -1); break;
+        default: target = c; dist = r * 2.9; dir = new THREE.Vector3(0.45, 0.55, 1);   // from above the front, to see the head and bed
+      }
+      const to: [THREE.Vector3, THREE.Vector3] = [target.clone().add(dir.normalize().multiplyScalar(dist)), target];
+      this.fly = { from: [this.camera.position.clone(), this.orbit.target.clone()], to, t: 0 };
+      this.dirty = true;
+      return;
+    }
     const nozzle = () => this.world(p.head);
     switch (id) {
       case "nozzle": case "hotend": target = nozzle(); dist = 110; dir = new THREE.Vector3(0.5, 0.15, 1); break;
-      case "extruder": target = nozzle().add(new THREE.Vector3(0, 84, 0)); dist = 170; break;
+      case "extruder": target = nozzle().add(new THREE.Vector3(0, this.printer.real ? 50 : 84, 0)); dist = 170; break;
       case "fans": target = nozzle().add(new THREE.Vector3(0, 35, 0)); dist = 160; dir = new THREE.Vector3(-0.6, 0.2, 1); break;
-      case "bed": target = this.world(p.bed).add(new THREE.Vector3(BX / 2, 0, -this.printer.bed[1] / 2)); dist = 520; dir = new THREE.Vector3(0.1, 0.9, 0.6); break;
+      case "bed": target = this.world(p.bed).add(new THREE.Vector3(BX / 2, 0, -this.printer.bed[1] / 2)); dist = Math.max(520, BX * 1.6); dir = new THREE.Vector3(0.1, 0.9, 0.6); break;
       case "x-motor": case "belts": target = this.world(p.xPulley); dist = 200; dir = new THREE.Vector3(-0.4, 0.3, 1); break;
       case "y-motor": target = this.world(p.yPulley); dist = 260; dir = new THREE.Vector3(0.6, 0.4, -1); break;
       case "z-motors": case "leadscrews": target = this.world(p.zScrews[0]).add(new THREE.Vector3(0, 40, 0)); dist = 260; dir = new THREE.Vector3(-0.5, 0.25, 1); break;
