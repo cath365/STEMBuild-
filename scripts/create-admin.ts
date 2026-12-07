@@ -88,6 +88,7 @@ try {
     update: { displayName: name, passwordHash, role: "ADMIN", isActive: true, failedLoginCount: 0, lockedUntil: null },
   });
   if (existing) await db.session.deleteMany({ where: { userId: user.id } });   // old sessions end with the old password
+  await db.auditLog.create({ data: { actorId: null, actorRole: null, action: existing ? "account.admin_promote_cli" : "account.admin_create_cli", targetType: "User", targetId: user.id, summary: `${existing ? `Existing account ${user.email} made administrator` : `Administrator ${user.email} created`} with the admin:create command.`, metadata: { previousRole: existing?.role ?? null } } });
   console.log(`\n✔ ${existing ? "Updated" : "Created"} administrator ${user.email}. Sign in at /login.\n`);
 } catch (error) {
   const code = (error as { code?: string }).code;

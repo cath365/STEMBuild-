@@ -6,6 +6,7 @@ import { createCoachSession, generateAdaptedCoachSteps, type LearnerCoachSnapsho
 import { db } from "@/lib/db";
 import { recordLearningEvent, resolveAssignedLessonContext } from "@/lib/learning-events";
 import { requireRole } from "@/lib/session";
+import { POLICIES, enforceRateLimit } from "@/lib/rate-limit";
 
 const CHECK_OUTCOMES = new Set(["WORKED", "PARTLY_WORKED", "DID_NOT_WORK", "NEED_TEACHER"]);
 
@@ -18,6 +19,7 @@ export async function generateAiLabCoachPlan(formData: FormData) {
   const lessonId = shortText(formData.get("lessonId"), 100);
   const hardwarePlatformId = shortText(formData.get("hardwarePlatformId"), 100) || null;
   if (!lessonId) throw new Error("Choose a lesson for the AI Lab Coach.");
+  await enforceRateLimit(POLICIES.aiCoachPerUser, user.id);
 
   const session = await createCoachSession(user.id, lessonId, hardwarePlatformId);
   revalidatePath("/dashboard/student/ai-lab-coach");

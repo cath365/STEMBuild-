@@ -199,6 +199,7 @@ model User {
   challengeAttempts       ChallengeAttempt[]
   tokensCreated           AccountToken[]          @relation("AccountTokenCreator")
   accountTokens           AccountToken[]          @relation("AccountTokenUser")
+  auditLogs               AuditLog[]              @relation("AuditActor")
 
   @@index([schoolId, role])
 }
@@ -1034,4 +1035,34 @@ model AiHelpRequest {
   lesson     Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
 
   @@index([studentId, lessonId, createdAt])
+}
+
+/// Append-only record of sensitive administrator, teacher and account changes.
+/// actorId is kept nullable so entries survive when the acting account is deleted.
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actorRole  Role?
+  action     String
+  targetType String
+  targetId   String?
+  summary    String
+  metadata   Json?
+  ipHash     String?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId])
+  @@index([action, createdAt])
+}
+
+/// Fixed-window request counters shared by every server instance. Keys contain only hashes.
+model RateLimitBucket {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
 }

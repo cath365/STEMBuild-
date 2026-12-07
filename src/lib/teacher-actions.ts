@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { requireRole } from "@/lib/session";
 import { assessmentInput } from "@/lib/validation";
 import { recomputeLessonProgress } from "@/lib/progress";
+import { recordAudit } from "@/lib/audit";
 
 function joinCode() { return `STEM-${randomBytes(3).toString("hex").toUpperCase()}`; }
 
@@ -24,10 +25,13 @@ export async function addStudentToClass(classroomId: string, formData: FormData)
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const student = await db.user.findUnique({ where: { email } });
   if (!student || student.role !== "STUDENT" || !student.isActive || student.schoolId !== classroom.schoolId) throw new Error("No active student in this school was found with that email.");
-  await db.classEnrollment.upsert({
-    where: { classroomId_studentId: { classroomId, studentId: student.id } },
-    create: { classroomId, studentId: student.id, status: "ACTIVE" },
-    update: { status: "ACTIVE" },
+  await db.$transaction(async (tx) => {
+    await tx.classEnrollment.upsert({
+      where: { classroomId_studentId: { classroomId, studentId: student.id } },
+      create: { classroomId, studentId: student.id, status: "ACTIVE" },
+      update: { status: "ACTIVE" },
+    });
+    await recordAudit({ actor: teacher, action: "class.add_student", targetType: "Classroom", targetId: classroomId, summary: `${student.displayName} (${student.email}) added to class "${classroom.name}".`, metadata: { studentId: student.id } }, tx);
   });
   revalidatePath(`/dashboard/teacher/classes/${classroomId}`);
 }
@@ -75,6 +79,7 @@ export async function assessPractical(submissionId: string, formData: FormData) 
   const assessedAt = new Date();
 
   await db.$transaction(async (tx) => {
+    const previous = await tx.practicalAssessment.findUnique({ where: { submissionId }, include: { scores: { select: { criterionId: true, score: true } } } });
     const assessment = await tx.practicalAssessment.upsert({
       where: { submissionId },
       create: { submissionId, teacherId: teacher.id, totalScore, maxScore, feedback, assessedAt },
@@ -83,6 +88,20 @@ export async function assessPractical(submissionId: string, formData: FormData) 
     await tx.criterionScore.deleteMany({ where: { assessmentId: assessment.id } });
     await tx.criterionScore.createMany({ data: scores.map(({ skillId: _skillId, maxScore: _maxScore, ...s }) => ({ ...s, assessmentId: assessment.id })) });
     await tx.practicalSubmission.update({ where: { id: submissionId }, data: { status: decision === "NEEDS_REVISION" ? "NEEDS_REVISION" : "ASSESSED" } });
+    await recordAudit({
+      actor: teacher,
+      action: previous ? "assessment.practical.rescore" : "assessment.practical.score",
+      targetType: "PracticalSubmission",
+      targetId: submissionId,
+      summary: `${previous ? `Re-scored from ${previous.totalScore}/${previous.maxScore} to` : "Scored"} ${totalScore}/${maxScore} (${reviewOutcome}) for "${submission.task.title}".`,
+      metadata: {
+        studentId: submission.studentId,
+        decision,
+        outcome: reviewOutcome,
+        scores: scores.map((item) => ({ criterionId: item.criterionId, score: item.score, maxScore: item.maxScore })),
+        previous: previous ? { totalScore: previous.totalScore, maxScore: previous.maxScore, teacherId: previous.teacherId, assessedAt: previous.assessedAt.toISOString(), scores: previous.scores } : null,
+      },
+    }, tx);
 
     const common = {
       learnerId: submission.studentId,
@@ -158,6 +177,7 @@ export async function assessProject(submissionId: string, formData: FormData) {
   const assessedAt = new Date();
 
   await db.$transaction(async (tx) => {
+    const previous = await tx.projectAssessment.findUnique({ where: { submissionId }, include: { scores: { select: { criterionId: true, score: true } } } });
     const assessment = await tx.projectAssessment.upsert({
       where: { submissionId },
       create: { submissionId, teacherId: teacher.id, totalScore, maxScore, feedback, assessedAt },
@@ -166,6 +186,20 @@ export async function assessProject(submissionId: string, formData: FormData) {
     await tx.projectCriterionScore.deleteMany({ where: { assessmentId: assessment.id } });
     await tx.projectCriterionScore.createMany({ data: scores.map(({ skillId: _skillId, maxScore: _maxScore, ...s }) => ({ ...s, assessmentId: assessment.id })) });
     await tx.projectSubmission.update({ where: { id: submissionId }, data: { status: decision === "NEEDS_REVISION" ? "NEEDS_REVISION" : "ASSESSED" } });
+    await recordAudit({
+      actor: teacher,
+      action: previous ? "assessment.project.rescore" : "assessment.project.score",
+      targetType: "ProjectSubmission",
+      targetId: submissionId,
+      summary: `${previous ? `Re-scored from ${previous.totalScore}/${previous.maxScore} to` : "Scored"} ${totalScore}/${maxScore} (${reviewOutcome}) for project "${submission.project.title}".`,
+      metadata: {
+        studentId: submission.studentId,
+        decision,
+        outcome: reviewOutcome,
+        scores: scores.map((item) => ({ criterionId: item.criterionId, score: item.score, maxScore: item.maxScore })),
+        previous: previous ? { totalScore: previous.totalScore, maxScore: previous.maxScore, teacherId: previous.teacherId, assessedAt: previous.assessedAt.toISOString(), scores: previous.scores } : null,
+      },
+    }, tx);
 
     const common = {
       learnerId: submission.studentId,

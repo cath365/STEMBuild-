@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/session";
+import { POLICIES, hitRateLimit } from "@/lib/rate-limit";
 import type { OfflineSyncOperation } from "@/lib/offline-types";
 
 const MAX_OPERATIONS = 25;
@@ -30,6 +31,11 @@ export async function POST(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   if (user.role !== "STUDENT") return NextResponse.json({ error: "Student account required." }, { status: 403 });
+  const limit = await hitRateLimit(POLICIES.offlineSyncPerUser, user.id);
+  if (!limit.allowed) {
+    const retryAfter = limit.resetAt ? Math.max(1, Math.ceil((limit.resetAt.getTime() - Date.now()) / 1000)) : 60;
+    return NextResponse.json({ error: limit.message }, { status: 429, headers: { "Retry-After": String(retryAfter) } });
+  }
 
   let body: { operations?: OfflineSyncOperation[] };
   try {
