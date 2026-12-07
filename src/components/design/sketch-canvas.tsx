@@ -257,14 +257,18 @@ export function SketchCanvas(props: Props) {
         {selected.kind === "rect" && (["a", "b"] as const).map((w) => <rect key={w} data-kind="corner" data-id={selected.id} data-which={w} x={selected[w].x - 4 * px} y={-selected[w].y - 4 * px} width={8 * px} height={8 * px} className="ds-handle" strokeWidth={sw} />)}
       </g>}
 
-      {layer === "parts" && parts.map((placed) => {
+      {layer === "parts" && parts.map((placed, index) => {
         const spec = partById(placed.partId);
         if (!spec) return null;
+        // Stacked parts (flight controller on ESC on battery) share one label: the top part's, plus a count.
+        const near = (o: PlacedPart) => partById(o.partId)?.category !== "prop" && Math.hypot(o.x - placed.x, o.y - placed.y) < 8;
+        const covered = parts.slice(index + 1).some(near);
+        const under = parts.slice(0, index).filter(near).length;
         const outline = footprint(placed, spec);
         const isProp = spec.category === "prop";
         return <g key={placed.uid} data-kind="part" data-id={placed.uid} className={`ds-part${placed.uid === selectedPart ? " is-selected" : ""}${isProp ? " is-prop" : ""}`}>
           <polygon points={poly(outline)} fill={spec.color} strokeWidth={(placed.uid === selectedPart ? 2.4 : 1.2) * px} />
-          {!isProp && <text x={placed.x} y={-placed.y} fontSize={Math.max(3, 11 * px)} textAnchor="middle" dominantBaseline="middle">{spec.name.split(" (")[0].split(" ").slice(0, 2).join(" ")}</text>}
+          {!isProp && !covered && <text x={placed.x} y={-placed.y} fontSize={Math.max(3, 11 * px)} textAnchor="middle" dominantBaseline="middle">{spec.name.split(" (")[0].split(" ").slice(0, 2).join(" ")}{under > 0 ? ` +${under}` : ""}</text>}
         </g>;
       })}
       {layer === "parts" && props.centreOfMass && <g className="ds-com" transform={`translate(${props.centreOfMass.x} ${-props.centreOfMass.y})`}>

@@ -270,7 +270,14 @@ export function recommendPrinters(job: Job, partSize: Vec3 | null, colours = 1):
       const sorted = [...partSize].sort((a, b) => b - a), vol = [...printer.volume].sort((a, b) => b - a);
       const fits = sorted.every((d, i) => d <= vol[i] - 2);
       if (!fits) { score -= 60; problems.push(`The part (${partSize.map((n) => Math.round(n)).join(" × ")} mm) is bigger than its ${printer.volume.map((n) => Math.round(n)).join(" × ")} mm build volume: it would need splitting.`); }
-      else { score += 20; const spare = Math.max(...printer.volume) / Math.max(1, sorted[0]); if (spare > 4) score -= 8; }
+      else {
+        score += 20;
+        const spare = Math.max(...printer.volume) / Math.max(1, sorted[0]); if (spare > 4) score -= 8;
+        // Fits as it lies now (turning it on the bed is fine)? If only on its side, say so.
+        const [w, d, h] = partSize, [bx, by, bz] = printer.volume;
+        const flat = h <= bz - 2 && ((w <= bx - 2 && d <= by - 2) || (d <= bx - 2 && w <= by - 2));
+        if (!flat) { score -= 20; problems.push("Only fits if you stand the part on its side, which can make it weaker and need supports. Use “Find the best orientation” to check."); }
+      }
     }
     if (job === "colour") {
       if (printer.maxColours >= colours && colours > 1) { score += 30; reasons.push(`Switches between up to ${printer.maxColours} colours with its ${printer.colourSystem}`); }

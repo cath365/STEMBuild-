@@ -208,6 +208,10 @@ test("printers behave like the real machines", () => {
 
 test("the recommended machine depends on what is printed", () => {
   const detail = recommendPrinters("detail", [20, 20, 15]);
+  // A flat 196 mm drone frame only fits the Saturn standing on its edge: it must say so.
+  const saturn = recommendPrinters("detail", [196, 196, 5]).find((r) => r.printer.id === "elegoo-saturn-4-ultra-16k")!;
+  assert.ok(saturn.problems.some((p) => /on its side/.test(p)));
+  assert.ok(!recommendPrinters("everyday", [196, 196, 5]).find((r) => r.printer.id === "bambu-a1")!.problems.some((p) => /on its side/.test(p)));
   assert.equal(detail[0].printer.technology, "RESIN");
   const colour = recommendPrinters("colour", [100, 100, 60], 4);
   assert.ok(colour[0].printer.maxColours >= 4, colour[0].printer.id);

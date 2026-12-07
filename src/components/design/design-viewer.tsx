@@ -1,11 +1,9 @@
 "use client";
-/* eslint-disable react-hooks/immutability -- Three.js objects are imperative scene resources owned by refs, not React state. */
 
 import { useEffect, useRef, useState } from "react";
 import { triangleNormal, type Mesh, type Vec3 } from "@/lib/design/mesh";
 import { partById, type PlacedPart } from "@/lib/design/engineering";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 
 function remoteImport(url: string): Promise<Record<string, Any>> {

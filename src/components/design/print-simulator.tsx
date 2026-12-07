@@ -120,6 +120,7 @@ export function PrintSimulator({ mesh, printer, hours, showOverhangs }: Props) {
     if (mesh && mesh.triangles.length) {
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(mesh.triangles, 3));
+      g.translate(0, 0, 0.2); // a hair above the bed/plate surface, so the two never flicker
       g.computeVertexNormals();
       const colors = new Float32Array(mesh.triangles.length);
       const base = printer.technology === "FDM" ? [0.95, 0.62, 0.2] : printer.technology === "RESIN" ? [0.55, 0.62, 0.72] : [0.93, 0.93, 0.9];
@@ -130,15 +131,22 @@ export function PrintSimulator({ mesh, printer, hours, showOverhangs }: Props) {
         for (let k = 0; k < 3; k++) colors.set(over ? [0.86, 0.2, 0.12] : base, i + k * 3);
       }
       g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, side: THREE.DoubleSide, clippingPlanes: [clip], transparent: printer.technology === "RESIN", opacity: printer.technology === "RESIN" ? 0.92 : 1 });
-      partHolder.add(new THREE.Mesh(g, mat));
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, side: THREE.FrontSide, clippingPlanes: [clip], transparent: printer.technology === "RESIN", opacity: printer.technology === "RESIN" ? 0.92 : 1 });
+      // Inside faces seen through the cut are drawn flat, so the newest layer reads as a solid top surface.
+      const cut = new THREE.MeshBasicMaterial({ color: new THREE.Color(base[0] * 0.82, base[1] * 0.82, base[2] * 0.82), side: THREE.BackSide, clippingPlanes: [clip] });
+      partHolder.add(new THREE.Mesh(g, mat), new THREE.Mesh(g, cut));
       partHeight = Math.max(0.5, meshBounds(mesh).size[2]);
     }
     const bounds = mesh ? meshBounds(mesh) : { min: [-20, -20, 0], max: [20, 20, 20] };
 
     const machine: Any = { update: () => undefined };
     // Keep the part below height z (in its own coordinates) and hide the rest, wherever the part has moved.
-    const setClip = (z: number) => { partHolder.updateWorldMatrix(true, false); clip.set(new THREE.Vector3(0, 0, -1), z).applyMatrix4(partHolder.matrixWorld); };
+    // Nothing exists before the first layer; a hair of slack stops the bottom face flickering against the bed.
+    const setClip = (z: number) => {
+      partHolder.visible = z > 0;
+      partHolder.updateWorldMatrix(true, false);
+      clip.set(new THREE.Vector3(0, 0, -1), z - 0.01).applyMatrix4(partHolder.matrixWorld);
+    };
     const head = new THREE.Group();
     const hotend = box(Math.max(30, vx * 0.12), Math.max(30, vx * 0.12), Math.max(36, vz * 0.12), headMat);
     hotend.position.z = Math.max(36, vz * 0.12) / 2 + 4;
