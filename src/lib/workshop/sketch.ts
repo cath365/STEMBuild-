@@ -5,8 +5,15 @@
 //   mitred (the two wall faces meet in a point) so walls join cleanly; a closed wall makes a ring.
 // The sketch is kept on the part, so it can be opened and changed again; its features carry ids that
 // start with "sk-", and applying the sketch replaces them.
+// Shapes drawn since the precise-drawing update carry v: 2:
+// - circles are exact to 0.005 mm: a hole's flat sides lie on the circle (never smaller than typed),
+//   a solid circle's corners lie on it (never bigger);
+// - op "auto": a closed shape inside another is a hole through it; a shape inside a hole is solid
+//   again (an island). Any shape can be switched to "add" (solid) or "cut" (hole) by hand.
+// Shapes without v: 2 (drawn before) build exactly as they always did.
 
 import type { Feature, PartDef } from "./cad";
+import { ensureCCW, offsetPolygon } from "@/lib/design/geometry";
 
 export type SkPt = [number, number];
 export type SkKind = "poly" | "rect" | "circle" | "wall";
@@ -16,12 +23,15 @@ export type SkShape = {
   pts: SkPt[];
   /** Walls only: a closed wall goes round back to its first point. Polys are always closed. */
   closed?: boolean;
-  /** Raised this high (mm), starting at `z` (mm, default 0). */
+  /** Raised this high (mm), starting at `z` (mm, default 0). An automatic hole goes through the shape around it instead. */
   h: number; z?: number;
-  op: "add" | "cut";
+  /** "auto" (v: 2 shapes): a hole when inside a solid shape, solid otherwise. */
+  op: "add" | "cut" | "auto";
   /** Walls: thickness (mm). */
   thick?: number;
   name?: string;
+  /** 2 = drawn with exact circles and automatic holes. */
+  v?: 2;
 };
 export type Sketch = { shapes: SkShape[]; grid: number };
 
@@ -107,27 +117,148 @@ export function shapeProblem(s: SkShape): string | null {
   return null;
 }
 
-/** The part features for a sketch (shapes in drawing order; a cut takes away from what is above it). */
-export function sketchFeatures(sk: Sketch): Feature[] {
-  const out: Feature[] = [];
+/** Largest distance an exact circle's facets may be from the true circle (mm). */
+export const CIRCLE_TOL = 0.005;
+/** How many flat sides a circle of radius r needs to stay within `tol` of the true circle. */
+export function circleSegments(r: number, tol = CIRCLE_TOL) {
+  const c = 1 - tol / Math.max(r, 1e-9);
+  return Math.min(720, Math.max(16, c <= -1 ? 16 : Math.ceil(Math.PI / Math.acos(c))));
+}
+/**
+ * An exact circle as a polygon (counter-clockwise). `outside`: the flat sides touch the circle and the
+ * corners stand out (a hole is never smaller than drawn); otherwise the corners lie on the circle (a
+ * solid is never bigger).
+ */
+export function circlePoly(c: SkPt, r: number, outside: boolean): SkPt[] {
+  const n = circleSegments(r), R = outside ? r / Math.cos(Math.PI / n) : r;
+  // Outside: a corner half a step round, so the sides' middles fall on 0°, 90°, … (the circle's extremes).
+  const a0 = outside ? Math.PI / n : 0;
+  return Array.from({ length: n }, (_, i) => { const a = a0 + (2 * Math.PI * i) / n; return [c[0] + R * Math.cos(a), c[1] + R * Math.sin(a)] as SkPt; });
+}
+
+const isArea = (s: SkShape) => s.kind !== "wall";
+function inPolys(p: SkPt, polys: SkPt[][]) {
+  let inside = false;
+  for (const poly of polys) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function segmentsCross(a: SkPt, b: SkPt, c: SkPt, d: SkPt) {
+  const o = (p: SkPt, q: SkPt, r: SkPt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const d1 = o(c, d, a), d2 = o(c, d, b), d3 = o(a, b, c), d4 = o(a, b, d);
+  return ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) && ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9));
+}
+/** Is shape b wholly inside shape a (every corner inside, no edges crossing)? */
+function insideOf(b: SkPt[][], a: SkPt[][]) {
+  if (!b[0]?.every((p) => inPolys(p, a))) return false;
+  for (const pb of b) for (let i = 0; i < pb.length; i++) for (const pa of a) for (let j = 0; j < pa.length; j++)
+    if (segmentsCross(pb[i], pb[(i + 1) % pb.length], pa[j], pa[(j + 1) % pa.length])) return false;
+  return true;
+}
+
+export type Resolved = { op: "add" | "cut"; auto: boolean; parent?: string; depth: number };
+/**
+ * What every shape becomes: for "auto" shapes, a hole when the smallest shape around it is solid, and
+ * solid when it has nothing around it or sits inside a hole. Shapes with "add" / "cut" are as set.
+ */
+export function resolveSketch(sk: Sketch): Map<string, Resolved> {
+  const areas = sk.shapes.filter((s) => isArea(s) && !shapeProblem(s)).map((s) => ({ s, polys: shapePolys(s), area: Math.abs(polyArea(shapePolys(s)[0] ?? [])) }));
+  const parent = new Map<string, string>();
+  for (const b of areas) {
+    let best: (typeof areas)[number] | null = null;
+    // Only a shape it shares height with: a block standing on top of a plate is not inside it.
+    const bz = b.s.z ?? 0, over = (a: (typeof areas)[number]) => { const az = a.s.z ?? 0; return bz < az + a.s.h - 1e-9 && bz + b.s.h > az + 1e-9; };
+    for (const a of areas) if (a !== b && a.area > b.area + 1e-9 && over(a) && insideOf(b.polys, a.polys) && (!best || a.area < best.area)) best = a;
+    if (best) parent.set(b.s.id, best.s.id);
+  }
+  const byId = new Map(sk.shapes.map((s) => [s.id, s]));
+  const out = new Map<string, Resolved>();
+  const resolve = (id: string, guard = 0): Resolved => {
+    const done = out.get(id); if (done) return done;
+    const s = byId.get(id)!, p = parent.get(id);
+    const up = p && guard < 400 ? resolve(p, guard + 1) : null;
+    const op = s.op !== "auto" ? s.op : !up ? "add" : up.op === "add" ? "cut" : "add";
+    const r: Resolved = { op, auto: s.op === "auto", ...(p ? { parent: p } : {}), depth: up ? up.depth + 1 : 0 };
+    out.set(id, r);
+    return r;
+  };
+  for (const s of sk.shapes) resolve(s.id);
+  return out;
+}
+
+/** A v: 2 shape's outline, holes grown by `grow` mm on every side (FDM hole compensation). */
+function exactPolys(s: SkShape, hole: boolean, grow: number): SkPt[][] {
+  if (s.kind === "circle") return [circlePoly(s.pts[0], dist(s.pts[0], s.pts[1]) + grow, hole)];
+  if (!grow) return shapePolys(s);
+  if (s.kind === "rect") {
+    const [[x1, y1], [x2, y2]] = s.pts, lx = Math.min(x1, x2) - grow, hx = Math.max(x1, x2) + grow, ly = Math.min(y1, y2) - grow, hy = Math.max(y1, y2) + grow;
+    return [[[lx, ly], [hx, ly], [hx, hy], [lx, hy]]];
+  }
+  if (s.kind === "poly") return [offsetPolygon(ensureCCW(s.pts.map(([x, y]) => ({ x, y }))), grow).map((q): SkPt => [q.x, q.y])];
+  return shapePolys(s);
+}
+
+export type SketchBuild = {
+  /** FDM hole compensation (mm added to each hole's width): holes of shapes drawn with v: 2 print this much wider. */
+  holeComp?: number;
+};
+
+/**
+ * The part features for a sketch. Shapes are built in drawing order (a cut takes away from what is
+ * above it), except holes and islands found automatically, which follow, inner ones last.
+ */
+export function sketchFeatures(sk: Sketch, opts: SketchBuild = {}): Feature[] {
+  const res = resolveSketch(sk);
+  const byId = new Map(sk.shapes.map((s) => [s.id, s]));
+  const first: SkShape[] = [], later: SkShape[] = [];
   for (const s of sk.shapes) {
     if (shapeProblem(s)) continue;
-    const id = `${SKETCH_PREFIX}${s.id}`, z = s.z ?? 0;
-    if (s.kind === "circle") {
-      out.push({ id, type: "cylinder", d: r3(dist(s.pts[0], s.pts[1]) * 2), h: s.h, at: [s.pts[0][0], s.pts[0][1], z], axis: "z", op: s.op });
+    (s.op === "auto" && (res.get(s.id)?.depth ?? 0) > 0 ? later : first).push(s);
+  }
+  later.sort((a, b) => res.get(a.id)!.depth - res.get(b.id)!.depth);
+  const out: Feature[] = [];
+  for (const s of [...first, ...later]) {
+    const id = `${SKETCH_PREFIX}${s.id}`, r = res.get(s.id)!, op = r.op;
+    if (s.v !== 2) {
+      // Drawn before precise drawing: built exactly as it always was.
+      const z = s.z ?? 0;
+      if (s.kind === "circle") { out.push({ id, type: "cylinder", d: r3(dist(s.pts[0], s.pts[1]) * 2), h: s.h, at: [s.pts[0][0], s.pts[0][1], z], axis: "z", op }); continue; }
+      out.push({ id, type: "outline", name: s.name ?? (s.kind === "wall" ? "Wall" : "Sketch"), polys: shapePolys(s), h: s.h, at: [0, 0, z], op });
       continue;
     }
-    out.push({ id, type: "outline", name: s.name ?? (s.kind === "wall" ? "Wall" : "Sketch"), polys: shapePolys(s), h: s.h, at: [0, 0, z], op: s.op });
+    const hole = op === "cut";
+    // An automatic hole goes right through the shape it is in.
+    const host = s.op === "auto" && hole && r.parent ? byId.get(r.parent) : undefined;
+    const z = host ? (host.z ?? 0) : (s.z ?? 0), h = host ? host.h : s.h;
+    const grow = hole && s.kind !== "wall" ? Math.max(0, opts.holeComp ?? 0) / 2 : 0;
+    out.push({ id, type: "outline", name: s.name ?? (s.kind === "wall" ? "Wall" : hole ? "Hole" : "Sketch"), polys: exactPolys(s, hole, grow), h, at: [0, 0, z], op });
   }
   return out;
 }
 
 /** The part with its sketch applied: the previous sketch features are replaced, other features kept. */
-export function applySketch(part: PartDef, sk: Sketch): PartDef {
+export function applySketch(part: PartDef, sk: Sketch, opts: SketchBuild = {}): PartDef {
   const keep = part.features.filter((f) => !f.id.startsWith(SKETCH_PREFIX));
-  const made = sketchFeatures(sk);
+  const made = sketchFeatures(sk, opts);
   // Sketch solids go first, so features added by hand afterwards (holes, fillets) still act on them.
   return { ...part, sketch: sk, features: [...made, ...keep] };
+}
+
+/** Does FDM hole compensation change this part (has it holes drawn with exact sizes)? */
+export const hasCompensatedHoles = (part: PartDef) => {
+  if (!part.sketch) return false;
+  const res = resolveSketch(part.sketch);
+  return part.sketch.shapes.some((s) => s.v === 2 && s.kind !== "wall" && res.get(s.id)?.op === "cut");
+};
+/**
+ * The part as it should be printed: holes drawn on the board widened by `comp` mm (the part's own
+ * scale is allowed for, so the printed hole is `comp` wider). Unchanged when there is nothing to widen.
+ */
+export function forPrinting(part: PartDef, comp: number): PartDef {
+  if (!(comp > 0) || !part.sketch || !hasCompensatedHoles(part)) return part;
+  return applySketch(part, part.sketch, { holeComp: comp / (part.scale && part.scale > 0 ? part.scale : 1) });
 }
 
 /** Lengths of every edge of a shape, for the dimensions shown on the plan. */
@@ -152,7 +283,8 @@ export function cleanSketch(raw: unknown): Sketch | undefined {
     const pts = Array.isArray(s.pts) ? s.pts.slice(0, 1000).map(pt).filter((p): p is SkPt => !!p) : [];
     const kind = s.kind as SkKind;
     if ((kind === "rect" || kind === "circle") && pts.length !== 2) return [];
-    return [{ id: s.id, kind, pts, h: num(s.h, 0, 100000, 10), op: s.op === "cut" ? "cut" : "add",
+    const v2 = s.v === 2;
+    return [{ id: s.id, kind, pts, h: num(s.h, 0, 100000, 10), op: s.op === "cut" ? "cut" : s.op === "auto" && v2 ? "auto" : "add", ...(v2 ? { v: 2 as const } : {}),
       ...(s.closed === true ? { closed: true } : {}), ...(s.z !== undefined ? { z: num(s.z, -100000, 100000, 0) } : {}),
       ...(kind === "wall" ? { thick: num(s.thick, 0.1, 10000, 4) } : {}), ...(typeof s.name === "string" ? { name: s.name.slice(0, 60) } : {}) }];
   });

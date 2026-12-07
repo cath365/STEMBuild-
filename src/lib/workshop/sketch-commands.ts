@@ -93,7 +93,9 @@ export function startTool(b: Board, tool: Tool): Step {
 }
 
 function makeShape(b: Board, kind: SkKind, pts: SkPt[], def: Defaults, newId: () => string, closed = false): Step {
-  const s: SkShape = { id: newId(), kind, pts, h: kind === "wall" ? def.wallH : def.h, op: def.op,
+  const s: SkShape = { id: newId(), kind, pts, h: kind === "wall" ? def.wallH : def.h,
+    // A wall is never found inside a shape, so "automatic" means solid for it.
+    op: kind === "wall" && def.op === "auto" ? "add" : def.op, v: 2,
     ...(kind === "wall" ? { thick: def.thick, ...(closed ? { closed: true } : {}) } : {}) };
   const problem = shapeProblem(s);
   if (problem) return err(b, problem);

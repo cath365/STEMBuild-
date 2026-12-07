@@ -13,6 +13,8 @@ import { heatingSeconds, motionSeconds } from "@/lib/workshop/machine";
 import { checkSettings, DEFAULT_SETTINGS, MATERIALS, type Material, type PrinterProfile, type SliceIssue, type SliceSettings } from "@/lib/workshop/slicer";
 import { PrinterMachine, type MachineEvent, type Scenario } from "@/lib/workshop/machine";
 import { PrinterScene, type ComponentId, type Quality } from "./printer-scene";
+import { forPrinting } from "@/lib/workshop/sketch";
+import { readHoleComp } from "./hole-comp";
 
 /** A part sliced and loaded into the printer, with what the slicer reported. */
 export type RigJob = { partId: string; partName: string; out: SliceOutput; check: GcodeCheck; issues: SliceIssue[]; heat: number; motion: number; lineWidth: number };
@@ -156,7 +158,7 @@ export class PrinterRig {
       const { printer, settings, material } = this.setup;
       const errs = checkSettings(printer, settings, material).filter((i) => i.severity === "error");
       if (errs.length) throw new Error(errs.map((i) => i.message).join(" "));
-      const out = await slicePart(def, printer, settings, material);
+      const out = await slicePart(forPrinting(def, readHoleComp()), printer, settings, material);
       if (!out.gcode) throw new Error(out.sliced.issues.map((i) => i.message).join(" ") || "Nothing to print.");
       const check = readGcode(out.gcode.gcode, { bed: printer.bed, height: printer.height, filament: printer.filament });
       if (check.errors.length) throw new Error(`The G-code check found ${check.errors.length} problems: ${check.errors[0]}`);

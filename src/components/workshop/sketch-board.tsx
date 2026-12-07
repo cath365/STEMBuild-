@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import { DEFAULT_COLOUR, type EvalResult, type PartDef } from "@/lib/workshop/cad";
 import { buildPart } from "@/lib/workshop/kernel-client";
 import { wid } from "@/lib/workshop/project";
-import { angleOf, applySketch, dist, edgeLengths, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
+import { angleOf, applySketch, dist, edgeLengths, resolveSketch, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
 import { cancel, COMMAND_OF, finish, pointInput, prompt, startTool, textInput, type Board, type Draft, type Msg, type Step, type Tool } from "@/lib/workshop/sketch-commands";
 import { SketchPreview } from "./sketch-3d";
 
@@ -48,7 +48,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const [pan, setPan] = useState<{ x: number; y: number; cx: number; cy: number } | null>(null);
   const [size, setSize] = useState({ w: 600, h: 500 });
   const [view, setView] = useState<{ cx: number; cy: number; k: number } | null>(null);
-  const [next, setNext] = useState({ h: 10, wallH: 60, thick: 4, op: "add" as "add" | "cut" });
+  const [next, setNext] = useState({ h: 10, wallH: 60, thick: 4, op: "auto" as SkShape["op"] });
   const [result, setResult] = useState<{ key: string; r?: EvalResult; error?: string } | null>(null);
   const [shift, setShift] = useState(false);
   const [last, setLast] = useState<SkKind | undefined>(undefined);
@@ -224,7 +224,11 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     grown.current = valid.length;
     preview.current?.setSolid(shown?.mesh ?? null, part.colour ?? DEFAULT_COLOUR, grow);
   }, [shown, part.colour, valid.length]);
-  useEffect(() => { preview.current?.setPlan(sk.shapes.map((s) => ({ polys: shapePolys(s), cut: s.op === "cut" })), sk.grid); }, [sk]);
+  // What each shape is now: automatic shapes are holes or solid depending on what they are inside.
+  const resolved = useMemo(() => resolveSketch(sk), [sk]);
+  const isHole = (s: SkShape) => (resolved.get(s.id)?.op ?? s.op) === "cut";
+  const through = (s: SkShape) => s.v === 2 && s.op === "auto" && isHole(s) && !!resolved.get(s.id)?.parent;
+  useEffect(() => { preview.current?.setPlan(sk.shapes.map((s) => ({ polys: shapePolys(s), cut: (resolved.get(s.id)?.op ?? s.op) === "cut" })), sk.grid); }, [sk, resolved]);
 
   const done = () => { onDone(made); };
   const setShape = (id: string, patch: Partial<SkShape>) => commit({ ...sk, shapes: sk.shapes.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
@@ -259,7 +263,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   };
   const shapeEl = (s: SkShape) => {
     const isSel = s.id === sel;
-    const cls = `ws-sk-shape ${s.op === "cut" ? "cut" : s.kind === "wall" ? "wall" : "add"}${isSel ? " sel" : ""}`;
+    const cls = `ws-sk-shape ${isHole(s) ? "cut" : s.kind === "wall" ? "wall" : "add"}${isSel ? " sel" : ""}`;
     const dims = s.kind === "circle"
       ? [(() => { const [x, y] = toS(s.pts[0]); return <text key="d" x={x} y={y + 4} className="ws-sk-dim">Ø{f1(dist(s.pts[0], s.pts[1]) * 2)}</text>; })()]
       : edgeLengths(s).map((e, i) => dimLabel(e.a, e.b, f1(e.len), `e${i}`, s.kind === "wall" ? (s.thick ?? 4) * k / 2 + 10 : 12));
@@ -311,7 +315,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         <label>Snap <select value={mode} onChange={(e) => setMode(e.target.value as SnapMode)} aria-label="Snap angle" data-testid="sk-snap"><option value="angle">15° steps</option><option value="ortho">Ortho 90° (F8)</option><option value="free">Free</option></select></label>
         <label title="Height of the next shape">Height <input type="number" min={0.2} step={1} value={next.h} onChange={(e) => setNext({ ...next, h: Math.max(0.2, Number(e.target.value) || 0.2) })} data-testid="sk-next-h" /></label>
         <label title="Height and thickness of the next wall">Wall <input type="number" min={0.2} step={1} value={next.wallH} onChange={(e) => setNext({ ...next, wallH: Math.max(0.2, Number(e.target.value) || 0.2) })} aria-label="Wall height" /> × <input type="number" min={0.4} step={0.5} value={next.thick} onChange={(e) => setNext({ ...next, thick: Math.max(0.4, Number(e.target.value) || 0.4) })} aria-label="Wall thickness" data-testid="sk-next-thick" /></label>
-        <select value={next.op} onChange={(e) => setNext({ ...next, op: e.target.value as "add" | "cut" })} aria-label="Next shape adds or cuts" data-testid="sk-next-op"><option value="add">Adds material</option><option value="cut">Cuts a hole</option></select>
+        <select value={next.op} onChange={(e) => setNext({ ...next, op: e.target.value as SkShape["op"] })} aria-label="Next shape: solid or hole" title="Automatic: a shape drawn inside another is a hole through it; a shape inside a hole is solid again" data-testid="sk-next-op"><option value="auto">Auto: inside = hole</option><option value="add">Always solid</option><option value="cut">Always a hole</option></select>
         <button type="button" onClick={undo} disabled={!history.length && !draft} title="Undo (Ctrl+Z)">Undo</button>
         <button type="button" onClick={fitPlan} title="Show the whole plan">Fit</button>
         <button type="button" className="ws-sk-done" onClick={done} disabled={!valid.length} data-testid="sk-done">Done: make 3D</button>
@@ -337,7 +341,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
           {!sk.shapes.length && !draft ? <div className="ws-sk-welcome" data-testid="sk-welcome">
             <b>New here? Three steps:</b>
             <ol><li>Pick a tool above (Rectangle is a good start) and click two corners on the grid. The sizes show while you draw. Or type: <kbd>REC</kbd> Enter, <kbd>0,0</kbd> Enter, <kbd>@60,40</kbd> Enter.</li>
-              <li>Each shape rises into 3D on the right. Set its height in the list; choose <i>Cuts a hole</i> for windows, doors and holes.</li>
+              <li>Each shape rises into 3D on the right. Set its height in the list; a shape drawn inside another becomes a hole through it (switch it in the list if you want it solid).</li>
               <li>Press <b>Done: make 3D</b>. The part keeps the sketch, so you can open it again and change it.</li></ol>
             <small>For a house: draw the floor with Rectangle, then the walls with Wall and click back on the first point to close the room.</small>
           </div> : null}
@@ -348,15 +352,20 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
           <ul className="ws-sk-list" aria-label="Shapes" data-testid="sk-list">
             {sk.shapes.map((s, i) => { const prob = shapeProblem(s); return <li key={s.id} className={s.id === sel ? "sel" : ""} onClick={() => setSel(s.id)}>
               <span className="ws-sk-name">{i + 1}. {s.name ?? KIND_NAME[s.kind]}{s.kind === "wall" ? (s.closed ? " (room)" : "") : ""}</span>
-              <select value={s.op} onChange={(e) => setShape(s.id, { op: e.target.value as "add" | "cut" })} aria-label={`Shape ${i + 1} adds or cuts`}><option value="add">add</option><option value="cut">cut</option></select>
-              <label>h <input type="number" min={0.2} step={1} value={s.h} onChange={(e) => setShape(s.id, { h: Math.max(0.2, Number(e.target.value) || 0.2) })} aria-label={`Shape ${i + 1} height`} data-testid={`sk-h-${i}`} /></label>
-              <label title="Starts this high above the plan">z <input type="number" step={1} value={s.z ?? 0} onChange={(e) => setShape(s.id, { z: Number(e.target.value) || 0 })} aria-label={`Shape ${i + 1} start height`} /></label>
+              <select value={s.op} onChange={(e) => setShape(s.id, { op: e.target.value as SkShape["op"] })} aria-label={`Shape ${i + 1}: solid or hole`} data-testid={`sk-op-${i}`}>
+                {s.v === 2 && s.kind !== "wall" ? <option value="auto">auto: {isHole(s) ? "hole" : "solid"}</option> : null}
+                <option value="add">solid</option><option value="cut">hole</option>
+              </select>
+              {through(s) ? <span className="pcb-muted" title="An automatic hole goes right through the shape it is drawn in" data-testid={`sk-through-${i}`}>through</span> : <>
+                <label>h <input type="number" min={0.2} step={1} value={s.h} onChange={(e) => setShape(s.id, { h: Math.max(0.2, Number(e.target.value) || 0.2) })} aria-label={`Shape ${i + 1} height`} data-testid={`sk-h-${i}`} /></label>
+                <label title="Starts this high above the plan">z <input type="number" step={1} value={s.z ?? 0} onChange={(e) => setShape(s.id, { z: Number(e.target.value) || 0 })} aria-label={`Shape ${i + 1} start height`} /></label>
+              </>}
               {s.kind === "wall" ? <label>t <input type="number" min={0.4} step={0.5} value={s.thick ?? 4} onChange={(e) => setShape(s.id, { thick: Math.max(0.4, Number(e.target.value) || 0.4) })} aria-label={`Shape ${i + 1} wall thickness`} /></label> : null}
               <button type="button" className="kit-clear" onClick={(e) => { e.stopPropagation(); commit({ ...sk, shapes: sk.shapes.filter((x) => x.id !== s.id) }); }} aria-label={`Remove shape ${i + 1}`}>✕</button>
               {prob ? <small className="pcb-warn">{prob}</small> : null}
             </li>; })}
           </ul>
-          <p className="pcb-muted ws-sk-note">Shapes are built in list order: a <i>cut</i> takes away from the shapes above it. Holes, fillets and other features added in the part editor stay after you change the sketch.</p>
+          <p className="pcb-muted ws-sk-note">Shapes are built in list order: a <i>hole</i> takes away from the shapes above it. An <i>auto</i> shape inside another is a hole right through it; one inside a hole is solid again. Holes, fillets and other features added in the part editor stay after you change the sketch.</p>
         </div>
       </div>
     </div>

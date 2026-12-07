@@ -15,6 +15,8 @@ import { heatingSeconds, motionSeconds } from "@/lib/workshop/machine";
 import { bestOrientation, compareOrientations, type Orientation } from "@/lib/workshop/mesh-import";
 import { toBinaryStl, toThreeMf } from "@/lib/workshop/mesh-export";
 import { MachineChooser } from "./machine-chooser";
+import { forPrinting } from "@/lib/workshop/sketch";
+import { readHoleComp } from "./hole-comp";
 import { checkSettings, DEFAULT_SETTINGS, MATERIALS, type Material, type SliceIssue, type SliceSettings } from "@/lib/workshop/slicer";
 import type { PrintRecord } from "./my-parts";
 import { ColourPicker } from "./part-editor";
@@ -108,7 +110,7 @@ export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog,
     setBusy("Slicing…"); setError(""); setSliced(null); setLayer(null);
     try {
       const rot = orient && orient.partId === part.id ? orient.list[orient.chosen].rot : undefined;
-      const out = await slicePart(part, prof, settings, material, rot);
+      const out = await slicePart(forPrinting(part, readHoleComp()), prof, settings, material, rot);
       if (!out.gcode) { setError(out.sliced.issues.map((i) => i.message).join(" ") || "Nothing to print."); return; }
       const c = readGcode(out.gcode.gcode, { bed: prof.bed, height: prof.height, filament: prof.filament });
       const nt = settings.nozzleTemp ?? MATERIALS[material].nozzle, bt = settings.bedTemp ?? MATERIALS[material].bed;

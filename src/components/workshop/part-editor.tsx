@@ -12,6 +12,9 @@ import { AiDesigner } from "./ai-designer";
 import { SketchBoard } from "./sketch-board";
 import type { Value } from "@/lib/workshop/expr";
 import { toBinaryStl } from "@/lib/workshop/mesh-export";
+import { buildPart } from "@/lib/workshop/kernel-client";
+import { forPrinting, hasCompensatedHoles } from "@/lib/workshop/sketch";
+import { useHoleComp } from "./hole-comp";
 import { wid } from "@/lib/workshop/project";
 import { PRINTERS, PRINTER_BY_ID } from "@/lib/workshop/slicer";
 
@@ -144,10 +147,14 @@ export function PartEditor({ part, onChange, result, error, onSave, onPlace, onS
   const moveFeature = (i: number, d: -1 | 1) => { const fs = [...part.features]; const j = i + d; if (j < 0 || j >= fs.length) return; [fs[i], fs[j]] = [fs[j], fs[i]]; onChange({ ...part, features: fs }); };
   const setMount = (i: number, m: Mount) => onChange({ ...part, mounts: part.mounts.map((x, j) => (j === i ? m : x)) });
   const size = result ? result.bbox.max.map((v, i) => v - result.bbox.min[i]) : null;
-  const downloadStl = () => {
+  const [holeComp] = useHoleComp();
+  const downloadStl = async () => {
     if (!result) return;
-    const blob = new Blob([toBinaryStl(result.mesh, part.name) as BlobPart], { type: "model/stl" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${part.name.replace(/[^\w-]+/g, "_") || "part"}.stl`; a.click();
+    // Print file: holes drawn on the drawing board are widened by the hole compensation setting (Project files).
+    const comp = hasCompensatedHoles(part) ? holeComp : 0;
+    const mesh = comp > 0 ? (await buildPart(forPrinting(part, comp))).mesh : result.mesh;
+    const blob = new Blob([toBinaryStl(mesh, part.name) as BlobPart], { type: "model/stl" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${part.name.replace(/[^\w-]+/g, "_") || "part"}${comp > 0 ? `_holes+${comp}` : ""}.stl`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
 
@@ -295,7 +302,7 @@ export function PartEditor({ part, onChange, result, error, onSave, onPlace, onS
     <div className="pcb-row">
       <button type="button" className="pcb-primary" disabled={!result} onClick={() => onSave(part)} data-testid="save-part">Save to My Parts</button>
       <button type="button" disabled={!result} onClick={() => onPlace(part)} data-testid="place-part">Place in assembly</button>
-      <button type="button" disabled={!result} onClick={downloadStl}>Download STL</button>
+      <button type="button" disabled={!result} onClick={() => { downloadStl().catch(() => undefined); }}>Download STL</button>
       <SharePart part={part} />
     </div>
   </div>;
