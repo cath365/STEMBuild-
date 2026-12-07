@@ -80,6 +80,9 @@ export function DesignStudio() {
   const [imported, setImported] = useState<{ name: string; mesh: Mesh; note?: string } | null>(null);
   const [importScale, setImportScale] = useState(1);
   const [importing, setImporting] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTech, setPickerTech] = useState<"ALL" | "FDM" | "RESIN" | "SLS">("ALL");
+  const [printTab, setPrintTab] = useState<"check" | "material" | "machine" | "send">("check");
   const history = useRef<{ past: Design[]; future: Design[] }>({ past: [], future: [] });
   const [canUndo, setCanUndo] = useState({ undo: false, redo: false });
   const syncHistory = () => setCanUndo({ undo: history.current.past.length > 0, redo: history.current.future.length > 0 });
@@ -143,7 +146,17 @@ export function DesignStudio() {
     const layerHeight = p.layerHeights.includes(printSettings.layerHeight) ? printSettings.layerHeight : p.layerHeights[Math.min(1, p.layerHeights.length - 1)];
     setPrint({ printerId: p.id, materialId: materialFor(p, materialId).id, layerHeight });
   }
-  const recommendations = recommendPrinters(job, printReport?.size ?? null, colours);
+  const partSize = printReport?.size ?? null;
+  const recommendations = recommendPrinters(job, partSize, colours);
+  const best = recommendations.filter((r) => r.problems.length === 0).slice(0, 3);
+  /** Does the part, as it lies now, fit this machine? (Turning it on the bed is allowed.) */
+  const fitOn = (p: PrinterProfile): { severity: "ok" | "warn" | "fail"; label: string } | null => {
+    if (!partSize) return null;
+    const [w, d, h] = partSize, [bx, by, bz] = p.volume;
+    if (h <= bz && ((w <= bx && d <= by) || (d <= bx && w <= by))) return { severity: "ok", label: "Your part fits" };
+    const part = [...partSize].sort((x, y) => y - x), vol = [...p.volume].sort((x, y) => y - x);
+    return part.every((n, i) => n <= vol[i]) ? { severity: "warn", label: "Fits only on its side" } : { severity: "fail", label: "Too big for this machine" };
+  };
 
   function newFromTemplate(id: string) {
     const t = TEMPLATES.find((x) => x.id === id);
@@ -385,148 +398,161 @@ export function DesignStudio() {
       </section>
     </div>}
 
-    {step === "print" && <div className="ds-print-layout">
-      <aside className="ds-side">
-        <section className="ds-panel">
-          <h3>What to print</h3>
-          <div className="ds-row" role="radiogroup" aria-label="Model to print">
-            <label className="ds-check"><input type="radio" name="ds-src" checked={printSource === "design"} onChange={() => setPrintSource("design")} /> This design</label>
-            <label className="ds-check"><input type="radio" name="ds-src" checked={printSource === "import"} onChange={() => setPrintSource("import")} /> A file</label>
+    {step === "print" && <div className="ds-print">
+      <section className="ds-panel ds-print-bar">
+        <div className="ds-bar-item">
+          <span className="ds-bar-label">Print</span>
+          <div className="ds-seg" role="radiogroup" aria-label="Model to print">
+            <button type="button" role="radio" aria-checked={printSource === "design"} className={printSource === "design" ? "is-on" : ""} onClick={() => setPrintSource("design")}>This design</button>
+            <button type="button" role="radio" aria-checked={printSource === "import"} className={printSource === "import" ? "is-on" : ""} onClick={() => setPrintSource("import")}>A file</button>
           </div>
-          {printSource === "import" && <>
-            <label className="btn btn-sm">{importing ? "Reading…" : "Choose STL, OBJ or 3MF"}<input type="file" accept=".stl,.obj,.3mf" hidden disabled={importing} onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ""; }} /></label>
-            {imported && <>
-              <p className="small"><strong>{imported.name}</strong> · {triangleCount(imported.mesh).toLocaleString()} triangles</p>
-              {imported.note && <p className="small ds-note">{imported.note}</p>}
-              <div className="ds-row" aria-label="Fix the model size">
-                {[[1, "As is"], [10, "cm → mm"], [25.4, "in → mm"], [1000, "m → mm"]].map(([k, l]) => <button key={String(k)} type="button" className={`btn btn-sm${importScale === k ? " btn-primary" : ""}`} onClick={() => setImportScale(Number(k))}>{l}</button>)}
-              </div>
-              <label className="field">Scale %<input className="input" type="number" min={1} max={10000} value={Math.round(importScale * 100)} onChange={(e) => setImportScale(Math.max(0.01, (Number(e.target.value) || 100) / 100))} /></label>
-            </>}
-            {!imported && <p className="small muted">Files stay on this device; nothing is uploaded. CAD files (STEP, Fusion, SolidWorks) must be exported as STL or 3MF first.</p>}
-          </>}
-        </section>
+        </div>
+        <div className="ds-bar-item ds-bar-job">
+          <label className="ds-bar-label" htmlFor="ds-job">What are you printing?</label>
+          <select id="ds-job" className="select" value={job} onChange={(e) => setPrint({ job: e.target.value })}>
+            {JOBS.map((j) => <option key={j.id} value={j.id} title={j.hint}>{j.label}</option>)}
+          </select>
+        </div>
+        {(job === "colour" || printer.maxColours > 1) && <div className="ds-bar-item ds-bar-colours">
+          <label className="ds-bar-label" htmlFor="ds-colours">Colours</label>
+          <input id="ds-colours" className="input" type="number" min={1} max={16} value={colours} onChange={(e) => setPrint({ colours: Math.max(1, Math.min(16, Number(e.target.value) || 1)) })} />
+        </div>}
+        <div className="ds-bar-item ds-bar-machine">
+          <span className="ds-bar-label">Machine</span>
+          <strong>{printerName(printer)}</strong>
+          <span className="small muted">{TECH_LABEL[printer.technology]} · {KINEMATICS_LABEL[printer.kinematics]} · {printer.volume.map((n) => Math.round(n)).join(" × ")} mm</span>
+        </div>
+        <button type="button" className="btn btn-primary ds-bar-choose" aria-expanded={pickerOpen} aria-controls="ds-picker" onClick={() => setPickerOpen(!pickerOpen)}>{pickerOpen ? "Close" : "Choose machine"}</button>
+      </section>
 
-        <section className="ds-panel">
-          <h3>What are you printing?</h3>
-          <div className="field"><label htmlFor="ds-job">Kind of part</label>
-            <select id="ds-job" className="select" value={job} onChange={(e) => setPrint({ job: e.target.value })}>
-              {JOBS.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}
-            </select>
-            <p className="small muted">{JOBS.find((j) => j.id === job)?.hint}</p>
+      {printSource === "import" && <section className="ds-panel ds-import">
+        <label className="btn btn-sm btn-primary">{importing ? "Reading…" : imported ? "Choose another file" : "Choose STL, OBJ or 3MF"}<input type="file" accept=".stl,.obj,.3mf" hidden disabled={importing} onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ""; }} /></label>
+        {imported ? <>
+          <span className="small"><strong>{imported.name}</strong> · {triangleCount(imported.mesh).toLocaleString()} triangles</span>
+          <div className="ds-seg" aria-label="Fix the model size">
+            {[[1, "As is"], [10, "cm → mm"], [25.4, "in → mm"], [1000, "m → mm"]].map(([k, l]) => <button key={String(k)} type="button" className={importScale === k ? "is-on" : ""} onClick={() => setImportScale(Number(k))}>{l}</button>)}
           </div>
-          {(job === "colour" || printer.maxColours > 1) && <label className="field">Colours in the model
-            <input className="input" type="number" min={1} max={16} value={colours} onChange={(e) => setPrint({ colours: Math.max(1, Math.min(16, Number(e.target.value) || 1)) })} />
-          </label>}
-          <h4 className="ds-h">Best machines for this</h4>
-          <ol className="ds-recs">{recommendations.slice(0, 3).map((r) => <li key={r.printer.id} className={r.printer.id === printer.id ? "is-active" : ""}>
-            <div className="ds-rec-head"><strong>{printerName(r.printer)}</strong><span className="badge">{r.material.name}</span></div>
-            <ul className="small">{r.reasons.slice(0, 3).map((x) => <li key={x}>{x}</li>)}{r.problems.map((x) => <li key={x} className="ds-rec-problem">{x}</li>)}</ul>
-            {r.printer.id === printer.id && r.material.id === material.id ? <span className="small muted">In use</span> : <button type="button" className="btn btn-sm" onClick={() => choosePrinter(r.printer, r.material.id)}>Use this</button>}
-          </li>)}</ol>
-          {!recommendations.length && <p className="small muted">No machine in the list fits this job. Try another kind of part.</p>}
-        </section>
+          <label className="ds-inline-field">Scale %<input className="input" type="number" min={1} max={10000} value={Math.round(importScale * 100)} onChange={(e) => setImportScale(Math.max(0.01, (Number(e.target.value) || 100) / 100))} /></label>
+          {imported.note && <p className="small ds-note">{imported.note}</p>}
+        </> : <span className="small muted">Files stay on this device; nothing is uploaded. Export CAD files (STEP, Fusion, SolidWorks) as STL or 3MF first.</span>}
+      </section>}
 
-        <section className="ds-panel">
-          <h3>Printer</h3>
-          {(["FDM", "RESIN", "SLS"] as const).map((tech) => <details key={tech} open={tech === printer.technology}>
-            <summary>{TECH_LABEL[tech]}</summary>
-            <div className="ds-printers">{PRINTERS.filter((p) => p.technology === tech).map((p) => <button key={p.id} type="button" className={`ds-printer${p.id === printer.id ? " is-active" : ""}`} aria-pressed={p.id === printer.id} onClick={() => choosePrinter(p)}>
-              <strong>{printerName(p)}</strong><span className="badge">{KINEMATICS_LABEL[p.kinematics]}</span>
-              <small>{p.volume.map((n) => Math.round(n)).join(" × ")} mm · {p.goodFor}</small>
-            </button>)}</div>
-          </details>)}
-        </section>
-
-        <section className="ds-panel">
-          <h3>{printerName(printer)}</h3>
-          <p className="small">{printer.description}</p>
-          <dl className="ds-specs">
-            <dt>Type</dt><dd>{TECH_LABEL[printer.technology]}, {KINEMATICS_LABEL[printer.kinematics].toLowerCase()}</dd>
-            <dt>Build volume</dt><dd>{printer.volume.join(" × ")} mm</dd>
-            <dt>Body</dt><dd>{ENCLOSURE_LABEL[printer.enclosure]}{printer.maxChamberC ? ` (up to ${printer.maxChamberC} °C)` : ""}</dd>
-            {printer.maxNozzleC !== null && <><dt>Nozzle</dt><dd>up to {printer.maxNozzleC} °C{printer.nozzleMm ? `, ${printer.nozzleMm} mm` : ""}{printer.hardenedNozzle ? ", hardened steel" : ""}</dd></>}
-            {printer.technology === "FDM" && <><dt>Bed</dt><dd>{printer.maxBedC === null ? "not confirmed" : `up to ${printer.maxBedC} °C`}</dd></>}
-            {printer.maxSpeed && <><dt>Top speed</dt><dd>{printer.maxSpeed} mm/s</dd></>}
-            {printer.technology === "FDM" && <><dt>Colours</dt><dd>{printer.maxColours > 1 ? `${printer.maxColours} with ${printer.colourSystem}` : "1 (swap by hand)"}</dd></>}
-            <dt>Finest detail</dt><dd>about {printer.minFeature} mm</dd>
-          </dl>
-          <p className="small ds-note"><strong>Limits:</strong> {printer.limits}</p>
-          <p className="small muted">Specs from the maker: {printer.sources.map((u, i) => <span key={u}>{i > 0 && " · "}<a href={u} target="_blank" rel="noreferrer">source {i + 1}</a></span>)}</p>
-        </section>
-
-        <section className="ds-panel">
-          <h3>Material & settings</h3>
-          <div className="field"><label htmlFor="ds-mat">Material</label>
-            <select id="ds-mat" className="select" value={material.id} onChange={(e) => setPrint({ materialId: e.target.value })}>
-              {MATERIALS.filter((m) => m.technology === printer.technology).map((m) => { const f = materialFit(printer, m).severity; return <option key={m.id} value={m.id}>{m.name}: {m.strength}{f === "fail" ? " (can't print)" : f === "warn" ? " (difficult)" : ""}</option>; })}
-            </select>
-            <p className="small muted">{material.notes} Safe up to about {material.maxTempC} °C.{material.nozzleC ? ` Prints at about ${material.nozzleC} °C nozzle${material.bedC ? `, ${material.bedC} °C bed` : ""}.` : ""}</p>
-            {fit.reasons.length > 0 && <p className={`small ${fit.severity === "ok" ? "muted" : "ds-note"}`}>{fit.severity === "fail" ? "✕ " : fit.severity === "warn" ? "! " : ""}{fit.reasons.join(" ")}</p>}
+      {pickerOpen && <section id="ds-picker" className="ds-panel ds-picker" aria-label="Choose a machine">
+        <div className="ds-picker-head">
+          <h3>Choose your machine</h3>
+          <div className="ds-seg" role="tablist" aria-label="Kind of machine">
+            {([["ALL", "All"], ["FDM", "Filament"], ["RESIN", "Resin"], ["SLS", "Nylon powder"]] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={pickerTech === id} className={pickerTech === id ? "is-on" : ""} onClick={() => setPickerTech(id)}>{label}</button>)}
           </div>
-          <div className="field"><label htmlFor="ds-layer">Layer height</label>
-            <select id="ds-layer" className="select" value={printSettings.layerHeight} onChange={(e) => setPrint({ layerHeight: Number(e.target.value) })}>
-              {printer.layerHeights.map((h) => <option key={h} value={h}>{h} mm{h === printer.layerHeights[0] ? " (finest, slowest)" : h === printer.layerHeights[printer.layerHeights.length - 1] ? " (fastest)" : ""}</option>)}
-            </select>
-          </div>
-          {printer.technology === "FDM" && <div className="field"><label htmlFor="ds-infill">Infill: {printSettings.infillPercent}%</label>
-            <input id="ds-infill" type="range" min={5} max={100} step={5} value={printSettings.infillPercent} onChange={(e) => live({ ...design, print: { ...printSettings, infillPercent: Number(e.target.value) } })} onPointerUp={() => commit(design)} onKeyUp={() => commit(design)} />
-            <p className="small muted">How solid the inside is. 15–20% for display parts, 30–50% for drone arms and brackets.</p>
-          </div>}
-          <div className="field"><label htmlFor="ds-cost">Material price per kg (your currency)</label>
-            <input id="ds-cost" className="input" type="number" min={0} step={1} value={printSettings.costPerKg ?? material.costPerKg} onChange={(e) => setPrint({ costPerKg: Math.max(0, Number(e.target.value) || 0) })} />
-          </div>
-        </section>
-      </aside>
+        </div>
+        {best.length > 0 && <p className="small muted">Marked <span className="ds-best-tag">Best for this</span> = the strongest matches for “{JOBS.find((j) => j.id === job)?.label.toLowerCase()}”{partSize ? " at this size" : ""}. You can still pick any machine.</p>}
+        <div className="ds-machine-grid">{PRINTERS.filter((p) => pickerTech === "ALL" || p.technology === pickerTech).map((p) => {
+          const rec = best.find((r) => r.printer.id === p.id);
+          const fits = fitOn(p);
+          return <button key={p.id} type="button" className={`ds-machine${p.id === printer.id ? " is-active" : ""}`} aria-pressed={p.id === printer.id} onClick={() => { choosePrinter(p, rec?.material.id); setPickerOpen(false); }}>
+            {rec && <span className="ds-best-tag">Best for this</span>}
+            <span className="ds-machine-brand">{p.brand}</span>
+            <strong className="ds-machine-model">{p.model}</strong>
+            <span className="ds-machine-tags"><span className="badge">{TECH_LABEL[p.technology].split(" (")[0]}</span><span className="badge">{KINEMATICS_LABEL[p.kinematics]}</span></span>
+            <span className="ds-machine-size">{p.volume.map((n) => Math.round(n)).join(" × ")} mm</span>
+            <span className="small muted">{p.goodFor}</span>
+            <span className="ds-machine-facts small">{ENCLOSURE_LABEL[p.enclosure]}{p.technology === "FDM" ? ` · ${p.maxColours > 1 ? `${p.maxColours} colours` : "1 colour"}` : ""}{p.hardenedNozzle ? " · carbon fibre OK" : ""}</span>
+            {fits && <span className={`ds-fit is-${fits.severity}`}>{fits.label}</span>}
+            {p.id === printer.id && <span className="ds-machine-current">Selected</span>}
+          </button>;
+        })}</div>
+      </section>}
 
-      <div className="ds-main">
-        <PrintSimulator mesh={printMesh} printer={printer} hours={printReport?.hours ?? 0} showOverhangs={printer.technology !== "SLS"} />
-        {printer.technology !== "SLS" && <p className="small muted">Orange faces hang in the air and need supports.</p>}
-        <section className="ds-panel">
-          <h3>Orientation on the bed</h3>
-          <div className="ds-row">
+      <div className="ds-print-layout">
+        <div className="ds-main">
+          <PrintSimulator mesh={printMesh} printer={printer} hours={printReport?.hours ?? 0} showOverhangs={printer.technology !== "SLS"} />
+          <section className="ds-panel ds-orient">
+            <span className="ds-bar-label">Orientation on the bed</span>
             <select className="select" value={printSettings.orientationId} onChange={(e) => setPrint({ orientationId: e.target.value })} aria-label="Orientation">
               {ORIENTATIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
             <button type="button" className="btn btn-sm" onClick={() => setPrint({ spin: (printSettings.spin + 90) % 360 })}>Spin 90°</button>
             <button type="button" className="btn btn-sm btn-primary" disabled={!sourceMesh} onClick={() => { if (sourceMesh) setPrint(bestOrientation(sourceMesh, printSettings)); }}>Find the best orientation</button>
-          </div>
-        </section>
-      </div>
+            {printer.technology !== "SLS" && <span className="small muted">Orange faces hang in the air and need supports.</span>}
+          </section>
+        </div>
 
-      <aside className="ds-side">
-        {!printReport ? <section className="ds-panel"><p className="muted">{printSource === "import" ? "Choose a model file to check it." : "Draw a closed shape in the Sketch step first."}</p></section> : <>
-          <section className="ds-panel">
-            <h3>Estimate</h3>
-            <dl className="ds-metrics">
-              <div><dt>Size</dt><dd>{printReport.size.map((n) => n.toFixed(1)).join(" × ")} mm</dd></div>
-              <div><dt>Print time (estimate)</dt><dd>{printReport.hours < 1 ? `${Math.round(printReport.hours * 60)} min` : `${printReport.hours.toFixed(1)} h`}</dd></div>
-              <div><dt>Material</dt><dd>{printReport.grams.toFixed(0)} g {printer.technology === "RESIN" ? "of resin" : ""}</dd></div>
-              <div><dt>Material cost</dt><dd>{printReport.cost.toFixed(2)}</dd></div>
-              <div><dt>Layers</dt><dd>{printReport.layers.toLocaleString()}</dd></div>
-              {printReport.colourChanges > 0 && <div><dt>Colour changes</dt><dd>{printReport.colourChanges.toLocaleString()}</dd></div>}
-            </dl>
-            <p className="small muted">Rough estimates from the volume and layer count. Your slicer gives exact figures.</p>
-          </section>
-          <section className="ds-panel">
-            <h3>Print check</h3>
-            <FindingList findings={printReport.findings} />
-          </section>
-          <section className="ds-panel">
-            <h3>Send it to the printer</h3>
-            <div className="ds-row">
-              <button type="button" className="btn btn-primary btn-sm" disabled={!printMesh} onClick={() => printMesh && download(`${fileSafe(printSource === "import" ? imported?.name.replace(/\.[^.]+$/, "") ?? "model" : design.name)}.3mf`, write3mf(printMesh, design.name), "model/3mf")}>Download 3MF</button>
-              <button type="button" className="btn btn-sm" disabled={!printMesh} onClick={() => printMesh && download(`${fileSafe(printSource === "import" ? imported?.name.replace(/\.[^.]+$/, "") ?? "model" : design.name)}.stl`, writeStl(printMesh, design.name), "model/stl")}>Download STL</button>
-            </div>
-            <ol className="small ds-explain">
-              <li>Open the file in your printer&apos;s slicer program ({printer.technology === "RESIN" ? "the resin printer's own software, or Chitubox / Lychee" : printer.technology === "SLS" ? "the print service's upload page" : "Cura, PrusaSlicer, OrcaSlicer or your printer's own app"}).</li>
-              <li>Choose the same material and layer height, and {printReport.overhangCm2 > 0.5 && printer.technology !== "SLS" ? "turn supports on" : "leave supports off"}.</li>
-              <li>{printer.technology === "FDM" ? "Slice, copy the G-code to the printer, and watch the first layer." : printer.technology === "RESIN" ? "Slice, then print with gloves and ventilation; wash and cure afterwards." : "Order the part or send it to the print operator."}</li>
-            </ol>
-            {printSource === "import" && imported && !checkWatertight(imported.mesh).watertight && <p className="small ds-note">This model has open edges. Some slicers repair this automatically; others print it wrongly.</p>}
-          </section>
-        </>}
-      </aside>
+        <aside className="ds-panel ds-print-side">
+          <div className="ds-tabs" role="tablist" aria-label="Print details">
+            {([["check", "Check"], ["material", "Material"], ["machine", "Machine"], ["send", "Send"]] as const).map(([id, label]) => <button key={id} type="button" role="tab" id={`ds-tab-${id}`} aria-selected={printTab === id} aria-controls="ds-tabpanel" className={printTab === id ? "is-on" : ""} onClick={() => setPrintTab(id)}>
+              {label}{id === "check" && printReport && printReport.findings.some((f) => f.severity !== "ok") && <span className={`ds-step-badge is-${printReport.findings.some((f) => f.severity === "fail") ? "fail" : "warn"}`}>{printReport.findings.filter((f) => f.severity !== "ok").length}</span>}
+            </button>)}
+          </div>
+          <div id="ds-tabpanel" role="tabpanel" aria-labelledby={`ds-tab-${printTab}`} className="ds-tabpanel">
+            {printTab === "check" && (!printReport ? <p className="muted">{printSource === "import" ? "Choose a model file to check it." : "Draw a closed shape in the Sketch step first."}</p> : <>
+              <dl className="ds-metrics">
+                <div><dt>Size</dt><dd>{printReport.size.map((n) => n.toFixed(0)).join(" × ")} mm</dd></div>
+                <div><dt>Time (estimate)</dt><dd>{printReport.hours < 1 ? `${Math.round(printReport.hours * 60)} min` : `${printReport.hours.toFixed(1)} h`}</dd></div>
+                <div><dt>Material</dt><dd>{printReport.grams.toFixed(0)} g</dd></div>
+                <div><dt>Cost</dt><dd>{printReport.cost.toFixed(2)}</dd></div>
+                <div><dt>Layers</dt><dd>{printReport.layers.toLocaleString()}</dd></div>
+                {printReport.colourChanges > 0 && <div><dt>Colour changes</dt><dd>{printReport.colourChanges.toLocaleString()}</dd></div>}
+              </dl>
+              <FindingList findings={printReport.findings} />
+              <p className="small muted">Rough estimates from the volume and layer count. Your slicer gives exact figures.</p>
+            </>)}
+
+            {printTab === "material" && <>
+              <div className="field"><label htmlFor="ds-mat">Material</label>
+                <select id="ds-mat" className="select" value={material.id} onChange={(e) => setPrint({ materialId: e.target.value })}>
+                  {MATERIALS.filter((m) => m.technology === printer.technology).map((m) => { const f = materialFit(printer, m).severity; return <option key={m.id} value={m.id}>{m.name}: {m.strength}{f === "fail" ? " (can't print)" : f === "warn" ? " (difficult)" : ""}</option>; })}
+                </select>
+                <p className="small muted">{material.notes} Safe up to about {material.maxTempC} °C.{material.nozzleC ? ` Prints at about ${material.nozzleC} °C nozzle${material.bedC ? `, ${material.bedC} °C bed` : ""}.` : ""}</p>
+                {fit.reasons.length > 0 && <p className={`small ${fit.severity === "ok" ? "muted" : "ds-note"}`}>{fit.severity === "fail" ? "✕ " : fit.severity === "warn" ? "! " : ""}{fit.reasons.join(" ")}</p>}
+              </div>
+              <div className="ds-row">
+                <div className="field"><label htmlFor="ds-layer">Layer height</label>
+                  <select id="ds-layer" className="select" value={printSettings.layerHeight} onChange={(e) => setPrint({ layerHeight: Number(e.target.value) })}>
+                    {printer.layerHeights.map((h) => <option key={h} value={h}>{h} mm{h === printer.layerHeights[0] ? " (finest)" : h === printer.layerHeights[printer.layerHeights.length - 1] ? " (fastest)" : ""}</option>)}
+                  </select>
+                </div>
+                <div className="field"><label htmlFor="ds-cost">Price per kg</label>
+                  <input id="ds-cost" className="input" type="number" min={0} step={1} value={printSettings.costPerKg ?? material.costPerKg} onChange={(e) => setPrint({ costPerKg: Math.max(0, Number(e.target.value) || 0) })} />
+                </div>
+              </div>
+              {printer.technology === "FDM" && <div className="field"><label htmlFor="ds-infill">Infill: {printSettings.infillPercent}%</label>
+                <input id="ds-infill" type="range" min={5} max={100} step={5} value={printSettings.infillPercent} onChange={(e) => live({ ...design, print: { ...printSettings, infillPercent: Number(e.target.value) } })} onPointerUp={() => commit(design)} onKeyUp={() => commit(design)} />
+                <p className="small muted">How solid the inside is. 15–20% for display parts, 30–50% for drone arms and brackets.</p>
+              </div>}
+            </>}
+
+            {printTab === "machine" && <>
+              <h3>{printerName(printer)}</h3>
+              <p className="small">{printer.description}</p>
+              <dl className="ds-specs">
+                <dt>Type</dt><dd>{TECH_LABEL[printer.technology]}, {KINEMATICS_LABEL[printer.kinematics].toLowerCase()}</dd>
+                <dt>Build volume</dt><dd>{printer.volume.join(" × ")} mm</dd>
+                <dt>Body</dt><dd>{ENCLOSURE_LABEL[printer.enclosure]}{printer.maxChamberC ? ` (up to ${printer.maxChamberC} °C)` : ""}</dd>
+                {printer.maxNozzleC !== null && <><dt>Nozzle</dt><dd>up to {printer.maxNozzleC} °C{printer.nozzleMm ? `, ${printer.nozzleMm} mm` : ""}{printer.hardenedNozzle ? ", hardened steel" : ""}</dd></>}
+                {printer.technology === "FDM" && <><dt>Bed</dt><dd>{printer.maxBedC === null ? "not confirmed" : `up to ${printer.maxBedC} °C`}</dd></>}
+                {printer.maxSpeed && <><dt>Top speed</dt><dd>{printer.maxSpeed} mm/s</dd></>}
+                {printer.technology === "FDM" && <><dt>Colours</dt><dd>{printer.maxColours > 1 ? `${printer.maxColours} with ${printer.colourSystem}` : "1 (swap by hand)"}</dd></>}
+                <dt>Finest detail</dt><dd>about {printer.minFeature} mm</dd>
+              </dl>
+              <p className="small ds-note"><strong>Limits:</strong> {printer.limits}</p>
+              <p className="small muted">Specs from the maker: {printer.sources.map((u, i) => <span key={u}>{i > 0 && " · "}<a href={u} target="_blank" rel="noreferrer">source {i + 1}</a></span>)}</p>
+              <button type="button" className="btn btn-sm" onClick={() => setPickerOpen(true)}>Choose a different machine</button>
+            </>}
+
+            {printTab === "send" && <>
+              <div className="ds-row">
+                <button type="button" className="btn btn-primary btn-sm" disabled={!printMesh} onClick={() => printMesh && download(`${fileSafe(printSource === "import" ? imported?.name.replace(/\.[^.]+$/, "") ?? "model" : design.name)}.3mf`, write3mf(printMesh, design.name), "model/3mf")}>Download 3MF</button>
+                <button type="button" className="btn btn-sm" disabled={!printMesh} onClick={() => printMesh && download(`${fileSafe(printSource === "import" ? imported?.name.replace(/\.[^.]+$/, "") ?? "model" : design.name)}.stl`, writeStl(printMesh, design.name), "model/stl")}>Download STL</button>
+              </div>
+              <ol className="small ds-explain">
+                <li>Open the file in your printer&apos;s slicer program ({printer.technology === "RESIN" ? "the resin printer's own software, or Chitubox / Lychee" : printer.technology === "SLS" ? "the print service's upload page" : "Cura, PrusaSlicer, OrcaSlicer or your printer's own app"}).</li>
+                <li>Choose the same material and layer height, and {printReport && printReport.overhangCm2 > 0.5 && printer.technology !== "SLS" ? "turn supports on" : "leave supports off"}.</li>
+                <li>{printer.technology === "FDM" ? "Slice, copy the G-code to the printer, and watch the first layer." : printer.technology === "RESIN" ? "Slice, then print with gloves and ventilation; wash and cure afterwards." : "Order the part or send it to the print operator."}</li>
+              </ol>
+              {printSource === "import" && imported && !checkWatertight(imported.mesh).watertight && <p className="small ds-note">This model has open edges. Some slicers repair this automatically; others print it wrongly.</p>}
+            </>}
+          </div>
+        </aside>
+      </div>
     </div>}
   </div>;
 }
