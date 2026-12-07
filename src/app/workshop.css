@@ -210,7 +210,18 @@
 .ws-bp-bar .ws-sk-done { background: #1f7a4d; border-color: #2ea56a; color: #fff; font-weight: 600; }
 .ws-sk-hint { margin: 0; font-size: 12px; background: #1d3557; border-radius: 4px; padding: 5px 8px; }
 .ws-sk-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); gap: 8px; min-height: 0; }
-.ws-sk-plan { position: relative; min-height: 0; background: #0f1724; border-radius: 4px; overflow: hidden; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.ws-sk-plan { position: relative; min-height: 0; background: #0f1724; border-radius: 4px; overflow: hidden; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; }
+/* Fixed height (log + message + prompt): the plan above must never resize while drawing. */
+.ws-sk-cmd { box-sizing: border-box; height: calc(6 * 1.45em + 8px); overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; background: #0b111b; border-top: 1px solid #22324a; padding: 4px 8px; font: 12px/1.45 ui-monospace, Consolas, monospace; color: #c9d6e8; }
+.ws-sk-cmd > div { flex: none; }
+.ws-sk-cmd-log { color: #7f91ab; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-sk-cmd-error { color: #ffb4b4; }
+.ws-sk-cmd-error::before { content: "⚠ "; }
+.ws-sk-cmd-info { color: #9fe3b8; }
+.ws-sk-cmd-now { color: #e8eef8; }
+.ws-sk-cmd-typed { display: inline-block; min-width: 4ch; border: 0; background: #16243a; color: #fde68a; padding: 0 4px; border-radius: 3px; font: inherit; }
+.ws-sk-caret { display: inline-block; width: 1px; height: 1em; background: #fde68a; margin-left: 1px; vertical-align: text-bottom; animation: ws-sk-blink 1s steps(1) infinite; }
+@keyframes ws-sk-blink { 50% { opacity: 0; } }
 .ws-sk-plan svg { display: block; touch-action: none; user-select: none; }
 .ws-sk-grid line { stroke-width: 1; }
 .ws-sk-grid .minor { stroke: #1c2838; }

@@ -1,30 +1,30 @@
 "use client";
 
 // The drawing board: draw a plan in 2D (outlines, rectangles, circles, walls) and the 3D model rises
-// from it. Works like a CAD program: click points, the sizes show on every edge while you draw, type a
-// number and press Enter for an exact length (AutoCAD style "120" or "120<90"), snap to the grid, to
-// right angles and to other corners. The 3D view shows the real solid from the CAD kernel, standing on
-// the plan it came from. "Done" puts the solid in the part; the sketch stays on the part to change later.
+// from it. Works like AutoCAD: type a command (REC, C, PL, WALL) and Enter, or press its button; then
+// click points or type them ("20,10", "@20,10", "@50<30", a bare length along the pointer). The command
+// line at the bottom says what to give next and explains any mistake; Esc cancels. The commands
+// themselves are in lib/workshop/sketch-commands (tested there). The 3D view shows the real solid from
+// the CAD kernel. "Done" puts the solid in the part; the sketch stays on the part to change later.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { DEFAULT_COLOUR, type EvalResult, type PartDef } from "@/lib/workshop/cad";
 import { buildPart } from "@/lib/workshop/kernel-client";
 import { wid } from "@/lib/workshop/project";
-import { angleOf, applySketch, dist, edgeLengths, pointAt, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
+import { angleOf, applySketch, dist, edgeLengths, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
+import { cancel, COMMAND_OF, finish, pointInput, prompt, startTool, textInput, type Board, type Draft, type Msg, type Step, type Tool } from "@/lib/workshop/sketch-commands";
 import { SketchPreview } from "./sketch-3d";
 
-type Tool = "select" | SkKind;
 type SnapMode = "free" | "ortho" | "angle";
-type Draft = { kind: SkKind; pts: SkPt[] } | null;
 type Drag = { id: string; vertex: number; start: SkPt; orig: SkShape } | null;
 
 const TOOLS: { id: Tool; key: string; label: string; hint: string }[] = [
-  { id: "select", key: "V", label: "Select", hint: "Click a shape to choose it. Drag a corner to move that corner, drag inside a shape to move all of it. Delete removes it. Its height and add/cut are in the list on the right." },
-  { id: "poly", key: "L", label: "Outline", hint: "Click to place corners. For an exact edge type its length and press Enter (120), or length and angle (120<90). Click the first corner to close the outline." },
-  { id: "rect", key: "R", label: "Rectangle", hint: "Click one corner, then the opposite corner. Or type width,height (80,40) and press Enter after the first click." },
-  { id: "circle", key: "C", label: "Circle", hint: "Click the centre, then a point on the edge. Or type the radius and press Enter after the first click." },
-  { id: "wall", key: "W", label: "Wall", hint: "Draw walls like a floor plan: click along the middle of the wall. Type lengths for exact walls. Click the first point to close the room; double-click or press Enter to end an open wall." },
+  { id: "select", key: "Esc", label: "Select", hint: "Click a shape to choose it. Drag a corner to move that corner, drag inside a shape to move all of it. Delete removes it. Its height and add/cut are in the list on the right." },
+  { id: "poly", key: COMMAND_OF.poly, label: "Outline", hint: "Click to place corners, or type them. Click the first corner, type C or press Enter to close the outline." },
+  { id: "rect", key: COMMAND_OF.rect, label: "Rectangle", hint: "Click one corner, then the opposite one. Typed: 0,0 Enter, then @60,40 Enter for a 60 × 40 rectangle." },
+  { id: "circle", key: COMMAND_OF.circle, label: "Circle", hint: "Click the centre, then a point on the edge. Typed: 5,5 Enter, then 1.5 Enter (radius) or d3 Enter (diameter)." },
+  { id: "wall", key: COMMAND_OF.wall, label: "Wall", hint: "Draw walls like a floor plan along the middle of the wall. Type lengths for exact walls (@4000<0). C or a click on the first point closes the room; Enter ends an open wall." },
 ];
 const KIND_NAME: Record<SkKind, string> = { poly: "Outline", rect: "Rectangle", circle: "Circle", wall: "Wall" };
 const f1 = (n: number) => (Math.round(n * 10) / 10).toString();
@@ -51,6 +51,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const [next, setNext] = useState({ h: 10, wallH: 60, thick: 4, op: "add" as "add" | "cut" });
   const [result, setResult] = useState<{ key: string; r?: EvalResult; error?: string } | null>(null);
   const [shift, setShift] = useState(false);
+  const [last, setLast] = useState<SkKind | undefined>(undefined);
+  const [msg, setMsg] = useState<Msg | null>(null);
+  const [log, setLog] = useState<string[]>([]);
   const svgRef = useRef<SVGSVGElement>(null);
   const host3d = useRef<HTMLDivElement>(null);
   const preview = useRef<SketchPreview | null>(null);
@@ -71,14 +74,34 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     return () => ro.disconnect();
   }, []);
 
-  const commit = (nextSk: Sketch) => { setHistory((h) => [...h.slice(-49), sk]); setSk(nextSk); };
-  const undo = () => { if (draft?.pts.length) { setDraft(draft.pts.length > 1 ? { ...draft, pts: draft.pts.slice(0, -1) } : null); return; } const h = history.at(-1); if (h) { setSk(h); setHistory(history.slice(0, -1)); } };
-  const addShape = (kind: SkKind, pts: SkPt[], closed = false) => {
-    const s: SkShape = { id: wid("s"), kind, pts, h: kind === "wall" ? next.wallH : next.h, op: next.op, ...(kind === "wall" ? { thick: next.thick, ...(closed ? { closed: true } : {}) } : {}) };
-    if (shapeProblem(s)) { setDraft(null); return; }
-    commit({ ...sk, shapes: [...sk.shapes, s] });
-    setSel(s.id); setDraft(null); setTyped("");
+  // ---- commands (lib/workshop/sketch-commands): every click, typed entry, Enter and Esc goes through run()
+  const board: Board = { sk, tool, draft, last };
+  // The latest board and typed text, updated at once by every key and click: keys typed faster than the
+  // screen redraws (or sent by a test) must never be lost or read stale. Synced after every render.
+  const live = useRef<{ board: Board; typed: string } | null>(null);
+  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last }, typed }; });
+  const latest = () => (live.current ??= { board, typed });
+  const setText = (t: string) => { latest().typed = t; setTyped(t); };
+  const commit = (nextSk: Sketch) => { const L = latest(), prev = L.board.sk; L.board = { ...L.board, sk: nextSk }; setHistory((h) => [...h.slice(-49), prev]); setSk(nextSk); };
+  const undo = () => {
+    const L = latest(), d = L.board.draft;
+    if (d?.pts.length) { const nd = d.pts.length > 1 ? { ...d, pts: d.pts.slice(0, -1) } : null; L.board = { ...L.board, draft: nd }; setDraft(nd); return; }
+    const h = history.at(-1);
+    if (h) { L.board = { ...L.board, sk: h }; setSk(h); setHistory(history.slice(0, -1)); }
   };
+  const newId = () => wid("s");
+  const run = (s: Step, echo?: string) => {
+    const L = latest(), prev = L.board;
+    if (echo !== undefined) setLog((l) => [...l.slice(-3), `${prev.tool === "select" && !prev.draft ? "Command" : TOOLS.find((t) => t.id === prev.tool)?.label}: ${echo}`]);
+    if (s.undo) { undo(); setMsg({ kind: "info", text: "Undone." }); return; }
+    const b = s.board;
+    if (b.sk !== prev.sk) commit(b.sk);
+    L.board = b;
+    setTool(b.tool); setDraft(b.draft); setLast(b.last);
+    if (s.made) setSel(s.made);
+    setMsg(s.msg ?? null);
+  };
+  const pickTool = (t: Tool) => { setText(""); run(t === "select" ? cancel(latest().board) : startTool(latest().board, t), t === "select" ? undefined : COMMAND_OF[t as SkKind]); };
 
   // ---- snapping: other corners first (8 px), then the grid / angle steps
   const corners = useMemo(() => sk.shapes.flatMap((s) => (s.kind === "rect" ? shapePolys(s)[0] : s.kind === "circle" ? [s.pts[0]] : s.pts)), [sk]);
@@ -89,54 +112,31 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     return snap(raw, sk.grid, draft && (draft.kind === "poly" || draft.kind === "wall") ? from : null, m);
   };
 
-  const finish = (closeIt = false) => {
-    if (!draft) return;
-    if (draft.kind === "poly" && draft.pts.length >= 3) addShape("poly", draft.pts);
-    else if (draft.kind === "wall" && draft.pts.length >= 2) addShape("wall", draft.pts, closeIt && draft.pts.length >= 3);
-    else setDraft(null);
-  };
-
-  // A typed value: a length (and angle) from the last point, x,y for an exact point, w,h, or a radius.
-  const applyTyped = () => {
-    const t = typed.trim(); if (!t) return false;
-    setTyped("");
-    const nums = t.split(/[,<\s]+/).map(Number);
-    if (nums.some((n) => !Number.isFinite(n))) return true;
-    const last = draft?.pts.at(-1);
-    if (!draft || !last) {
-      if (tool !== "select" && nums.length === 2) setDraft({ kind: tool as SkKind, pts: [[nums[0], nums[1]]] });
-      return true;
-    }
-    if (draft.kind === "rect") {
-      const [w, h] = nums.length >= 2 ? nums : [nums[0], nums[0]];
-      const sx = cursor && cursor[0] < last[0] ? -1 : 1, sy = cursor && cursor[1] < last[1] ? -1 : 1;
-      addShape("rect", [last, [last[0] + sx * Math.abs(w), last[1] + sy * Math.abs(h)]]);
-    } else if (draft.kind === "circle") addShape("circle", [last, [last[0] + Math.abs(nums[0]), last[1]]]);
-    else {
-      let p: SkPt;
-      if (t.includes("<")) { const a = (nums[1] * Math.PI) / 180; p = [Math.round((last[0] + nums[0] * Math.cos(a)) * 1000) / 1000, Math.round((last[1] + nums[0] * Math.sin(a)) * 1000) / 1000]; }
-      else if (nums.length === 2) p = [nums[0], nums[1]];
-      else p = pointAt(last, cursor && dist(cursor, last) > 1e-6 ? cursor : [last[0] + 1, last[1]], nums[0]);
-      setDraft({ ...draft, pts: [...draft.pts, p] });
-    }
-    return true;
-  };
-
-  // ---- keyboard: tools, typing numbers, Enter, Esc, Delete, Ctrl+Z
+  // ---- keyboard, AutoCAD style: everything typed goes to the command line; Enter or Space runs it,
+  // Esc cancels, Ctrl+Z undoes, F8 toggles ortho. Number fields in the toolbar keep their own typing.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.key === "Shift") setShift(true);
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      const el = e.target as HTMLElement | null, tag = el?.tagName;
+      if (tag === "TEXTAREA" || (tag === "INPUT" && (el as HTMLInputElement).type !== "checkbox")) {
+        // Enter or Esc in a toolbar field hands the keyboard back to the drawing.
+        if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); el!.blur(); }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
-      if (/^[\d.,<-]$/.test(e.key) && (draft || tool !== "select")) { setTyped((t) => (t + e.key).slice(0, 24)); e.preventDefault(); return; }
-      if (e.key === "Backspace" && typed) { setTyped((t) => t.slice(0, -1)); e.preventDefault(); return; }
-      if (e.key === "Enter") { e.preventDefault(); if (!applyTyped()) finish(); return; }
-      if (e.key === "Escape") { e.preventDefault(); if (typed) setTyped(""); else if (draft) setDraft(null); else setSel(null); return; }
-      if ((e.key === "Delete" || e.key === "Backspace") && sel) { commit({ ...sk, shapes: sk.shapes.filter((s) => s.id !== sel) }); setSel(null); return; }
-      const t = TOOLS.find((x) => x.key.toLowerCase() === e.key.toLowerCase());
-      if (t && !e.ctrlKey && !e.metaKey && !e.altKey) { setTool(t.id); setDraft(null); setTyped(""); }
-      if (e.key === "F8") { e.preventDefault(); setMode((m) => (m === "ortho" ? "angle" : "ortho")); }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "F8") { e.preventDefault(); setMode((m) => (m === "ortho" ? "angle" : "ortho")); return; }
+      const L = latest();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (L.typed) { setText(""); return; }
+        if (!L.board.draft && L.board.tool === "select") setSel(null);
+        run(cancel(L.board)); return;
+      }
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); const t = L.typed; setText(""); run(textInput(L.board, t, cursor, next, newId), t || "Enter"); return; }
+      if (e.key === "Backspace" && L.typed) { e.preventDefault(); setText(L.typed.slice(0, -1)); return; }
+      if ((e.key === "Delete" || e.key === "Backspace") && sel && !L.board.draft) { e.preventDefault(); commit({ ...L.board.sk, shapes: L.board.sk.shapes.filter((s) => s.id !== sel) }); setSel(null); return; }
+      if (e.key.length === 1 && /[\w.,<@+-]/.test(e.key)) { e.preventDefault(); setText((L.typed + e.key).slice(0, 40)); }
     };
     const up = (e: KeyboardEvent) => { if (e.key === "Shift") setShift(false); };
     window.addEventListener("keydown", down); window.addEventListener("keyup", up);
@@ -167,12 +167,13 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       return;
     }
     const p = snapPt(raw, draft?.pts.at(-1) ?? null);
-    if (!draft) { setDraft({ kind: tool, pts: [p] }); setTyped(""); return; }
-    if (draft.kind === "rect") { addShape("rect", [draft.pts[0], p]); return; }
-    if (draft.kind === "circle") { addShape("circle", [draft.pts[0], p]); return; }
-    if (draft.pts.length >= 3 && dist(p, draft.pts[0]) * k < 10) { finish(true); return; }
-    if (dist(p, draft.pts.at(-1)!) < 1e-6) return;
-    setDraft({ ...draft, pts: [...draft.pts, p] });
+    setText("");
+    const b = latest().board, d = b.draft;
+    // A click on the first point closes an outline or a room.
+    if (d && (d.kind === "poly" || d.kind === "wall") && d.pts.length >= 3 && dist(p, d.pts[0]) * k < 10) { run(finish(b, true, next, newId)); return; }
+    // A second click on the same point (half of a double-click) adds nothing and says nothing.
+    if (d && dist(p, d.pts.at(-1)!) < 1e-6 && (d.kind === "poly" || d.kind === "wall")) return;
+    run(pointInput(b, p, next, newId));
   };
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (pan) { setView({ k, cx: pan.cx - (e.clientX - pan.x) / k, cy: pan.cy + (e.clientY - pan.y) / k }); return; }
@@ -304,7 +305,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       <div className="ws-bp-bar">
         <b>Drawing board</b>
         <span className="ws-sk-tools" role="toolbar" aria-label="Drawing tools">
-          {TOOLS.map((t) => <button key={t.id} type="button" className={tool === t.id ? "active" : ""} aria-pressed={tool === t.id} onClick={() => { setTool(t.id); setDraft(null); setTyped(""); }} title={`${t.label} (${t.key})`} data-testid={`sk-tool-${t.id}`}>{t.label} <kbd>{t.key}</kbd></button>)}
+          {TOOLS.map((t) => <button key={t.id} type="button" className={tool === t.id ? "active" : ""} aria-pressed={tool === t.id} onClick={() => pickTool(t.id)} title={t.id === "select" ? "Select (Esc)" : `${t.label}: type ${t.key} and Enter`} data-testid={`sk-tool-${t.id}`}>{t.label} <kbd>{t.key}</kbd></button>)}
         </span>
         <label>Grid <select value={sk.grid} onChange={(e) => setSk({ ...sk, grid: Number(e.target.value) })} aria-label="Grid">{[0, 0.5, 1, 2, 5, 10, 50, 100].map((g) => <option key={g} value={g}>{g ? `${g} mm` : "off"}</option>)}</select></label>
         <label>Snap <select value={mode} onChange={(e) => setMode(e.target.value as SnapMode)} aria-label="Snap angle" data-testid="sk-snap"><option value="angle">15° steps</option><option value="ortho">Ortho 90° (F8)</option><option value="free">Free</option></select></label>
@@ -316,20 +317,26 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         <button type="button" className="ws-sk-done" onClick={done} disabled={!valid.length} data-testid="sk-done">Done: make 3D</button>
         <button type="button" onClick={onClose} aria-label="Close without saving" className="ws-bp-close">✕</button>
       </div>
-      <p className="ws-sk-hint" data-testid="sk-hint"><b>{TOOLS.find((t) => t.id === tool)!.label}:</b> {hint}{typed ? <> · typing <kbd data-testid="sk-typed">{typed}</kbd> (Enter)</> : null}</p>
+      <p className="ws-sk-hint" data-testid="sk-hint"><b>{TOOLS.find((t) => t.id === tool)!.label}:</b> {hint}</p>
       <div className="ws-sk-body">
         <div className="ws-sk-plan">
           <svg ref={svgRef} width="100%" height="100%" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setCursor(null)} onWheel={onWheel}
-            onDoubleClick={() => finish(false)} onContextMenu={(e) => e.preventDefault()} data-testid="sk-plan" style={{ cursor: tool === "select" ? "default" : "crosshair" }}>
+            onDoubleClick={() => { const b = latest().board, d = b.draft; if (d && (d.kind === "poly" || d.kind === "wall")) run(finish(b, d.kind === "poly", next, newId)); }} onContextMenu={(e) => e.preventDefault()} data-testid="sk-plan" style={{ cursor: tool === "select" ? "default" : "crosshair" }}>
             <g className="ws-sk-grid">{grid}</g>
             {[...sk.shapes].sort((a, b) => Number(b.id === sel) - Number(a.id === sel)).map(shapeEl)}
             {draftEl}
             {cursor && tool !== "select" ? (() => { const [x, y] = toS(cursor); return <g className="ws-sk-cursor"><line x1={x - 10} x2={x + 10} y1={y} y2={y} /><line x1={x} x2={x} y1={y - 10} y2={y + 10} /></g>; })() : null}
           </svg>
+          {/* The command line: the last entries, what to give next, what is being typed, and any mistake. */}
+          <div className="ws-sk-cmd" data-testid="sk-cmdline" aria-live="polite">
+            {log.map((l, i) => <div key={i} className="ws-sk-cmd-log">{l}</div>)}
+            {msg ? <div className={msg.kind === "error" ? "ws-sk-cmd-error" : "ws-sk-cmd-info"} role={msg.kind === "error" ? "alert" : undefined} data-testid="sk-msg">{msg.text}</div> : null}
+            <div className="ws-sk-cmd-now"><span data-testid="sk-prompt">{prompt(board)}</span> <kbd className="ws-sk-cmd-typed" data-testid="sk-typed">{typed}<i className="ws-sk-caret" /></kbd></div>
+          </div>
           <p className="ws-sk-status">{cursor ? `X ${f1(cursor[0])}  Y ${f1(cursor[1])} mm` : "Move over the plan"} · {shift ? "Ortho (Shift)" : mode === "ortho" ? "Ortho" : mode === "angle" ? "15° steps" : "free"} · grid {sk.grid || "off"} · scroll to zoom, right-drag to pan</p>
           {!sk.shapes.length && !draft ? <div className="ws-sk-welcome" data-testid="sk-welcome">
             <b>New here? Three steps:</b>
-            <ol><li>Pick a tool above (Rectangle is a good start) and click two corners on the grid. The sizes show while you draw.</li>
+            <ol><li>Pick a tool above (Rectangle is a good start) and click two corners on the grid. The sizes show while you draw. Or type: <kbd>REC</kbd> Enter, <kbd>0,0</kbd> Enter, <kbd>@60,40</kbd> Enter.</li>
               <li>Each shape rises into 3D on the right. Set its height in the list; choose <i>Cuts a hole</i> for windows, doors and holes.</li>
               <li>Press <b>Done: make 3D</b>. The part keeps the sketch, so you can open it again and change it.</li></ol>
             <small>For a house: draw the floor with Rectangle, then the walls with Wall and click back on the first point to close the room.</small>
