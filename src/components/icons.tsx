@@ -18,4 +18,10 @@ export const ClipboardIcon = (p: IconProps) => <Svg {...p}><rect x="5" y="4.5" w
 export const ChartIcon = (p: IconProps) => <Svg {...p}><path d="M4 20V4M4 20h16" /><path d="m7.5 15 3.5-4 3 2.5 5-6" /></Svg>;
 export const SparkIcon = (p: IconProps) => <Svg {...p}><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" /></Svg>;
 export const OfflineIcon = (p: IconProps) => <Svg {...p}><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5" /><path d="M5 19.5h14" /></Svg>;
-export const ArrowRightIcon = (p: IconProps) => <Svg {...p}><path d="M5 12h14M13 6l6 6-6 6" /></Svg>;
+export const LoadIcon = (p: IconProps) => <Svg {...p}><rect x="3" y="5" width="18" height="14" rx="2" /><rect x="6" y="8" width="7" height="4" rx=".5" /><circle cx="17" cy="10" r="1.6" /><path d="M7 16h.01M10 16h.01M15.5 16h3" strokeWidth="2" /></Svg>;
+export const ThermalIcon = (p: IconProps) => <Svg {...p}><rect x="3" y="6" width="13" height="11" rx="2" /><path d="M16 9.5 21 7v9l-5-2.5" /><circle cx="9.5" cy="11.5" r="2.6" /><path d="M9.5 8.9v-.9M12.1 11.5h.9" /></Svg>;
+export const SensorIcon = (p: IconProps) => <Svg {...p}><circle cx="12" cy="12" r="2.4" /><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14" /></Svg>;
+export const PlcIcon = (p: IconProps) => <Svg {...p}><rect x="3" y="4" width="18" height="16" rx="1.5" /><path d="M3 9h18M7 4v5M11 4v5M15 4v5" /><path d="M6 13h2M6 16h2M12 13h6M12 16h6" /></Svg>;
+export const PcbIcon = (p: IconProps) => <Svg {...p}><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="7.5" cy="7.5" r="1.4" /><circle cx="16.5" cy="16.5" r="1.4" /><path d="M8.9 7.5H13a2 2 0 0 1 2 2v5.6M7.5 8.9V16a.5.5 0 0 0 .5.5h3" /></Svg>;
+export const PrinterIcon = (p: IconProps) => <Svg {...p}><path d="M4 3v18M20 3v18M4 6h16" /><path d="M10 6v4h4V6M11 10l1 2 1-2" /><rect x="7" y="17" width="10" height="3" rx=".5" /><path d="M4 20h16" /></Svg>;
+export const ArrowRightIcon =(p: IconProps) => <Svg {...p}><path d="M5 12h14M13 6l6 6-6 6" /></Svg>;

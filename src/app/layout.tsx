@@ -15,6 +15,14 @@ import "./studio.css";
 import "./learn-guides.css";
 import "./circuit-lab.css";
 import "./robot-kits.css";
+import "./admin.css";
+import "./equipment.css";
+import "./workspace-shell.css";
+import "./hardware-lab.css";
+import "./pcb-studio.css";
+import "./workshop.css";
+import "./developer.css";
+import "./theme-ide.css";
 import { PwaRegister } from "@/components/pwa-register";
 import { ConnectivityStatus } from "@/components/connectivity-status";
 

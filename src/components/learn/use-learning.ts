@@ -3,7 +3,15 @@
 import { useCallback, useMemo } from "react";
 import { BOARD_STORAGE_KEY, DEFAULT_BOARD, isBoardId, type BoardId } from "@/lib/learn/boards";
 import { LEARNED_STORAGE_KEY, parseLearned } from "@/lib/learn/progress";
+import { LEVEL_STORAGE_KEY, parseStoredLevel } from "@/lib/learn/placement";
+import type { EducationLevel } from "@/lib/learn/levels";
 import { useStoredValue } from "@/lib/use-stored-value";
+
+/** The learner's education level, or null if they have not chosen one. Kept on this device only. */
+export function useLevel() {
+  const [raw, setRaw] = useStoredValue(LEVEL_STORAGE_KEY);
+  return [parseStoredLevel(raw), setRaw as (level: EducationLevel) => void] as const;
+}
 
 /** The learner's chosen board, shared by every guide and the roadmap. */
 export function useBoard() {
@@ -22,4 +30,12 @@ export function useLearned() {
     setRaw(JSON.stringify([...next]));
   }, [raw, setRaw]);
   return [learned, markLearned] as const;
+}
+
+/** Adds several components in one write, so none are lost (used by placement). */
+export function useMarkManyLearned() {
+  const [raw, setRaw] = useStoredValue(LEARNED_STORAGE_KEY);
+  return useCallback((slugs: readonly string[]) => {
+    setRaw(JSON.stringify([...new Set([...parseLearned(raw), ...slugs])]));
+  }, [raw, setRaw]);
 }

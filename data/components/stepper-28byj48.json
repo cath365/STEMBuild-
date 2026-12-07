@@ -1,0 +1,24 @@
+{
+  "id": "stepper-28byj48",
+  "name": "28BYJ-48 geared stepper motor",
+  "category": "Motors",
+  "enclosable": false,
+  "outline": { "length": 42, "width": 31.5, "verified": true, "note": "Lying on its back: tab holes 35 ± 0.1 apart with R3.5 ends (35 + 7 = 42 mm); 14 mm (Ø28 body) above the hole line and 17.5 mm below it to the bottom of the wire housing." },
+  "board": { "thickness": 0, "verified": true, "note": "No board." },
+  "height": { "value": 19, "verified": true, "note": "Body depth 19 mm; the shaft boss adds 1.5 mm and the shaft 10 ± 0.5 mm beyond." },
+  "holes": [
+    { "name": "Tab hole left", "x": 3.5, "y": 17.5, "d": 4.2 },
+    { "name": "Tab hole right", "x": 38.5, "y": 17.5, "d": 4.2 }
+  ],
+  "holesVerified": true,
+  "shaft": { "x": 21, "y": 25.5, "d": 5, "flats": 3, "length": 10, "offsetFromCentre": 8, "verified": true, "note": "Ø5 shaft with flats 3 mm apart (double-D), 8 ± 0.1 mm off the body centre." },
+  "ports": [],
+  "pins": [
+    { "n": 1, "name": "Blue", "type": "coil" }, { "n": 2, "name": "Pink", "type": "coil" },
+    { "n": 3, "name": "Yellow", "type": "coil" }, { "n": 4, "name": "Orange", "type": "coil" },
+    { "n": 5, "name": "Red", "type": "power", "note": "Common; not shown on the 12 V sheet's 4-wire diagram" }
+  ],
+  "electrical": { "rated": "12 V DC, 300 Ω per phase on this datasheet (28BYJ48-12-300-01). The common hobby kit is the 5 V version: check the label on yours.", "gear": "1:64", "verified": true },
+  "connector": "5-wire lead, usually ending in a 5-pin plug for the ULN2003 driver board (typical; not on the datasheet)",
+  "sources": [ { "title": "Changzhou Fulling Motor 28BYJ48-12-300-01 datasheet: dimensions, wiring, model specifications", "url": "https://www.raspberrypi-spy.co.uk/wp-content/uploads/2012/07/Stepper-Motor-28BJY-48-Datasheet.pdf" } ]
+}

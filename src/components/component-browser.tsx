@@ -5,8 +5,13 @@ import { useMemo, useState } from "react";
 import { buildProjects, componentCatalog, componentCategories } from "@/lib/build-catalog";
 import { componentName, ownedBoardNames, projectReadiness, useOwnedComponents } from "@/lib/my-components";
 import { ComponentVisualCard } from "@/components/component-visual-card";
+import { useLevel } from "@/components/learn/use-learning";
+import { EDUCATION_LEVELS, LEVEL_INFO, isEducationLevel, suitsLevel, type EducationLevel } from "@/lib/learn/levels";
+import { levelOf } from "@/lib/learn/roadmap";
 
 const INITIAL_MATCHES = 8;
+/** "mine" follows the level chosen on /start; "all" shows everything. */
+type LevelFilter = "all" | "mine" | EducationLevel;
 
 export function ComponentBrowser() {
   const [query, setQuery] = useState("");
@@ -14,6 +19,9 @@ export function ComponentBrowser() {
   const [owned, setOwned] = useOwnedComponents();
   const [showMine, setShowMine] = useState(false);
   const [showAllMatches, setShowAllMatches] = useState(false);
+  const [myLevel] = useLevel();
+  const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
+  const activeLevel: EducationLevel | null = levelFilter === "all" ? null : levelFilter === "mine" ? myLevel : levelFilter;
 
   function toggle(slug: string) {
     setOwned(owned.includes(slug) ? owned.filter((item) => item !== slug) : [...owned, slug]);
@@ -29,6 +37,7 @@ export function ComponentBrowser() {
     setQuery("");
     setCategory("All");
     setShowMine(false);
+    setLevelFilter("all");
   }
 
   const filtered = useMemo(() => {
@@ -36,10 +45,11 @@ export function ComponentBrowser() {
     return componentCatalog.filter((item) => {
       if (showMine && !owned.includes(item.slug)) return false;
       if (category !== "All" && item.category !== category) return false;
+      if (activeLevel && !suitsLevel(levelOf(item.slug), activeLevel)) return false;
       if (!q) return true;
       return [item.name, item.category, item.summary, item.interface, item.voltage].join(" ").toLowerCase().includes(q);
     });
-  }, [query, category, owned, showMine]);
+  }, [query, category, owned, showMine, activeLevel]);
 
   const matchedProjects = useMemo(() => {
     const boards = ownedBoardNames(owned);
@@ -51,7 +61,7 @@ export function ComponentBrowser() {
   }, [owned]);
   const readyCount = matchedProjects.filter((item) => item.ready).length;
   const visibleMatches = showAllMatches ? matchedProjects : matchedProjects.slice(0, INITIAL_MATCHES);
-  const filtersActive = Boolean(query.trim()) || category !== "All" || showMine;
+  const filtersActive = Boolean(query.trim()) || category !== "All" || showMine || levelFilter !== "all";
 
   return <div className="stack">
     <section className="card component-toolbox">
@@ -68,6 +78,11 @@ export function ComponentBrowser() {
       <div className="component-search-row">
         <label className="field component-search"><span>Find a component</span><input className="input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Try ultrasonic, motor, ESP32, display…"/></label>
         <label className="field component-filter"><span>Category</span><select className="select" value={category} onChange={(event) => setCategory(event.target.value)}><option>All</option>{componentCategories.map((item) => <option key={item}>{item}</option>)}</select></label>
+        <label className="field component-filter"><span>Level</span><select className="select" value={levelFilter} onChange={(event) => { const v = event.target.value; setLevelFilter(v === "mine" || isEducationLevel(v) ? v : "all"); }}>
+          <option value="all">All levels</option>
+          {myLevel ? <option value="mine">My level ({LEVEL_INFO[myLevel].short})</option> : null}
+          {EDUCATION_LEVELS.map((id) => <option key={id} value={id}>Up to {LEVEL_INFO[id].label}</option>)}
+        </select></label>
         <button type="button" className={showMine ? "btn btn-primary" : "btn"} aria-pressed={showMine} disabled={!owned.length && !showMine} onClick={() => setShowMine((value) => !value)}>{showMine ? "Showing my parts" : "Show only my parts"}</button>
       </div>
       <div className="inline small muted" style={{marginTop:12}}><span role="status">{filtered.length} of {componentCatalog.length} components shown</span>{filtersActive ? <button type="button" className="kit-clear" onClick={resetFilters}>Reset filters</button> : null}</div>
@@ -78,7 +93,7 @@ export function ComponentBrowser() {
         const selected = owned.includes(item.slug);
         return <article className={selected ? "card component-card owned" : "card component-card"} key={item.slug}>
           <ComponentVisualCard slug={item.slug} compact />
-          <div className="component-card-top"><span className="badge">{item.category}</span><button type="button" className={selected ? "component-own selected" : "component-own"} aria-pressed={selected} onClick={() => toggle(item.slug)}>{selected ? "✓ I have this" : "+ I have this"}</button></div>
+          <div className="component-card-top"><span className="badge">{item.category}</span><span className="badge" title={LEVEL_INFO[levelOf(item.slug)].who}>{LEVEL_INFO[levelOf(item.slug)].short}</span><button type="button" className={selected ? "component-own selected" : "component-own"} aria-pressed={selected} onClick={() => toggle(item.slug)}>{selected ? "✓ I have this" : "+ I have this"}</button></div>
           <h3>{item.name}</h3>
           <p className="muted">{item.summary}</p>
           <dl className="component-facts"><div><dt>Voltage</dt><dd>{item.voltage}</dd></div><div><dt>Interface</dt><dd>{item.interface}</dd></div></dl>

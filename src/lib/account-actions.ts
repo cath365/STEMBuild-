@@ -7,6 +7,8 @@ import { db } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
 import { createSession, getCurrentUser, requireRole } from "@/lib/session";
 import { setupIsOpen } from "@/lib/setup";
+import { audit, canManageUser, requireAdmin } from "@/lib/admin-scope";
+import { parseClassList, pupilEmail, pupilPassword, uniqueUsername, usernameBase } from "@/lib/pupil-accounts";
 import { INVITE_TTL_MS, RESET_TTL_MS, hashToken, joinCodeCandidates, newJoinCode, newToken, tokenStatus, validateDisplayName, validateEmail, validateNewPassword } from "@/lib/account-tokens";
 
 export type FormState = { error?: string; link?: string; message?: string };
@@ -101,7 +103,8 @@ export async function createStudentResetLink(classroomId: string, studentId: str
 // ---------- Admins: invite teachers and reset any account ----------
 
 export async function createTeacherInvite(_: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireRole("ADMIN");
+  const scope = await requireAdmin();
+  const admin = scope.user;
   const rawEmail = String(formData.get("email") ?? "").trim();
   let email: string | null = null;
   if (rawEmail) {
@@ -110,17 +113,21 @@ export async function createTeacherInvite(_: FormState, formData: FormData): Pro
     if (await db.user.findUnique({ where: { email: checked.value } })) return { error: "An account already uses this email." };
     email = checked.value;
   }
-  const schoolId = String(formData.get("schoolId") ?? "") || null;
+  // School administrators invite teachers into their own school only.
+  const schoolId = scope.platform ? String(formData.get("schoolId") ?? "") || null : scope.schoolId;
   if (schoolId && !(await db.school.findUnique({ where: { id: schoolId } }))) return { error: "School not found." };
   const { token, hash } = newToken();
   await db.accountToken.create({ data: { kind: "TEACHER_INVITE", tokenHash: hash, email, schoolId, createdById: admin.id, expiresAt: new Date(Date.now() + INVITE_TTL_MS) } });
+  await audit(admin.id, "invite.create", { targetLabel: email ?? "open invitation", schoolId });
   return { link: `${await siteOrigin()}/invite/${token}`, message: "Send this link to the teacher. It works once and expires in 7 days." };
 }
 
 export async function createAdminResetLink(userId: string, _: FormState): Promise<FormState> {
-  const admin = await requireRole("ADMIN");
+  const scope = await requireAdmin();
+  const admin = scope.user;
   const user = await db.user.findUnique({ where: { id: userId } });
-  if (!user) return { error: "User not found." };
+  if (!user || !canManageUser(scope, user)) return { error: "User not found." };
+  await audit(admin.id, "reset.create", { targetUserId: user.id, targetLabel: `${user.displayName} <${user.email}>`, schoolId: user.schoolId });
   return { link: await issueResetLink(user.id, admin.id), message: `Reset link for ${user.displayName}. It works once and expires in 24 hours.` };
 }
 
@@ -196,4 +203,46 @@ export async function resetPasswordWithToken(token: string, _: FormState, formDa
   });
   if (!done) return { error: "This reset link has already been used." };
   redirect("/login?reset=1");
+}
+
+// ---------- Teachers: pupil accounts without email (username + password, printed on login cards) ----------
+
+export type PupilCard = { name: string; username: string; password: string };
+export type PupilState = { error?: string; cards?: PupilCard[]; message?: string };
+
+/** Make an account for each name on the class list and enrol it. Passwords are shown once, for printing. */
+export async function addPupils(classroomId: string, _: PupilState, formData: FormData): Promise<PupilState> {
+  const { teacher, classroom } = await ownClass(classroomId);
+  const list = parseClassList(String(formData.get("names") ?? ""));
+  if (list.error) return { error: list.error };
+  const bases = [...new Set(list.names.map(usernameBase))];
+  const existing = await db.user.findMany({ where: { OR: bases.map((b) => ({ username: { startsWith: b } })) }, select: { username: true } });
+  const taken = new Set(existing.map((u) => u.username!).filter(Boolean));
+  const cards: PupilCard[] = list.names.map((name) => ({ name, username: uniqueUsername(name, taken), password: pupilPassword() }));
+  const hashes = await Promise.all(cards.map((c) => hashPassword(c.password)));
+  try {
+    await db.$transaction(async (tx) => {
+      for (const [i, c] of cards.entries()) {
+        const user = await tx.user.create({ data: { displayName: c.name, username: c.username, email: pupilEmail(c.username), passwordHash: hashes[i], role: "STUDENT", schoolId: classroom.schoolId } });
+        await tx.classEnrollment.create({ data: { classroomId: classroom.id, studentId: user.id, status: "ACTIVE" } });
+      }
+    });
+  } catch {
+    return { error: "Some of those usernames were taken at the same moment. Press Add pupils again." };
+  }
+  await audit(teacher.id, "pupils.create", { targetLabel: `${cards.length} pupil account${cards.length === 1 ? "" : "s"} in ${classroom.name}`, schoolId: classroom.schoolId, details: { usernames: cards.map((c) => c.username) } });
+  revalidatePath(`/dashboard/teacher/classes/${classroomId}`);
+  return { cards, message: `${cards.length} pupil account${cards.length === 1 ? "" : "s"} made. Print the login cards now: the passwords are not shown again.` };
+}
+
+/** A new password for a pupil in this class (for a forgotten password; pupils have no email for a reset link). */
+export async function newPupilPassword(classroomId: string, studentId: string, _: PupilState): Promise<PupilState> {
+  const { teacher, classroom } = await ownClass(classroomId);
+  const enrolled = await db.classEnrollment.findFirst({ where: { classroomId, studentId, status: "ACTIVE" }, include: { student: true } });
+  if (!enrolled || enrolled.student.role !== "STUDENT" || !enrolled.student.username) return { error: "That pupil is not in this class." };
+  const password = pupilPassword();
+  await db.user.update({ where: { id: studentId }, data: { passwordHash: await hashPassword(password), failedLoginCount: 0, lockedUntil: null } });
+  await db.session.deleteMany({ where: { userId: studentId } });
+  await audit(teacher.id, "pupil.password", { targetUserId: studentId, targetLabel: enrolled.student.displayName, schoolId: classroom.schoolId });
+  return { cards: [{ name: enrolled.student.displayName, username: enrolled.student.username, password }], message: "New password made. The old one no longer works." };
 }

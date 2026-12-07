@@ -46,6 +46,17 @@ export function stepRobot(s:RobotState,blocks:Obstacle[],dt:number,threshold:num
   if(collides(x,z,blocks))return {...s,distance,heading:s.heading+dt*1.8,action:'Collision stopped'};
   return {...s,x,z,distance,action:'Forward'};
 }
+/** Distance the HC-SR04 at the front of the robot measures, in cm. */
+export function frontDistance(s:RobotState,blocks:Obstacle[]){return rayDistance(s.x+Math.sin(s.heading)*10,s.z+Math.cos(s.heading)*10,s.heading,blocks);}
+/** Move the robot from its two wheel speeds (−1…1), as the real sketch commands them through the L298N. */
+export function stepRobotWheels(s:RobotState,blocks:Obstacle[],dt:number,left:number,right:number):RobotState{
+  dt=Math.min(Math.max(dt,0),.05);
+  const distance=frontDistance(s,blocks);
+  const v=((left+right)/2)*22,heading=s.heading+((right-left)*22/14)*dt;
+  const x=s.x+Math.sin(heading)*v*dt,z=s.z+Math.cos(heading)*v*dt;
+  if(collides(x,z,blocks))return {...s,heading,distance,action:'Collision stopped'};
+  return {...s,x,z,heading,distance,action:left>0.5&&right>0.5?'Forward':'Avoiding'};
+}
 export function robotSketch(threshold:number){return `// STEMBuild obstacle robot: fixed-speed L298N with ENA/ENB enabled.
 // Check motor direction with wheels lifted before a floor test.
 const int TRIG=9, ECHO=8, IN1=4, IN2=5, IN3=6, IN4=7;

@@ -1,0 +1,145 @@
+"use client";
+
+// Runs the learner's firmware on the virtual Arduino Uno inside the 3D machine. Each emulator frame:
+// the HC-SR04s measure the 3D scene, the circuit is simulated from the pin states (Maker Studio's
+// engine), the inputs go back to the processor, and servo-driven joints move by the emulated time
+// that passed. Nothing is scripted: if the wiring or the code is wrong, the machine does what that
+// wiring and code do. This is a virtual controller, not a real board.
+
+import { compileUnoFirmware, startUnoStudio, type StudioSnapshot, type UnoStudioSimulation } from "@/lib/avr-browser-engine";
+import { buildNets, IDLE_BOARD, simulate, type PartView, type SimResult, type StudioDoc } from "@/lib/studio/circuit";
+import { parseCompilerErrors, type Diagnostic } from "@/lib/studio/compile-errors";
+import { MachineAudio } from "@/lib/workshop/audio";
+import type { MeshData } from "@/lib/workshop/cad";
+import { posedBodies } from "@/lib/workshop/kinematics";
+import type { WorkshopProject } from "@/lib/workshop/project";
+import { driveJoints, sceneOf, sonarReadings } from "@/lib/workshop/run";
+
+export type RunState = "idle" | "compiling" | "running" | "paused" | "error";
+export type RunnerSnapshot = {
+  version: number;
+  state: RunState;
+  message: string;
+  diagnostics: Diagnostic[];
+  serial: string;
+  /** Live joint positions while running (the saved project keeps its own). */
+  joints: Record<string, number>;
+  sonar: Record<string, { cm: number; hit: string | null }>;
+  views: Record<string, PartView>;
+  levels: boolean[];
+  warnings: SimResult["warnings"];
+  seconds: number;
+  sounds: string[];
+  /** Servos that have received a valid control pulse since the run started. */
+  commanded: string[];
+  /** Every sound source heard since the run started (sounds follow motion, so this records motion). */
+  heard: string[];
+};
+type Meshes = Record<string, { result?: { mesh: MeshData } } | undefined>;
+
+export class MachineRunner {
+  readonly audio = new MachineAudio();
+  private sim: UnoStudioSimulation | null = null;
+  private snap: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [] };
+  private listeners = new Set<() => void>();
+  private lastCycles = 0;
+  private lastEmit = 0;
+  private angles: Record<string, number> = {};
+  private burnt = new Set<string>();
+  private commanded = new Set<string>();
+  private serialLog = "";
+  private serialChars = 0;
+  /** A position in the serial output, for reading what was printed after it. */
+  serialMark() { return this.serialChars; }
+  serialSince(mark: number) { const n = this.serialChars - mark; return n <= 0 ? "" : this.serialLog.slice(-Math.min(n, this.serialLog.length)); }
+
+  constructor(private getProject: () => WorkshopProject | null, private getMeshes: () => Meshes) {}
+
+  subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
+  getSnapshot = () => this.snap;
+  private set(patch: Partial<RunnerSnapshot>, force = true) {
+    const now = performance.now();
+    if (!force && now - this.lastEmit < 100) { Object.assign(this.snap, patch); return; }   // 10 updates a second is plenty for the screen
+    this.lastEmit = now;
+    this.snap = { ...this.snap, ...patch, version: this.snap.version + 1 };
+    for (const fn of this.listeners) fn();
+  }
+
+  /** The circuit as the sensors see the world right now. */
+  private docWith(project: WorkshopProject, sonar: RunnerSnapshot["sonar"]): StudioDoc {
+    return { ...project.circuit, parts: project.circuit.parts.map((p) => (p.type === "ultrasonic" && sonar[p.id] ? { ...p, props: { ...p.props, distance: Math.round(sonar[p.id].cm * 10) / 10 } } : p)) };
+  }
+  private sense(project: WorkshopProject, joints: Record<string, number>) {
+    const poses = posedBodies(project, joints);
+    return sonarReadings(project, sceneOf(project, poses, this.getMeshes()), poses);
+  }
+
+  /** Compile the sketch and run it on the virtual controller. */
+  async run() {
+    const project = this.getProject();
+    if (!project) return;
+    this.stop(false);
+    this.set({ state: "compiling", message: "Compiling your sketch for the ATmega328P…", diagnostics: [], serial: "", seconds: 0, heard: [], commanded: [], joints: Object.fromEntries(project.joints.map((j) => [j.id, j.value])) });
+    try {
+      const fw = await compileUnoFirmware(project.circuit.code);
+      if (!fw.fitsTarget) { this.set({ state: "error", message: `The program is ${fw.flashBytes} bytes: too big for the Uno’s 32 KB flash.` }); return; }
+      this.lastCycles = 0; this.angles = {}; this.burnt = new Set(); this.commanded = new Set();
+      this.sim = await startUnoStudio(fw.hex, { onFrame: this.onFrame, onSerial: (text) => { this.serialLog = (this.serialLog + text).slice(-50_000); this.serialChars += text.length; this.set({ serial: (this.snap.serial + text).slice(-6000) }, false); } });
+      // Before the first instruction, so setup() already finds its sensors.
+      const sonar = this.sense(project, this.snap.joints);
+      const doc = this.docWith(project, sonar);
+      this.apply(simulate(doc, buildNets(doc), IDLE_BOARD));
+      this.set({ state: "running", message: `Running on the virtual Uno · ${fw.flashBytes} bytes · compiled in ${(fw.compileMs / 1000).toFixed(1)} s`, sonar });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      const text = /failed to fetch|network|import/i.test(msg) ? "The compiler could not be downloaded. The first compile needs an internet connection." : msg.replace(/^Browser AVR compilation failed\.\s*/, "");
+      this.set({ state: "error", message: text, diagnostics: parseCompilerErrors(text, project.circuit.code) });
+    }
+  }
+  pause() { if (this.snap.state !== "running") return; this.sim?.pause(); this.silence(); this.set({ state: "paused", message: "Paused: the processor and the machine are frozen." }); }
+  resume() { if (this.snap.state !== "paused") return; this.sim?.resume(); this.set({ state: "running", message: "Running on the virtual Uno." }); }
+  stop(announce = true) {
+    this.sim?.stop(); this.sim = null; this.silence();
+    if (announce) this.set({ state: "idle", message: "Stopped." });
+  }
+  dispose() { this.stop(false); this.audio.dispose(); this.listeners.clear(); }
+  serialWrite(text: string) { this.sim?.serialWrite(text); }
+  private silence() { for (const id of this.audio.active()) this.audio.stop(id); }
+
+  private apply(r: SimResult) {
+    const sim = this.sim;
+    if (!sim) return;
+    for (const [pin, level] of Object.entries(r.digitalInputs)) sim.setDigital(Number(pin), level);
+    r.analogVolts.forEach((v, ch) => sim.setAnalog(ch, v));
+    sim.setUltrasonic(r.ultrasonic);
+    sim.setLinks(r.keypad.managed, r.keypad.links);
+    sim.setDht(r.dht);
+    sim.setI2cDevices(r.i2c);
+  }
+
+  private onFrame = (s: StudioSnapshot) => {
+    const project = this.getProject();
+    if (!project || !this.sim) return;
+    const dt = this.lastCycles ? Math.max(0, (s.cycles - this.lastCycles) / 16_000_000) : 0;
+    this.lastCycles = s.cycles;
+    const sonar = this.sense(project, this.snap.joints);
+    const doc = this.docWith(project, sonar);
+    const nets = buildNets(doc);
+    const r = simulate(doc, nets, s, { angles: this.angles, burnt: this.burnt });
+    // A servo holds still until it gets a valid pulse (0.4–2.7 ms) on the pin its signal wire goes to.
+    for (const part of doc.parts) {
+      if (part.type !== "servo") continue;
+      const pin = nets.info.get(nets.of(`${part.id}:signal`))?.pins.find((x) => /^D\d+$/.test(x));
+      const us = pin ? s.pulseUs[Number(pin.slice(1))] : 0;
+      if (us > 400 && us < 2700) this.commanded.add(part.id);
+    }
+    this.apply(r);
+    for (const [id, v] of Object.entries(r.views)) if (v.angle !== undefined) this.angles[id] = v.angle;
+    this.burnt = new Set(r.burnt);
+    const commandedViews = Object.fromEntries(Object.entries(r.views).filter(([id]) => this.commanded.has(id) || doc.parts.find((p) => p.id === id)?.type !== "servo"));
+    const drive = driveJoints(project, commandedViews, this.snap.joints, dt);
+    // Servo whine only while a driven joint is actually turning.
+    for (const j of project.joints) if (j.drive) this.audio.set(`servo-${j.id}`, "servo", drive.moving[j.id] ? Math.min(1, drive.moving[j.id] / 600) : 0);
+    this.set({ joints: drive.values, sonar, views: r.views, warnings: r.warnings, levels: this.sim.levels(), seconds: s.cycles / 16_000_000, sounds: this.audio.active(), commanded: [...this.commanded], heard: [...new Set([...this.snap.heard, ...this.audio.active()])] }, false);
+  };
+}

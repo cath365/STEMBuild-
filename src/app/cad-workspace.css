@@ -1,5 +1,5 @@
 .cad-workspace-layout{display:grid;grid-template-columns:220px minmax(0,1fr) 320px;gap:12px;min-width:0}
-.cad-library-panel,.cad-wiring-panel,.cad-stage-panel{min-width:0;padding:12px;border:1px solid var(--border);background:var(--surface);border-radius:6px}
+.cad-library-panel,.cad-wiring-panel,.cad-stage-panel{min-width:0;padding:12px;border:1px solid var(--border);background:var(--surface);border-radius: 4px}
 .cad-workspace-layout h3{font-size:15px;margin:0 0 8px}.cad-workspace-layout p{font-size:12px;margin:6px 0;line-height:1.5}
 .cad-workspace-layout .btn,.cad-project-toolbar .btn,.cad-project-details .btn{font-size:11px;padding:7px 9px;border-radius:4px}
 .cad-workspace-layout .inline{gap:5px;margin:6px 0}.cad-library-panel>.btn{display:block;width:100%;margin:4px 0;text-align:left}

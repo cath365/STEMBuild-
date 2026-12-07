@@ -8,6 +8,7 @@ import { useStoredValue } from "@/lib/use-stored-value";
 import { ComponentVisualCard } from "@/components/component-visual-card";
 import { VerifiedBuildGuidePanel } from "@/components/verified-build-guide-panel";
 import { guideBoards, guideFor } from "@/lib/verified-build-guides";
+import { VirtualBuildCard } from "@/components/virtual-build-card";
 
 type Props = {
   project: BuildProject;
@@ -36,7 +37,7 @@ export function BuildMode({ project, components }: Props) {
 
   const board = saved.board && project.boards.includes(saved.board) ? saved.board : project.boards[0] ?? "";
   const level = saved.level && levels.includes(saved.level) ? saved.level : project.level;
-  const step = typeof saved.step === "number" ? Math.max(0, Math.min(7, saved.step)) : 0;
+  const step = typeof saved.step === "number" ? Math.max(0, Math.min(8, saved.step)) : 0;
   // Before the learner ticks anything here, start from the parts already ticked in My Components.
   const checkedParts = Array.isArray(saved.checkedParts)
     ? saved.checkedParts
@@ -84,11 +85,15 @@ export function BuildMode({ project, components }: Props) {
   const steps = [
     {
       title: "Understand the goal",
-      body: <><p>{project.summary}</p><div className="notice"><strong>Expected result:</strong> {project.outcome}</div><p className="small muted">{guidance}</p><div className="card card-muted"><strong>No hardware yet?</strong><p className="small muted">You can use Build Mode to understand the parts, safety, sequence and troubleshooting first. Do not treat planning or simulation as proof of a physical practical skill; complete the real build when hardware is available.</p><Link className="text-link" href="/components">Explore the components first →</Link></div></>,
+      body: <><p>{project.summary}</p><div className="notice"><strong>Expected result:</strong> {project.outcome}</div><p className="small muted">{guidance}</p><div className="card card-muted"><strong>No hardware yet?</strong><p className="small muted">Build it on the virtual bench first: place the real parts, wire them, run the code and watch it work. A simulation is not proof of a physical practical skill, so complete the real build when hardware is available.</p><div className="inline"><Link className="btn btn-primary" href={`/studio/build/${project.slug}`}>Build it on the virtual bench →</Link><Link className="text-link" href="/components">Explore the components</Link></div></div></>,
     },
     {
       title: "Check your components",
       body: <><p className="muted">Tick only the parts physically in front of you. This checklist is saved on this device and is not assessment evidence.</p><div className="build-parts">{required.map((item) => <label className="build-part" key={item.slug}><ComponentVisualCard slug={item.slug} compact /><input type="checkbox" checked={checkedParts.includes(item.slug)} onChange={() => togglePart(item.slug)}/><span><strong>{item.name}</strong><small>{item.summary}</small><Link className="text-link" href={`/components/${item.slug}`} onClick={(event) => event.stopPropagation()}>See this part →</Link></span></label>)}</div>{optional.length ? <><h3 style={{marginTop:20}}>Optional upgrades</h3><div className="build-parts">{optional.map((item) => <label className="build-part optional" key={item.slug}><ComponentVisualCard slug={item.slug} compact /><input type="checkbox" checked={checkedParts.includes(item.slug)} onChange={() => togglePart(item.slug)}/><span><strong>{item.name}</strong><small>{item.summary}</small><Link className="text-link" href={`/components/${item.slug}`} onClick={(event) => event.stopPropagation()}>See this part →</Link></span></label>)}</div></> : null}<p className={missingCount ? "notice" : "badge badge-green"} style={{marginTop:16}}>{missingCount ? `You still need to confirm ${missingCount} required part${missingCount === 1 ? "" : "s"}.` : "Required parts confirmed."}</p></>,
+    },
+    {
+      title: "Build it on the virtual bench",
+      body: <VirtualBuildCard slug={project.slug} title={project.title} />,
     },
     {
       title: "Safety before power",

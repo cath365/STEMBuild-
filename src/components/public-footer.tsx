@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { Brand } from "@/components/brand";
+import { GraphicsSetting } from "@/components/graphics-setting";
 
 const columns: { title: string; links: [string, string][] }[] = [
   { title: "Learn", links: [["Projects", "/projects"], ["First robot path", "/learning-paths/first-robot"], ["Sample lesson", "/showcase/smart-environment-monitor"], ["Component library", "/components"]] },
   { title: "Tools", links: [["3D Lab", "/3d-lab"], ["Virtual electronics lab", "/tools"], ["Virtual Arduino Uno", "/tools/virtual-arduino"], ["Live hardware monitor", "/hardware-monitor"]] },
-  { title: "Schools", links: [["Teacher guide", "/teachers"], ["How it helps", "/how-it-helps"], ["About & impact", "/about"], ["Sign in", "/login"]] },
+  { title: "Schools", links: [["Teacher guide", "/teachers"], ["How it helps", "/how-it-helps"], ["About & impact", "/about"], ["Privacy & safety", "/privacy"], ["Sign in", "/login"]] },
 ];
 
 const YEAR = new Date().getFullYear();
@@ -24,6 +25,7 @@ export function PublicFooter() {
     <div className="container site-footer-base">
       <span>© {YEAR} STEMBuild</span>
       <span>Built for low-bandwidth classrooms · Works offline for saved lessons</span>
+      <GraphicsSetting compact />
     </div>
   </footer>;
 }

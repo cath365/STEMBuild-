@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BOARDS, BOARD_BY_ID, type CodeLanguage } from "@/lib/learn/boards";
 import { nextAfter } from "@/lib/learn/roadmap";
 import { studioDocFor } from "@/lib/learn/studio-build";
@@ -10,6 +10,7 @@ import type { CheckQuestion, ComponentGuide } from "@/lib/learn/types";
 import { codeFor, librariesFor, wiringFor, type WireRow } from "@/lib/learn/wiring";
 import { encodeBuild, SHARE_PREFIX } from "@/lib/studio/share";
 import { useBoard, useLearned } from "@/components/learn/use-learning";
+import { recordActivity } from "@/lib/activity-actions";
 
 const ROLE_COLOUR: Record<string, string> = {
   vcc: "#d93025", gnd: "#1f2937", analog: "#e37400", pwm: "#8e24aa", servo: "#8e24aa", digital: "#1a73e8",
@@ -158,7 +159,10 @@ export function ComponentLab({ guide, name }: { guide: ComponentGuide; name: str
 export function GuideCheck({ slug, check, names, step }: { slug: string; check: CheckQuestion; names: Record<string, string>; step: number }) {
   const [learned, markLearned] = useLearned();
   const [choice, setChoice] = useState<number | null>(null);
+  const [savedForClass, setSavedForClass] = useState(false);
   const answered = choice !== null;
+  // Signed-in students: tell their teacher the lesson was opened (ignored for everyone else).
+  useEffect(() => { void recordActivity("COMPONENT_LESSON", slug, false).catch(() => undefined); }, [slug]);
   const correct = choice === check.answer;
   const next = nextAfter(slug, learned.has(slug) || correct ? new Set([...learned, slug]) : learned);
 
@@ -168,10 +172,15 @@ export function GuideCheck({ slug, check, names, step }: { slug: string; check: 
     <div className="guide-options" role="radiogroup" aria-label={check.question}>
       {check.options.map((option, i) => <button key={option} type="button" role="radio" aria-checked={choice === i}
         className={answered && i === check.answer ? "guide-option is-right" : answered && i === choice ? "guide-option is-wrong" : "guide-option"}
-        onClick={() => { setChoice(i); if (i === check.answer) markLearned(slug); }}>{option}</button>)}
+        onClick={() => {
+          setChoice(i);
+          if (i !== check.answer) return;
+          markLearned(slug);
+          void recordActivity("COMPONENT_LESSON", slug, true).then((r) => setSavedForClass(r.saved)).catch(() => undefined);
+        }}>{option}</button>)}
     </div>
     {answered ? <div className={correct ? "guide-feedback is-right" : "guide-feedback is-wrong"} role="status">
-      {correct ? <><strong>Correct.</strong> {check.why} <span>Marked as learned on your roadmap.</span></> : <><strong>Not quite.</strong> Re-read &ldquo;How it works&rdquo; above and try another answer.</>}
+      {correct ? <><strong>Correct.</strong> {check.why} <span>Marked as learned on your roadmap{savedForClass ? " and saved to your class progress" : ""}.</span></> : <><strong>Not quite.</strong> Re-read &ldquo;How it works&rdquo; above and try another answer.</>}
     </div> : learned.has(slug) ? <p className="small muted" role="status">You have already learned this one. ✓</p> : null}
     {next && (correct || learned.has(slug)) ? <p style={{ marginTop: 12 }}><Link className="text-link" href={`/components/${next}`}>Next on your roadmap: {names[next] ?? next} →</Link></p> : null}
   </section>;

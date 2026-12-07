@@ -1,0 +1,129 @@
+/*
+ * STEMBuild IDE theme — loaded last. The whole site uses the Developer Studio's look: dark neutral
+ * surfaces, hairline borders, one blue accent, square corners, compact technical type.
+ * Hardware photographs, LED colours, wire colours and 3D scenes keep their true colours.
+ */
+:root {
+  --ide-bg-deep: #141414;
+  --ide-bg: #181818;
+  --ide-surface: #1f1f1f;
+  --ide-surface-2: #252526;
+  --ide-surface-3: #2d2d2d;
+  --ide-line: #2b2b2b;
+  --ide-line-2: #3c3c3c;
+  --ide-fg: #e7e7e7;
+  --ide-fg-2: #cccccc;
+  --ide-mute: #9d9d9d;
+  --ide-accent: #0078d4;
+  --ide-accent-2: #2489db;
+  --ide-link: #4daafc;
+  --ide-selected: #04395e;
+
+  /* globals.css tokens */
+  --bg: var(--ide-bg);
+  --surface: var(--ide-surface);
+  --surface-2: var(--ide-surface-2);
+  --border: var(--ide-line-2);
+  --text: var(--ide-fg);
+  --muted: var(--ide-mute);
+  --primary: var(--ide-accent);
+  --primary-strong: var(--ide-accent-2);
+  --shadow: none;
+  --brand-ice: var(--ide-bg);
+  --brand-blue-soft: #1b2b3c;
+  --brand-teal-soft: #17302a;
+  --brand-orange-soft: #33291a;
+  /* design-system.css tokens */
+  --ds-font: "Segoe UI", system-ui, -apple-system, var(--font-sans), sans-serif;
+  --ds-mono: Consolas, "Cascadia Mono", var(--font-mono), ui-monospace, monospace;
+  --ds-text: var(--ide-fg);
+  --ds-text-2: var(--ide-fg-2);
+  --ds-muted: var(--ide-mute);
+  --ds-line: var(--ide-line);
+  --ds-line-strong: var(--ide-line-2);
+  --ds-surface: var(--ide-surface);
+  --ds-subtle: var(--ide-surface-2);
+  --ds-accent: var(--ide-accent);
+  --ds-accent-strong: var(--ide-link);
+  --ds-radius: 3px;
+  --ds-radius-lg: 4px;
+  /* logo-theme.css tokens */
+  --logo-ink: var(--ide-fg);
+  --logo-action: var(--ide-accent);
+  --logo-action-hover: var(--ide-accent-2);
+  --logo-canvas: var(--ide-bg);
+  --logo-sky-wash: #1b2b3c;
+  --logo-teal-wash: #17302a;
+  --logo-orange-wash: #33291a;
+  color-scheme: dark;
+}
+
+html, body { background: var(--ide-bg); color: var(--ide-fg-2); }
+body { font-family: var(--ds-font); font-variant-ligatures: none; }
+h1, h2, h3, h4, h5 { color: var(--ide-fg); font-family: var(--ds-font); letter-spacing: -0.01em; }
+h1 { font-weight: 600; }
+a { color: inherit; }
+::selection { background: #264f78; color: #ffffff; }
+.lead, .muted { color: var(--ide-mute); }
+:where(input, select, textarea) { background: #313131; color: var(--ide-fg); border-color: var(--ide-line-2); }
+:where(input, select, textarea):focus { border-color: var(--ide-accent); }
+input::placeholder, textarea::placeholder { color: #7a7a7a; }
+:focus-visible { outline-color: var(--ide-accent) !important; }
+img { color-scheme: normal; }
+
+/* Header and footer: the same bar as an editor's title bar. */
+.public-header { background: var(--ide-bg-deep) !important; border-bottom: 1px solid var(--ide-line) !important; }
+.public-header::after { display: none !important; }
+.public-header > .container { min-height: 56px; }
+.public-header .brand { font-size: 19px; }
+/* The wordmark artwork is dark ink; on the dark bars it is shown in white. */
+.brand-wordmark { filter: brightness(0) invert(1); }
+.brand-icon { border-radius: 4px; }
+.public-header nav a { color: var(--ide-mute); font-weight: 500; }
+.public-header nav a:hover, .public-header nav a[aria-current="page"] { color: var(--ide-fg); }
+.public-header .btn { min-height: 30px; padding: 4px 14px; }
+.public-footer, footer.public-footer { color: var(--ide-mute); border-top: 1px solid var(--ide-line); }
+.public-footer .brand { color: var(--ide-fg); }
+.ide-page-main { min-height: 0; }
+.ide-page .public-header > .container { min-height: 56px; }
+
+/* Buttons: flat, square, one accent. */
+.btn { border-radius: 2px; min-height: 32px; padding: 5px 14px; background: #2b2b2b; border: 1px solid var(--ide-line-2); color: var(--ide-fg); box-shadow: none; font-weight: 500; }
+.btn:not(.btn-primary):hover { background: #333333; border-color: #4a4a4a; color: var(--ide-fg); }
+.btn-primary, .btn.btn-primary { background: var(--ide-accent); border-color: var(--ide-accent); color: #ffffff; }
+.btn-primary:hover, .btn.btn-primary:hover { background: var(--ide-accent-2); border-color: var(--ide-accent-2); color: #ffffff; }
+.btn-danger { background: #3a1d1d; border-color: #6b2b2b; color: #f48771; }
+.text-link { color: var(--ide-link); }
+
+/* Cards, panels, tables: dark surfaces with hairlines, no shadows. */
+.card, .table-wrap, .topic-card, .board-card, .login-card, .vl-card, .tool-card, .project-card, .path-card, .sidebar { background: var(--ide-surface) !important; border-color: var(--ide-line) !important; box-shadow: none !important; }
+.card:hover, .vl-card:hover, .topic-card:hover, .board-card:hover, .project-card:hover { border-color: var(--ide-accent) !important; }
+table th { color: var(--ide-mute); }
+table td, table th { border-color: var(--ide-line); }
+.badge, .tag, .chip { background: #2b2b2b !important; border-color: var(--ide-line-2) !important; color: var(--ide-fg-2) !important; }
+.chip.active, .chip[aria-pressed="true"] { background: #04395e !important; border-color: var(--ide-accent) !important; color: #ffffff !important; }
+.icon-tile { background: #2b2b2b !important; color: var(--ide-link) !important; border-color: var(--ide-line-2) !important; }
+.eyebrow { color: var(--ide-link) !important; }
+.nav a[aria-current="page"] { background: #37373d !important; color: var(--ide-fg) !important; box-shadow: inset 2px 0 var(--ide-accent) !important; }
+.nav a:hover { background: #2a2d2e !important; color: var(--ide-fg) !important; }
+code, kbd { color: #d7ba7d; }
+hr { border-color: var(--ide-line); }
+
+/* Page headers and sections: quieter, editor-like. */
+.page-header, .page-heading { border-bottom: 1px solid var(--ide-line); }
+.section-heading p, .page-header p { color: var(--ide-mute); }
+.tool-tabs a { color: var(--ide-mute); }
+.tool-tabs a[aria-current="page"] { color: var(--ide-fg); border-color: var(--ide-accent); }
+
+/* One accent: the old orange calls to action become the editor's blue. */
+.lab-ux-hero.guided .lab-ux-hero-actions .btn-primary { background: var(--ide-accent) !important; border-color: var(--ide-accent) !important; color: #ffffff !important; }
+.lab3d-hero.lab-ux-hero.guided .eyebrow, .lab-ux-diagram-guided b { color: var(--ide-link) !important; }
+.notice, .error { background: #2a2618 !important; color: var(--ide-fg) !important; border-color: #6b5a22 !important; border-left-color: #cca700 !important; }
+.badge-green { background: #17302a !important; border-color: #2e6b55 !important; color: #73c991 !important; }
+.badge-yellow { background: #33291a !important; border-color: #6b5a22 !important; color: #e2c08d !important; }
+
+/* Scrollbars like a code editor. */
+* { scrollbar-color: #424242 transparent; }
+
+/* Instrument displays keep their real look: dark digits on a backlit LCD. */
+.meter-lcd, .meter-lcd * { color: #1d2a12 !important; }

@@ -11,6 +11,7 @@ import type { OfflineLessonPackage } from "@/lib/offline-types";
 import { db } from "@/lib/db";
 import { percent } from "@/lib/format";
 import { requireRole } from "@/lib/session";
+import { LEVEL_INFO } from "@/lib/learn/levels";
 import { startLesson, startPracticalTask, startQuiz, submitPractical, submitQuiz } from "@/lib/learning-actions";
 
 function metadataString(value: unknown, key: string) {
@@ -28,6 +29,7 @@ export default async function LessonPage({ params }: { params: Promise<{ lessonI
       module: { include: { course: true } },
       outcomes: { include: { outcome: { include: { skill: true } } } },
       progress: { where: { studentId: user.id } },
+      prerequisites: { where: { prerequisite: { status: "PUBLISHED" } }, include: { prerequisite: { select: { id: true, title: true, progress: { where: { studentId: user.id }, select: { status: true } } } } } },
       hardwareVariants: { include: { hardwarePlatform: true, components: { include: { component: true } } }, orderBy: { title: "asc" } },
       quiz: { include: { questions: { orderBy: { order: "asc" }, select: { id: true, prompt: true, type: true, options: true, points: true, order: true } }, attempts: { where: { studentId: user.id }, orderBy: { attemptNo: "desc" } } } },
       practicalTasks: { include: { rubric: { include: { criteria: { orderBy: { order: "asc" }, include: { skill: true } } } }, submissions: { where: { studentId: user.id }, include: { evidence: true, troubleshooting: true, assessment: { include: { scores: { include: { criterion: true } } } }, hardwarePlatform: true }, orderBy: { submissionNo: "desc" } } } },
@@ -52,6 +54,8 @@ export default async function LessonPage({ params }: { params: Promise<{ lessonI
     }) : Promise.resolve([]),
   ]);
   const progress = lesson.progress[0]?.status ?? "NOT_STARTED";
+  // Guidance only: the learner can still open and do this lesson.
+  const missingPrerequisites = lesson.prerequisites.map((p) => p.prerequisite).filter((p) => p.progress[0]?.status !== "COMPLETED");
   const hardwareOptions = lesson.hardwareVariants.map((v) => ({ id: v.hardwarePlatform.id, name: v.hardwarePlatform.name }));
   const hardwareVariantsForSelector: HardwareVariantOption[] = lesson.hardwareVariants.map((variant) => ({
     hardwarePlatformId: variant.hardwarePlatformId,
@@ -108,7 +112,8 @@ export default async function LessonPage({ params }: { params: Promise<{ lessonI
   };
 
   return <>
-    <div className="topbar"><div className="page-title"><div className="eyebrow">{lesson.module.course.title} / {lesson.module.title}</div><h1 style={{fontSize:38}}>{lesson.title}</h1><div className="inline"><span className="badge">{lesson.difficulty}</span><span className="badge">~{lesson.estimatedMinutes} min</span><span className={progress === "COMPLETED" ? "badge badge-green" : "badge badge-yellow"}>{progress.replaceAll("_", " ")}</span></div></div><Link className="btn" href="/dashboard/student/learning-path">Back to path</Link></div>
+    <div className="topbar"><div className="page-title"><div className="eyebrow">{lesson.module.course.title} / {lesson.module.title}</div><h1 style={{fontSize:38}}>{lesson.title}</h1><div className="inline"><span className="badge">{lesson.difficulty}</span><span className="badge" title={LEVEL_INFO[lesson.level].who}>{LEVEL_INFO[lesson.level].label}</span><span className="badge">~{lesson.estimatedMinutes} min</span><span className={progress === "COMPLETED" ? "badge badge-green" : "badge badge-yellow"}>{progress.replaceAll("_", " ")}</span></div></div><Link className="btn" href="/dashboard/student/learning-path">Back to path</Link></div>
+    {missingPrerequisites.length ? <div className="card card-muted" role="note" data-testid="lesson-prerequisites"><strong>Before this lesson</strong><p className="small muted">This lesson builds on {missingPrerequisites.map((p) => p.title).join(", ")}. You can carry on, but finishing {missingPrerequisites.length === 1 ? "it" : "them"} first will make this easier.</p></div> : null}
     {lesson.slug === "smart-environment-monitor" ? <ShowcaseLearningJourney lessonStarted={progress !== "NOT_STARTED"} quizAttempted={showcaseQuizAttempted} evidenceSubmitted={showcaseEvidenceSubmitted} teacherReviewed={showcaseTeacherReviewed}/> : null}
     <div className="lesson-layout">
       <div className="stack">

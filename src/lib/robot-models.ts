@@ -1,6 +1,9 @@
+import * as THREE from "three";
+import { createRealRobot } from "./parts3d/real-robot";
 // Dimensions are centimetres. Uno PCB footprint follows Arduino's published
 // 68.6 x 53.4 mm specification. Other models represent generic kit hardware.
 export function createRobotModels(T:any,car:any){
+ if(T?.REVISION===THREE.REVISION)return createRealRobot(car);
  const material=(color:number,metalness=0)=>new T.MeshStandardMaterial({color,metalness,roughness:metalness?.35:.7});
  function box(parent:any,w:number,h:number,d:number,color:number,x=0,y=0,z=0){const m=new T.Mesh(new T.BoxGeometry(w,h,d),material(color));m.position.set(x,y,z);parent.add(m);return m;}
  function cylinder(parent:any,r:number,h:number,color:number,x:number,y:number,z:number,axis='y'){const m=new T.Mesh(new T.CylinderGeometry(r,r,h,24),material(color,.4));if(axis==='x')m.rotation.z=Math.PI/2;if(axis==='z')m.rotation.x=Math.PI/2;m.position.set(x,y,z);parent.add(m);return m;}

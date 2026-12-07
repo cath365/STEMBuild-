@@ -1,0 +1,21 @@
+{
+  "id": "tactile-switch-6x6",
+  "name": "Tactile push button 6 × 6 mm (Omron B3F-1000)",
+  "category": "Sensors",
+  "enclosable": false,
+  "outline": { "length": 6, "width": 6, "verified": true, "note": "6 ± 0.2 × 6 ± 0.2 mm body." },
+  "board": { "thickness": 0, "verified": true, "note": "No board." },
+  "height": { "value": 4.3, "verified": true, "note": "4.3 ± 0.2 mm on the flat-plunger B3F-1000; other heights: 5.0 (B3F-1020), 7.0 (B3F-1060), 7.3 projected (B3F-1050), 9.5 (B3F-1070)." },
+  "holes": [],
+  "holesVerified": true,
+  "plunger": { "d": 3.5, "verified": true },
+  "pcbPattern": { "x": 6.5, "y": 4.5, "holeD": 1.0, "verified": true, "note": "Four Ø1.0 holes on a 6.5 × 4.5 mm pattern (PCB t = 1.6)." },
+  "ports": [],
+  "pins": [
+    { "n": 1, "name": "A", "type": "switch" }, { "n": 2, "name": "A", "type": "switch", "note": "1 and 2 are connected" },
+    { "n": 3, "name": "B", "type": "switch" }, { "n": 4, "name": "B", "type": "switch", "note": "3 and 4 are connected; pressing joins A to B" }
+  ],
+  "electrical": { "rating": "1–50 mA, 3–24 V DC (resistive)", "verified": true },
+  "connector": "4 through-hole legs (breadboard or PCB)",
+  "sources": [ { "title": "Omron B3F tactile switch datasheet (Cat. No. A070-E1-08): dimensions page 4, ratings page 3", "url": "https://omronfs.omron.com/en_US/ecb/products/pdf/en-b3f.pdf" } ]
+}

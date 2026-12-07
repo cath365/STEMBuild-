@@ -1,0 +1,42 @@
+{
+  "id": "arduino-uno",
+  "name": "Arduino Uno R3",
+  "category": "Microcontrollers",
+  "outline": { "length": 68.58, "width": 53.34, "verified": true },
+  "board": { "thickness": 1.6, "verified": false, "note": "Standard 1.6 mm FR-4; the thickness is not stated in Arduino's board file. Measure yours." },
+  "height": { "value": 15, "verified": false, "note": "Tallest part (USB-B, power jack, headers) above the board's underside, typical. Not in Arduino's 2D board file." },
+  "holes": [
+    { "name": "Hole near DC jack (lower left)", "x": 13.97, "y": 2.54, "d": 3.2 },
+    { "name": "Hole near USB-B (upper left)", "x": 15.24, "y": 50.8, "d": 3.2 },
+    { "name": "Hole under digital header (right, upper)", "x": 66.04, "y": 35.56, "d": 3.2 },
+    { "name": "Hole near analogue pins (right, lower)", "x": 66.04, "y": 7.62, "d": 3.2 }
+  ],
+  "holesVerified": true,
+  "headers": {
+    "height": 8.5, "verified": true,
+    "note": "Female headers IOL, IOH, AD and POWER are parts 8x1F-H8.5 / 10x1F-H8.5 / 6x1F-H8.5 in UNO-TH_Rev3e.brd: 8.5 mm tall above the board.",
+    "jumperAllowance": 20, "jumperVerified": false,
+    "jumperNote": "Room above the headers for jumper wires: a typical 2.54 mm Dupont housing (~14 mm) plus a bend in the wire. Not from a drawing."
+  },
+  "ports": [
+    {
+      "id": "usb-b", "name": "USB-B", "side": "-x",
+      "from": 32.20, "to": 44.00, "overhang": 6.34,
+      "height": 11, "heightVerified": false,
+      "verified": true,
+      "matingPlug": { "width": 16, "height": 12, "depth": 30, "verified": false, "note": "Moulded body of a typical USB-B printer-cable plug (envelope, mm). Cables vary: measure yours." },
+      "note": "Position along the edge and overhang from the connector outline (tPlace) of element X2 (PN61729) in UNO-TH_Rev3e.brd. Height above the board is a typical USB-B receptacle value, not from Arduino: measure yours."
+    },
+    {
+      "id": "dc-jack", "name": "Power jack (2.1 mm)", "side": "-x",
+      "from": 3.30, "to": 12.29, "overhang": 1.80,
+      "height": 11, "heightVerified": false,
+      "verified": true,
+      "matingPlug": { "width": 10, "height": 10, "depth": 25, "verified": false, "note": "Body of a typical 5.5 × 2.1 mm barrel plug (Ø10 mm grip, modelled as a 10 × 10 mm square envelope). Measure yours." },
+      "note": "Position along the edge and overhang from the connector outline (tPlace) of element X1 (POWERSUPPLY_DC-21MM) in UNO-TH_Rev3e.brd. Height above the board is a typical 2.1 mm jack value, not from Arduino: measure yours."
+    }
+  ],
+  "sources": [
+    { "title": "Arduino UNO R3 CAD files (Eagle board UNO-TH_Rev3e.brd): board outline, mounting holes, connector outlines", "url": "https://docs.arduino.cc/hardware/uno-rev3/" }
+  ]
+}

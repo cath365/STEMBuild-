@@ -1,3 +1,5 @@
+import * as THREE from "three";
+import { buildPart, type PartKind } from "./parts3d/index";
 export type LibraryComponent={id:string;name:string;category:string;pins:string[];size:[number,number,number];color:number};
 export const cadLibrary:LibraryComponent[]=[
  {id:'uno',name:'Arduino Uno',category:'Controllers',pins:['5V','GND','D2','D4','D5','D6','D7','D8','D9','A0'],size:[5.34,.8,6.86],color:0x16869b},
@@ -44,9 +46,22 @@ export const cadLibrary:LibraryComponent[]=[
 export function libraryComponent(id:string){return cadLibrary.find(c=>c.id===id);}
 
 /** Representative hardware geometry in centimetres; no external photo/model downloads. */
+/** Parts with a detailed, true-size model in the realistic hardware library (millimetres). */
+const REALISTIC:Record<string,PartKind>={uno:'uno',l298n:'l298n',hcsr04:'hcsr04',ir:'ir',ldr:'ldr',hc05:'hc05',joystick:'joystick',buck:'buck',motor:'motor',wheel:'wheel',servo:'servo',battery:'battery'};
+/** The realistic model in centimetres, centred on the origin and resting on y = 0 like the other library models. */
+function realisticModel(id:string,name:string){
+ const model=buildPart(REALISTIC[id]);
+ const g=new THREE.Group();g.name=name;g.userData.componentId=id;g.userData.realistic=true;
+ const inner=model.group;inner.scale.setScalar(.1);g.add(inner);
+ const box=new THREE.Box3().setFromObject(g),c=box.getCenter(new THREE.Vector3());
+ inner.position.set(-c.x,-box.min.y,-c.z);
+ return g;
+}
 export function createLibraryModel(T:any,id:string){
  const c=libraryComponent(id);
  if(!c)throw new Error(`Unknown CAD component: ${id}`);
+ // The realistic models are built with this app's three.js; scenes using it can show them.
+ if(REALISTIC[id]&&T?.REVISION===THREE.REVISION)return realisticModel(id,c.name);
  const g=new T.Group();g.name=c.name;g.userData.componentId=id;
  const materials=new Map<number,any>();
  const material=(color:number)=>{if(!materials.has(color))materials.set(color,new T.MeshStandardMaterial({color,roughness:color===0xbcc5cd?.3:.68,metalness:color===0xbcc5cd?.75:0}));return materials.get(color);};

@@ -14,11 +14,11 @@
 .cl-tool:first-child { grid-template-columns: 1fr; padding: 8px 10px; }
 .cl-tool:first-child span { font-size: 12px; color: var(--ds-muted); }
 .cl-tool:hover { border-color: var(--ds-accent); }
-.cl-tool.active { border-color: var(--ds-accent); background: var(--brand-blue-soft, #eaf2ff); box-shadow: inset 0 0 0 1px var(--ds-accent); }
+.cl-tool.active { border-color: var(--ds-accent); background: var(--brand-blue-soft, hsl(217 45% 16%)); box-shadow: inset 0 0 0 1px var(--ds-accent); }
 
 .cl-stage { display: grid; gap: 10px; min-width: 0; }
 .cl-hint { margin: 0; font-size: 13px; color: var(--ds-text-2); min-height: 20px; }
-.cl-canvas-wrap { border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-lg); background: #fbfcfe; overflow: auto; }
+.cl-canvas-wrap { border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-lg); background: hsl(220 45% 16%); overflow: auto; }
 .cl-canvas { display: block; width: 100%; min-width: 640px; height: auto; touch-action: none; user-select: none; }
 .cl-canvas.drawing { cursor: crosshair; }
 .cl-dot { fill: #ffcc00; stroke: #9a7400; stroke-width: 0.6; pointer-events: none; }
@@ -32,9 +32,9 @@
 @keyframes cl-pulse { from { opacity: 0.25; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .cl-waves { animation: none; } }
 
-.cl-warnings { margin: 0; padding: 10px 14px 10px 30px; border-left: 3px solid #d93a3a; border-radius: 0 var(--ds-radius) var(--ds-radius) 0; background: #fdeceb; font-size: 14px; }
+.cl-warnings { margin: 0; padding: 10px 14px 10px 30px; border-left: 3px solid #d93a3a; border-radius: 0 var(--ds-radius) var(--ds-radius) 0; background: hsl(3 45% 16%); font-size: 14px; }
 .cl-warnings li + li { margin-top: 4px; }
-.cl-try { padding: 10px 14px; border-left: 3px solid var(--brand-teal, #0f9d8a); border-radius: 0 var(--ds-radius) var(--ds-radius) 0; background: #eef8f6; font-size: 14px; line-height: 1.55; }
+.cl-try { padding: 10px 14px; border-left: 3px solid var(--brand-teal, #0f9d8a); border-radius: 0 var(--ds-radius) var(--ds-radius) 0; background: hsl(168 42% 16%); font-size: 14px; line-height: 1.55; }
 .cl-try em { font-style: normal; font-weight: 600; }
 
 .cl-inspector { border: 1px solid var(--ds-line); border-radius: var(--ds-radius-lg); background: var(--ds-surface); padding: 14px; display: grid; gap: 10px; }
@@ -53,3 +53,7 @@
   .cl-layout { grid-template-columns: 1fr; }
   .cl-palette { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); max-height: none; }
 }
+
+.cl-scope { margin: 0; display: grid; gap: 4px; }
+.cl-scope svg { width: 100%; height: auto; display: block; }
+.cl-share-note { margin: 0; }

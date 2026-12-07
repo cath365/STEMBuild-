@@ -1,10 +1,37 @@
 // Maker Studio circuit model: nets from wires, then per-frame part behaviour from the emulated board.
 // Pure functions so the whole electrical model is unit-testable without a browser.
-import { LED_COLOURS, PART_BY_TYPE, isGround, type LedColour, type PartType } from "@/lib/studio/parts";
+import { KEYPAD_KEYS, LED_COLOURS, PART_BY_TYPE, isGround, ldrOhms, pinPosition, type LedColour, type PartType, type Rotation } from "@/lib/studio/parts";
+import type { DisplayPin } from "@/lib/studio/devices";
+import { breadboardGroups } from "@/lib/studio/breadboard";
 
-export type PlacedPart = { id: string; type: PartType; x: number; y: number; props: Record<string, string | number | boolean> };
-export type StudioWire = { id: string; a: string; b: string; colour: string };
-export type StudioDoc = { version: 1; parts: PlacedPart[]; wires: StudioWire[]; code: string };
+export type PlacedPart = { id: string; type: PartType; x: number; y: number; rot?: Rotation; props: Record<string, string | number | boolean> };
+export type WireRoute = "curve" | "straight" | "orthogonal";
+/** A wire always joins two real pins (`partId:pinId` or `uno:PIN`). Bend points only change how it is drawn. */
+export type StudioWire = { id: string; a: string; b: string; colour: string; route?: WireRoute; points?: { x: number; y: number }[] };
+export type StudioDoc = { version: 1; parts: PlacedPart[]; wires: StudioWire[]; code: string; name?: string };
+
+/** Distance (canvas units) within which a part's leg counts as plugged into a breadboard hole. */
+export const INSERT_TOLERANCE = 3;
+
+/**
+ * Part legs that sit in breadboard holes: [part pin, hole] pairs. Derived from positions every
+ * time, so moving a part out of the breadboard really disconnects it, as on a real bench.
+ */
+export function insertedLegs(parts: PlacedPart[]): [string, string][] {
+  const boards = parts.filter((p) => p.type === "breadboard");
+  if (!boards.length) return [];
+  const holes = boards.flatMap((b) => PART_BY_TYPE.breadboard.pins.map((pin) => ({ endpoint: `${b.id}:${pin.id}`, ...pinPosition(`${b.id}:${pin.id}`, parts)! })));
+  const out: [string, string][] = [];
+  for (const part of parts) {
+    if (part.type === "breadboard") continue;
+    for (const pin of PART_BY_TYPE[part.type].pins) {
+      const pos = pinPosition(`${part.id}:${pin.id}`, parts)!;
+      const hole = holes.find((h) => Math.abs(h.x - pos.x) <= INSERT_TOLERANCE && Math.abs(h.y - pos.y) <= INSERT_TOLERANCE);
+      if (hole) out.push([`${part.id}:${pin.id}`, hole.endpoint]);
+    }
+  }
+  return out;
+}
 
 export type PinMode = "output" | "input" | "pullup";
 export type BoardSnapshot = { duty: number[]; mode: PinMode[]; freq: number[]; pulseUs: number[] };
@@ -39,7 +66,9 @@ export function buildNets(doc: Pick<StudioDoc, "parts" | "wires">, pressed: Read
     if (part.type === "switch") union(`${part.id}:common`, `${part.id}:${part.props.position === "b" ? "b" : "a"}`);
     if (part.type === "seven-segment") union(`${part.id}:common`, `${part.id}:common2`);
     if (part.type === "tilt-switch" && !part.props.tilted) union(`${part.id}:a`, `${part.id}:b`);   // the ball joins the legs while upright
+    if (part.type === "breadboard") for (const group of breadboardGroups(Boolean(part.props.splitRails))) for (let i = 1; i < group.length; i++) union(`${part.id}:${group[0]}`, `${part.id}:${group[i]}`);
   }
+  for (const [leg, hole] of insertedLegs(doc.parts)) union(leg, hole);
 
   const info: Nets["info"] = new Map();
   const touch = (endpoint: string) => {
@@ -56,7 +85,8 @@ export function buildNets(doc: Pick<StudioDoc, "parts" | "wires">, pressed: Read
     else if (pin === "3V3") net.v33 = true;
     else net.pins.push(pin);
   }
-  const resistors = doc.parts.filter((p) => p.type === "resistor").map((p) => ({ id: p.id, a: find(`${p.id}:a`), b: find(`${p.id}:b`), ohms: Number(p.props.ohms ?? 220) }));
+  // A photoresistor is a resistor whose value depends on the light.
+  const resistors = doc.parts.filter((p) => p.type === "resistor" || p.type === "ldr").map((p) => ({ id: p.id, a: find(`${p.id}:a`), b: find(`${p.id}:b`), ohms: p.type === "ldr" ? ldrOhms(Number(p.props.light ?? 0.6)) : Number(p.props.ohms ?? 220) }));
   return { of: (endpoint) => find(normalize(endpoint)), info, resistors };
 }
 
@@ -75,8 +105,8 @@ function netSource(nets: Nets, net: string, board: BoardSnapshot): Source | null
   return output ? { volts: 5, duty: board.duty[pinIndex(output)], pin: output } : null;
 }
 
-/** Lowest-resistance route from a net, through resistors, to a net matching `accept`. */
-function routeTo(nets: Nets, start: string, accept: (net: string) => boolean): { net: string; ohms: number } | null {
+/** Lowest-resistance route from a net, through resistors, to a net matching `accept` (never through `avoid`). */
+function routeTo(nets: Nets, start: string, accept: (net: string) => boolean, avoid?: string): { net: string; ohms: number } | null {
   const best = new Map<string, number>([[start, 0]]);
   const queue: string[] = [start];
   let found: { net: string; ohms: number } | null = null;
@@ -87,7 +117,7 @@ function routeTo(nets: Nets, start: string, accept: (net: string) => boolean): {
     if (accept(net)) { if (!found || ohms < found.ohms) found = { net, ohms }; continue; }
     for (const r of nets.resistors) {
       const next = r.a === net ? r.b : r.b === net ? r.a : null;
-      if (next === null || next === net) continue;
+      if (next === null || next === net || next === avoid) continue;
       const total = ohms + r.ohms;
       if (total < (best.get(next) ?? Infinity)) { best.set(next, total); queue.push(next); }
     }
@@ -96,6 +126,41 @@ function routeTo(nets: Nets, start: string, accept: (net: string) => boolean): {
 }
 
 const isRail = (nets: Nets, net: string, rail: "gnd" | "v5") => Boolean(nets.info.get(net)?.[rail]);
+
+const railOf = (nets: Nets, net: string) => { const i = nets.info.get(net); return i?.v5 ? 5 : i?.v33 ? 3.3 : i?.gnd ? 0 : undefined; };
+
+/**
+ * Voltage on a net that only resistors (and photoresistors) connect to the power rails: each route to
+ * a rail is a conductance, as in a voltage divider. Undefined when no resistor reaches a rail.
+ */
+export function dividerVolts(nets: Nets, net: string): number | undefined {
+  let conductance = 0, current = 0;
+  for (const r of nets.resistors) {
+    const other = r.a === net ? r.b : r.b === net ? r.a : null;
+    if (other === null || other === net) continue;
+    const route = routeTo(nets, other, (n) => railOf(nets, n) !== undefined, net);
+    if (!route) continue;
+    const ohms = r.ohms + route.ohms;
+    conductance += 1 / ohms;
+    current += railOf(nets, route.net)! / ohms;
+  }
+  return conductance > 0 ? current / conductance : undefined;
+}
+
+/** The Arduino digital pin number on a net, if any. */
+function boardPin(nets: Nets, net: string) {
+  const pin = nets.info.get(net)?.pins.find((p) => p.startsWith("D"));
+  return pin ? pinIndex(pin) : null;
+}
+
+/**
+ * Powered from a battery pack: V+ on the pack's +, and the pack's − sharing the Arduino's GND
+ * (a common ground, so the control signal has a reference). How servos and motors should be fed.
+ */
+function batteryPowered(doc: Pick<StudioDoc, "parts">, nets: Nets, partId: string) {
+  const vcc = nets.of(`${partId}:vcc`), gnd = nets.of(`${partId}:gnd`);
+  return doc.parts.some((b) => b.type === "battery" && nets.of(`${b.id}:plus`) === vcc && nets.of(`${b.id}:minus`) === gnd && isRail(nets, gnd, "gnd"));
+}
 
 function powered(nets: Nets, partId: string) {
   return (isRail(nets, nets.of(`${partId}:vcc`), "v5") || Boolean(nets.info.get(nets.of(`${partId}:vcc`))?.v33)) && isRail(nets, nets.of(`${partId}:gnd`), "gnd");
@@ -120,8 +185,8 @@ function supplyVolts(nets: Nets, partId: string) {
   return nets.info.get(nets.of(`${partId}:vcc`))?.v5 ? 5 : 3.3;
 }
 
-function attached(doc: Pick<StudioDoc, "wires">, partId: string) {
-  return doc.wires.some((w) => w.a.startsWith(`${partId}:`) || w.b.startsWith(`${partId}:`));
+function attached(doc: Pick<StudioDoc, "wires" | "parts">, partId: string) {
+  return doc.wires.some((w) => w.a.startsWith(`${partId}:`) || w.b.startsWith(`${partId}:`)) || insertedLegs(doc.parts).some(([leg]) => leg.startsWith(`${partId}:`));
 }
 
 // ---------- Per-frame simulation ----------
@@ -137,18 +202,42 @@ export type PartView = {
   direction?: -1 | 0 | 1;
   burnt?: boolean;
   powered?: boolean;
+  /** 4-digit display: brightness of segments a–g, dp for each digit. */
+  digits?: number[][];
+  /** OLED: SVG path of the lit pixels. */
+  screen?: string;
+  /** Character LCD: its two lines of text. */
+  lines?: string[];
+  backlight?: boolean;
+  /** NeoPixels: CSS colour of each LED ("" = off). */
+  pixels?: string[];
 };
 
 export type UltrasonicLink = { partId: string; trigPin: number; echoPin: number; distanceCm: number };
+export type DhtLink = { partId: string; pin: number; model: "DHT22" | "DHT11"; celsius: number; humidity: number };
+export type I2cLink = { partId: string; address: number; kind: "ssd1306" | "lcd1602" };
+export type NeopixelLink = { partId: string; pin: number; count: number };
+export type StepperLink = { partId: string; pins: number[] };
+export type MultiplexLink = { partId: string; segmentPins: DisplayPin[]; digitPins: DisplayPin[] };
 
 export type SimResult = {
   views: Record<string, PartView>;
   digitalInputs: Record<number, boolean>;
   analogVolts: number[];
   ultrasonic: UltrasonicLink[];
+  /** Pins read through a keypad, and the pairs a held key joins. */
+  keypad: { managed: number[]; links: { a: number; b: number }[] };
+  dht: DhtLink[];
+  i2c: I2cLink[];
+  neopixels: NeopixelLink[];
+  steppers: StepperLink[];
+  multiplex: MultiplexLink[];
   warnings: Warning[];
   burnt: string[];
 };
+
+export const I2C_ADDRESS = { oled: 0x3c, lcd1602: 0x27 } as const;
+export const FOUR_DIGIT_SEGMENTS = ["a", "b", "c", "d", "e", "f", "g", "dp"];
 
 /**
  * Computes what every part does for the current board state, and what the board's inputs see.
@@ -161,7 +250,11 @@ export function simulate(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, bo
   const digitalInputs: Record<number, boolean> = {};
   const analogVolts = [0, 0, 0, 0, 0, 0];
   const ultrasonic: UltrasonicLink[] = [];
+  const keypad: SimResult["keypad"] = { managed: [], links: [] };
+  const dht: DhtLink[] = [], i2c: I2cLink[] = [], neopixels: NeopixelLink[] = [], steppers: StepperLink[] = [], multiplex: MultiplexLink[] = [];
   const name = (partId: string) => PART_BY_TYPE[doc.parts.find((p) => p.id === partId)!.type].name;
+  const pinAt = (partId: string, pin: string) => boardPin(nets, nets.of(`${partId}:${pin}`));
+  const noPower = (partId: string, message = `${name(partId)} has no power: wire VCC to 5V and GND to GND.`) => { if (attached(doc, partId)) warnings.push({ level: "warning", partId, message }); };
 
   // Net-level problems: shorts and fighting outputs.
   for (const [, info] of nets.info) {
@@ -220,6 +313,33 @@ export function simulate(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, bo
         }
         break;
       }
+      case "rotary-encoder": {
+        const isPowered = powered(nets, part.id);
+        views[part.id] = { powered: isPowered };
+        if (!isPowered) { noPower(part.id, "Rotary encoder has no power: wire + to 5V and GND to GND."); break; }
+        // The module's pull-up resistors hold CLK and DT HIGH between clicks.
+        for (const pin of ["clk", "dt"]) { const net = nets.of(`${part.id}:${pin}`); digitalDrive.set(net, true); netVolts.set(net, 5); }
+        if (p.pressed) { const sw = nets.of(`${part.id}:sw`); digitalDrive.set(sw, false); netVolts.set(sw, 0); }
+        break;
+      }
+      case "keypad": {
+        const rows = [1, 2, 3, 4].map((i) => pinAt(part.id, `r${i}`)), cols = [1, 2, 3, 4].map((i) => pinAt(part.id, `c${i}`));
+        for (const pin of [...rows, ...cols]) if (pin !== null && !keypad.managed.includes(pin)) keypad.managed.push(pin);
+        const index = KEYPAD_KEYS.indexOf(String(p.key ?? ""));
+        const row = rows[Math.floor(index / 4)], col = cols[index % 4];
+        if (index >= 0 && row != null && col != null) keypad.links.push({ a: row, b: col });
+        if (attached(doc, part.id) && [...rows, ...cols].some((pin) => pin === null)) warnings.push({ level: "info", partId: part.id, message: "Keypad: wire all eight pins (R1–R4, C1–C4) to digital pins so every key can be read." });
+        break;
+      }
+      case "dht22": {
+        const isPowered = powered(nets, part.id);
+        views[part.id] = { powered: isPowered };
+        if (!isPowered) { noPower(part.id, "DHT22 has no power: wire + to 5V and − to GND."); break; }
+        const pin = pinAt(part.id, "data");
+        if (pin !== null) dht.push({ partId: part.id, pin, model: p.model === "DHT11" ? "DHT11" : "DHT22", celsius: Number(p.celsius ?? 24), humidity: Number(p.humidity ?? 55) });
+        else if (attached(doc, part.id)) warnings.push({ level: "info", partId: part.id, message: "DHT22: wire OUT to a digital pin." });
+        break;
+      }
       case "ultrasonic": {
         const isPowered = powered(nets, part.id);
         views[part.id] = { powered: isPowered };
@@ -242,8 +362,9 @@ export function simulate(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, bo
     const other = netSource(nets, net, board);
     let level: boolean | null = rail !== undefined ? rail > 1.5 : digitalDrive.has(net) ? digitalDrive.get(net)! : other?.pin && other.pin !== `D${index}` ? other.duty > 0.5 : null;
     if (level === null) {
-      const pull = routeTo(nets, net, (n) => railVolts(n) !== undefined);
-      if (pull && pull.ohms > 0) level = railVolts(pull.net)! > 1.5;
+      // Pull-up / pull-down resistors, or a divider such as a photoresistor with a fixed resistor.
+      const volts = dividerVolts(nets, net);
+      if (volts !== undefined) level = volts > 2.5;
     }
     if (level === null) {
       level = board.mode[index] === "pullup";
@@ -252,12 +373,15 @@ export function simulate(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, bo
     }
     digitalInputs[index] = level;
   }
-  // ECHO pins are driven with microsecond timing by the emulator, never by the per-frame inputs.
+  // ECHO, DHT data and keypad pins are driven with microsecond timing by the emulator, never by the
+  // per-frame inputs.
   for (const link of ultrasonic) delete digitalInputs[link.echoPin];
+  for (const sensor of dht) delete digitalInputs[sensor.pin];
+  for (const pin of keypad.managed) delete digitalInputs[pin];
   for (let channel = 0; channel < 6; channel++) {
     const net = nets.of(`uno:A${channel}`);
     const rail = railVolts(net);
-    analogVolts[channel] = rail ?? netVolts.get(net) ?? 0;
+    analogVolts[channel] = rail ?? netVolts.get(net) ?? dividerVolts(nets, net) ?? 0;
   }
 
   // Outputs.
@@ -284,9 +408,118 @@ export function simulate(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, bo
     return Math.min(1, current / 0.012) * on;
   };
 
+  // ----- Motors switched by a MOSFET from a battery (or the 5V rail) -----
+  const gndNet = nets.of("uno:GND");
+  const batteries = doc.parts.filter((b) => b.type === "battery");
+  /** Fraction of the time a MOSFET's gate is driven HIGH (null when nothing drives it). */
+  const gateDrive = (mosfetId: string) => {
+    const src = netSource(nets, nets.of(`${mosfetId}:g`), board);
+    if (!src) return null;
+    return src.rail === "GND" ? 0 : src.rail ? 1 : src.duty;
+  };
+  /** What powers a motor terminal, and which net its current must return to. */
+  const supplyOn = (net: string): { volts: number; duty: number; ground: string; pin?: string } | null => {
+    const info = nets.info.get(net);
+    if (info?.v5) return { volts: 5, duty: 1, ground: gndNet };
+    if (info?.v33) return { volts: 3.3, duty: 1, ground: gndNet };
+    const battery = batteries.find((b) => nets.of(`${b.id}:plus`) === net);
+    if (battery) return { volts: Number(battery.props.volts ?? 6), duty: 1, ground: nets.of(`${battery.id}:minus`) };
+    const src = netSource(nets, net, board);
+    return src?.pin ? { volts: 5, duty: src.duty, ground: gndNet, pin: src.pin } : null;
+  };
+  /** How much of the time the other terminal is connected back to `ground`. */
+  const returnPath = (net: string, ground: string, motorId: string): { on: number; mosfet?: string; pin?: string } => {
+    if (net === ground) return { on: 1 };
+    for (const m of doc.parts.filter((q) => q.type === "mosfet" && nets.of(`${q.id}:d`) === net)) {
+      const source = nets.of(`${m.id}:s`);
+      if (source === ground) return { on: gateDrive(m.id) ?? 0, mosfet: m.id };
+      if (source === gndNet) warnings.push({ level: "warning", partId: motorId, message: "Join the battery − to GND. The MOSFET switches to the Arduino’s GND, so without a common ground the motor current has no way back to the battery." });
+    }
+    if (net === gndNet && ground !== gndNet) warnings.push({ level: "warning", partId: motorId, message: "Join the battery − to GND, or the motor current has no way back to the battery." });
+    const src = netSource(nets, net, board);
+    if (src?.pin && ground === gndNet) return { on: 1 - src.duty, pin: src.pin };
+    return { on: 0 };
+  };
+  const motorView = (id: string): PartView => {
+    const plus = nets.of(`${id}:plus`), minus = nets.of(`${id}:minus`);
+    for (const [high, low, direction] of [[plus, minus, 1], [minus, plus, -1]] as const) {
+      const supply = supplyOn(high);
+      if (!supply) continue;
+      const back = returnPath(low, supply.ground, id);
+      const pin = supply.pin ?? back.pin;
+      if (pin) {
+        warnings.push({ level: "error", partId: id, message: `The motor is wired straight to ${pin}. A motor needs 100–500 mA but a pin gives at most 40 mA: switch it with a MOSFET or a motor driver.` });
+        return { speed: 0, direction: 0 };
+      }
+      if (back.mosfet) warnings.push({ level: "info", partId: id, message: "In a real build, put a diode (1N4007) across the motor, stripe towards +, to absorb the voltage spike when the MOSFET switches off." });
+      const speed = supply.duty * back.on * Math.min(1, supply.volts / 6);
+      return { speed, direction: speed > 0.01 ? direction : 0, powered: back.on > 0 };
+    }
+    if (attached(doc, id)) warnings.push({ level: "info", partId: id, message: "DC motor: connect + to a battery pack + and − to a MOSFET’s drain (D), with the MOSFET source (S) and battery − on GND." });
+    return { speed: 0, direction: 0 };
+  };
+
   for (const part of doc.parts) {
     const p = part.props;
     switch (part.type) {
+      case "dc-motor":
+        views[part.id] = motorView(part.id);
+        break;
+      case "mosfet": {
+        const gate = nets.info.get(nets.of(`${part.id}:g`));
+        if (attached(doc, part.id) && !gate?.pins.length && !gate?.gnd && !gate?.v5) warnings.push({ level: "info", partId: part.id, message: "MOSFET: wire G to a PWM pin (~), with a 10 kΩ resistor from G to GND so the motor stays off while the board resets." });
+        if (attached(doc, part.id) && !isRail(nets, nets.of(`${part.id}:s`), "gnd") && !batteries.some((b) => nets.of(`${b.id}:minus`) === nets.of(`${part.id}:s`))) warnings.push({ level: "info", partId: part.id, message: "MOSFET: an N-channel MOSFET switches the low side. Wire S (source) to GND." });
+        views[part.id] = { brightness: gateDrive(part.id) ?? 0 };
+        break;
+      }
+      case "battery": {
+        const plus = nets.of(`${part.id}:plus`), minus = nets.of(`${part.id}:minus`);
+        if (plus === minus) warnings.push({ level: "error", partId: part.id, message: "Battery short circuit: + is wired straight to −. It would get very hot." });
+        else if (isRail(nets, plus, "v5") || nets.info.get(plus)?.v33) warnings.push({ level: "error", partId: part.id, message: "Battery + is wired to the Arduino’s 5V/3V3 pin: two power supplies fighting. Keep the battery for the motor side only." });
+        else if (isRail(nets, plus, "gnd")) warnings.push({ level: "error", partId: part.id, message: "Battery + is wired to GND. Turn it round: − goes to GND." });
+        break;
+      }
+      case "four-digit": {
+        const segmentPins: DisplayPin[] = FOUR_DIGIT_SEGMENTS.map((seg) => (isRail(nets, nets.of(`${part.id}:${seg}`), "v5") ? "5v" : pinAt(part.id, seg)));
+        const digitPins: DisplayPin[] = ["d1", "d2", "d3", "d4"].map((d) => (isRail(nets, nets.of(`${part.id}:${d}`), "gnd") ? "gnd" : pinAt(part.id, d)));
+        if (attached(doc, part.id)) {
+          multiplex.push({ partId: part.id, segmentPins, digitPins });
+          if (digitPins.every((d) => d === null)) warnings.push({ level: "info", partId: part.id, message: "4-digit display: wire D1–D4 to digital pins. A digit lights while its D pin is LOW." });
+        }
+        views[part.id] = { digits: digitPins.map(() => FOUR_DIGIT_SEGMENTS.map(() => 0)) };
+        break;
+      }
+      case "oled": case "lcd1602": {
+        const isPowered = powered(nets, part.id);
+        const label = part.type === "oled" ? "OLED" : "LCD";
+        views[part.id] = { powered: isPowered };
+        if (!isPowered) { noPower(part.id); break; }
+        const sda = nets.info.get(nets.of(`${part.id}:sda`))?.pins ?? [], scl = nets.info.get(nets.of(`${part.id}:scl`))?.pins ?? [];
+        const address = part.type === "oled" ? I2C_ADDRESS.oled : I2C_ADDRESS.lcd1602;
+        if (sda.includes("A5") || scl.includes("A4")) warnings.push({ level: "warning", partId: part.id, message: `${label}: SDA and SCL are swapped. On the Uno, SDA is A4 and SCL is A5.` });
+        else if (!sda.includes("A4") || !scl.includes("A5")) warnings.push({ level: "info", partId: part.id, message: `${label}: wire SDA to A4 and SCL to A5, the Uno’s I2C pins.` });
+        else if (i2c.some((d) => d.address === address)) warnings.push({ level: "warning", partId: part.id, message: `Two I2C devices share address 0x${address.toString(16)}: only one can answer.` });
+        else i2c.push({ partId: part.id, address, kind: part.type === "oled" ? "ssd1306" : "lcd1602" });
+        break;
+      }
+      case "neopixel": {
+        const isPowered = powered(nets, part.id);
+        views[part.id] = { powered: isPowered };
+        if (!isPowered) { noPower(part.id, "NeoPixel ring has no power: wire 5V to 5V and GND to GND."); break; }
+        const pin = pinAt(part.id, "din");
+        if (pin !== null) neopixels.push({ partId: part.id, pin, count: Number(p.count ?? 12) });
+        else if (attached(doc, part.id)) warnings.push({ level: "info", partId: part.id, message: "NeoPixel ring: wire DIN to a digital pin." });
+        break;
+      }
+      case "stepper": {
+        const isPowered = powered(nets, part.id);
+        views[part.id] = { powered: isPowered, angle: previous.angles[part.id] ?? 0 };
+        if (!isPowered) { noPower(part.id, "Stepper driver has no power: wire + to 5V and − to GND."); break; }
+        const pins = ["in1", "in2", "in3", "in4"].map((pin) => pinAt(part.id, pin));
+        if (pins.every((pin) => pin !== null)) steppers.push({ partId: part.id, pins: pins as number[] });
+        else if (attached(doc, part.id)) warnings.push({ level: "info", partId: part.id, message: "Stepper driver: wire IN1–IN4 to four digital pins." });
+        break;
+      }
       case "led": {
         const requested = String(p.colour ?? "red");
         const colour = (requested in LED_COLOURS ? requested : "red") as LedColour;
@@ -351,12 +584,12 @@ export function simulate(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, bo
         break;
       }
       case "servo": {
-        const isPowered = powered(nets, part.id);
+        const isPowered = powered(nets, part.id) || batteryPowered(doc, nets, part.id);
         const src = netSource(nets, nets.of(`${part.id}:signal`), board);
         const pulse = src?.pin ? board.pulseUs[pinIndex(src.pin)] : 0;
         let angle = previous.angles[part.id] ?? 90;
         if (isPowered && pulse > 400 && pulse < 2700) angle = Math.round(Math.min(180, Math.max(0, ((pulse - 544) / (2400 - 544)) * 180)));
-        if (!isPowered && attached(doc, part.id)) warnings.push({ level: "warning", partId: part.id, message: "Servo has no power: V+ to 5V and GND to GND." });
+        if (!isPowered && attached(doc, part.id)) warnings.push({ level: "warning", partId: part.id, message: "Servo has no power: V+ to 5V (small loads) or to a 4.8–6 V battery pack whose − joins the Arduino GND, and GND to GND." });
         views[part.id] = { angle, powered: isPowered };
         break;
       }
@@ -378,7 +611,7 @@ export function simulate(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, bo
     const label = doc.parts.find((p) => p.id === id)?.type === "rgb-led" ? "An RGB LED" : "An LED";
     warnings.unshift({ level: "error", partId: id, message: `${label} burnt out: it was connected without a current-limiting resistor. Add a 220 Ω resistor in series, then press Run again to fit a new one.` });
   }
-  return { views, digitalInputs, analogVolts, ultrasonic, warnings: dedupe(warnings), burnt: [...burnt] };
+  return { views, digitalInputs, analogVolts, ultrasonic, keypad, dht, i2c, neopixels, steppers, multiplex, warnings: dedupe(warnings), burnt: [...burnt] };
 }
 
 function dedupe(warnings: Warning[]) {

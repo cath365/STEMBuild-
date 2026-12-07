@@ -17,25 +17,34 @@ const modes: {
   {
     id: "circuit",
     title: "Circuit Builder",
-    description: "Place Arduino parts, connect reviewed wires, edit a sketch and test it.",
-    tag: "Start here",
+    description: "Breadboard, Arduino and sketch, tested live.",
+    tag: "Electronics",
     anchor: "workbench",
   },
   {
     id: "robot",
     title: "Robot Builder",
-    description: "Choose a robot (obstacle avoider, line follower, light seeker or Bluetooth car), build it step by step and test it.",
-    tag: "Build & test",
+    description: "Bolt a real kit together, wire it, then drive it.",
+    tag: "Robotics",
     anchor: "robot-arena",
   },
   {
     id: "cad",
     title: "CAD Workspace",
-    description: "Position 3D robot parts, check their fit and export an assembly.",
-    tag: "3D design",
+    description: "Arrange true-size parts, check fit, export.",
+    tag: "Mechanical",
     anchor: "robot-cad",
   },
 ];
+
+function ModeIcon({ id }: { id: LabMode }) {
+  const paths: Record<LabMode, string> = {
+    circuit: "M4 7h16v10H4zM7 7V4M11 7V4M15 7V4M7 20v-3M11 20v-3M15 20v-3M8 11h4v2H8z",
+    robot: "M5 9h14v7H5zM8 9V6h8v3M7.5 19.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM16.5 19.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM9 12.5h1M14 12.5h1",
+    cad: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5",
+  };
+  return <svg className="lab-mode-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={paths[id]} /></svg>;
+}
 
 function modeFromHash(hash: string): LabMode | null {
   if (hash === "#robot-arena" || hash === "#robotics") return "robot";
@@ -99,10 +108,8 @@ export function LabModeSelector() {
     }}>
       <div className="lab-focus-bar"><strong>STEMBuild Workbench</strong><button className="btn" onClick={() => setFocused(!focused)}>{focused ? "Back to lab page" : "Open full workspace"}</button></div>
       <div className="lab-modes-heading">
-        <p className="eyebrow">Choose your workspace</p>
-        <h2>One lab. Three ways to build.</h2>
-        <p>Choose a workspace below. You can switch at any time without losing the assembly or code already entered on this page.</p>
-        <p className="lab-saved-notice">Projects now save automatically in this browser and restore after a restart. For another computer or protection from cleared browser data, download a project backup from the workspace. This is not account-based cloud storage yet.</p>
+        <h2>Workbench</h2>
+        <p>Switch workspaces at any time; your work in each is kept. Projects save in this browser. Download a backup to move them to another computer.</p>
       </div>
 
       <div className="lab-modes-tabs" role="tablist" aria-label="3D Lab workspaces">
@@ -120,9 +127,9 @@ export function LabModeSelector() {
             onKeyDown={(event) => handleTabKeyDown(event, index)}
             className={mode === item.id ? "lab-mode-tab selected" : "lab-mode-tab"}
           >
-            <span className="lab-mode-top"><span>{String(index + 1).padStart(2, "0")}</span><span className="lab-mode-tag">{item.tag}</span></span>
-            <strong>{item.title}</strong>
-            <span className="lab-mode-description">{item.description}</span>
+            <ModeIcon id={item.id} />
+            <span className="lab-mode-text"><strong>{item.title}</strong><span className="lab-mode-description">{item.description}</span></span>
+            <span className="lab-mode-tag">{item.tag}</span>
           </button>
         ))}
       </div>

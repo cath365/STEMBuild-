@@ -1,0 +1,118 @@
+"use client";
+
+// Side-panel pieces for Maker Studio: part library, inspectors and the connection check.
+
+import { useMemo } from "react";
+import { buildNets, connectionsOf, type PlacedPart, type StudioDoc, type StudioWire, type WireRoute } from "@/lib/studio/circuit";
+import { BATTERY_VOLTS, LED_COLOURS, NEOPIXEL_COUNTS, ldrOhms, PART_BY_TYPE, PART_CATEGORIES, PART_DEFINITIONS, RESISTOR_VALUES, type PartType } from "@/lib/studio/parts";
+import { endpointLabel, traceNet, type Issue } from "@/lib/studio/validate";
+import { formatSI } from "@/lib/electronics";
+import { PartArt } from "@/components/studio/part-art";
+import type { Warning } from "@/lib/studio/circuit";
+
+export const WIRE_COLOURS: Record<string, string> = { red: "#d32f2f", black: "#1f2933", blue: "#1f6fd1", green: "#2e8b57", yellow: "#d4a800", orange: "#ef7d1a", purple: "#7e3fb8", white: "#c9d1db" };
+export const wireHex = (colour: string) => (colour.startsWith("#") ? colour : WIRE_COLOURS[colour] ?? WIRE_COLOURS.blue);
+export const PART_DRAG_TYPE = "application/x-stembuild-part";
+
+function PartThumb({ type }: { type: PartType }) {
+  const d = PART_BY_TYPE[type];
+  return <svg viewBox={`-4 -12 ${d.width + 8} ${d.height + 16}`} aria-hidden="true"><PartArt part={{ id: "palette", type, x: 0, y: 0, props: { ...(d.defaults ?? {}) } }} /></svg>;
+}
+
+export function PartLibrary({ query, onQuery, recent, onAdd, featured, featuredTitle }: { query: string; onQuery: (q: string) => void; recent: PartType[]; onAdd: (type: PartType) => void; featured?: PartType[]; featuredTitle?: string }) {
+  const q = query.trim().toLowerCase();
+  const matches = PART_DEFINITIONS.filter((d) => !q || [d.name, d.category, d.summary, d.keywords ?? "", d.pins.map((p) => p.label).join(" ")].join(" ").toLowerCase().includes(q));
+  const item = (type: PartType) => {
+    const d = PART_BY_TYPE[type];
+    return <li key={type}>
+      <button type="button" className="ms-lib-item" title={`${d.summary} Click to add, or drag onto the workbench.`} draggable
+        onDragStart={(e) => { e.dataTransfer.setData(PART_DRAG_TYPE, type); e.dataTransfer.effectAllowed = "copy"; }}
+        onClick={() => onAdd(type)} aria-label={`Add ${d.name}`}>
+        <PartThumb type={type} /><span>{d.name}</span>
+      </button>
+    </li>;
+  };
+  return <div className="ms-lib">
+    <label className="ms-search"><span className="sr-only">Search components</span>
+      <input type="search" className="input" placeholder="Search parts, pins…" value={query} onChange={(e) => onQuery(e.target.value)} />
+    </label>
+    {!q && featured?.length ? <section className="ms-lib-featured"><h3>{featuredTitle ?? "Parts for this project"}</h3><ul>{featured.map(item)}</ul></section> : null}
+    {!q && recent.length ? <section><h3>Recently used</h3><ul>{recent.map(item)}</ul></section> : null}
+    {q ? <section><h3>{matches.length} result{matches.length === 1 ? "" : "s"}</h3><ul>{matches.map((d) => item(d.type))}</ul></section>
+      : PART_CATEGORIES.map((category) => <section key={category}><h3>{category}</h3><ul>{PART_DEFINITIONS.filter((d) => d.category === category).map((d) => item(d.type))}</ul></section>)}
+    {q && !matches.length ? <p className="small muted" style={{ padding: "0 12px" }}>No parts match “{query}”.</p> : null}
+  </div>;
+}
+
+export function PartInspector({ part, doc, onProp, onRotate, onDuplicate, onDelete }: { part: PlacedPart; doc: StudioDoc; onProp: (key: string, value: string | number | boolean) => void; onRotate: () => void; onDuplicate: () => void; onDelete: () => void }) {
+  const def = PART_BY_TYPE[part.type];
+  const nets = useMemo(() => buildNets(doc), [doc]);
+  const connections = useMemo(() => connectionsOf(doc, nets, part.id), [doc, nets, part.id]);
+  const isBoard = part.type === "breadboard";
+  return <div className="ms-inspector">
+    <h3>{endpointLabel(doc, `${part.id}:`).trim()}</h3>
+    <p className="small">{def.summary}</p>
+    <p className="small muted"><strong>Wiring:</strong> {def.wiring}</p>
+    {def.supply ? <p className="small muted"><strong>Supply:</strong> {def.supply.min}–{def.supply.max} V (datasheet)</p> : null}
+    <div className="inline">
+      <button type="button" className="btn" onClick={onRotate}>Rotate 90° (R)</button>
+      <button type="button" className="btn" onClick={onDuplicate}>Duplicate</button>
+      <button type="button" className="btn" onClick={onDelete}>Delete</button>
+    </div>
+    <p className="small muted">Position {Math.round(part.x)}, {Math.round(part.y)} · rotation {part.rot ?? 0}°</p>
+    {part.type === "led" ? <label className="field"><span>Colour</span><select className="select" value={String(part.props.colour ?? "red")} onChange={(e) => onProp("colour", e.target.value)}>{Object.keys(LED_COLOURS).map((c) => <option key={c}>{c}</option>)}</select></label> : null}
+    {part.type === "resistor" ? <label className="field"><span>Resistance</span><select className="select" value={Number(part.props.ohms ?? 220)} onChange={(e) => onProp("ohms", Number(e.target.value))}>{RESISTOR_VALUES.map((v) => <option key={v} value={v}>{formatSI(v, "Ω")}</option>)}</select></label> : null}
+    {part.type === "dht22" ? <label className="field"><span>Sensor model</span><select className="select" value={String(part.props.model ?? "DHT22")} onChange={(e) => onProp("model", e.target.value)}><option value="DHT22">DHT22 (−40–80 °C, 0.1 ° steps)</option><option value="DHT11">DHT11 (0–50 °C, whole degrees)</option></select></label> : null}
+    {part.type === "battery" ? <label className="field"><span>Voltage</span><select className="select" value={Number(part.props.volts ?? 6)} onChange={(e) => onProp("volts", Number(e.target.value))}>{BATTERY_VOLTS.map((v) => <option key={v} value={v}>{v} V ({v === 9 ? "PP3" : `${v / 1.5}×AA`})</option>)}</select></label> : null}
+    {part.type === "neopixel" ? <label className="field"><span>LEDs on the ring</span><select className="select" value={Number(part.props.count ?? 12)} onChange={(e) => onProp("count", Number(e.target.value))}>{NEOPIXEL_COUNTS.map((v) => <option key={v} value={v}>{v}</option>)}</select></label> : null}
+    {part.type === "ldr" ? <p className="small muted">Now about {formatSI(ldrOhms(Number(part.props.light ?? 0.6)), "Ω")} at this light level.</p> : null}
+    {isBoard ? <label className="ms-check"><input type="checkbox" checked={Boolean(part.props.splitRails)} onChange={(e) => onProp("splitRails", e.target.checked)} /> Split power rails (break in the middle, as on many full-size boards)</label> : null}
+    {!isBoard ? <table className="studio-pins-table">
+      <thead><tr><th>Pin</th><th>Role</th><th>Connected to</th></tr></thead>
+      <tbody>{def.pins.map((pin) => {
+        const traced = traceNet(doc, `${part.id}:${pin.id}`).filter((e) => e !== `${part.id}:${pin.id}`);
+        return <tr key={pin.id}><td><code>{pin.label || pin.id}</code></td><td className="small">{pin.role}</td>
+          <td className="small">{connections[pin.id] || (traced.length ? traced.map((e) => endpointLabel(doc, e)).join(", ") : <span className="muted">not connected</span>)}</td></tr>;
+      })}</tbody>
+    </table> : <p className="small muted">Select a hole by hovering it to see what that strip connects to. Strips: each column’s a–e and f–j; rails run along the edges{part.props.splitRails ? " (split in the middle)" : ""}.</p>}
+  </div>;
+}
+
+export function WireInspector({ wire, doc, onChange, onDelete }: { wire: StudioWire; doc: StudioDoc; onChange: (patch: Partial<StudioWire>) => void; onDelete: () => void }) {
+  const net = traceNet(doc, wire.a).filter((e) => e !== wire.a && e !== wire.b);
+  return <div className="ms-inspector">
+    <h3>Wire</h3>
+    <p className="small"><strong>{endpointLabel(doc, wire.a)}</strong> → <strong>{endpointLabel(doc, wire.b)}</strong></p>
+    {net.length ? <p className="small muted">Same net also reaches: {net.map((e) => endpointLabel(doc, e)).join(", ")}</p> : null}
+    <fieldset className="ms-fieldset"><legend className="small">Colour</legend>
+      <div className="studio-wirebar">
+        {Object.entries(WIRE_COLOURS).map(([name, hex]) => <button key={name} type="button" className={wire.colour === name ? "active" : ""} style={{ background: hex }} aria-label={`${name} wire`} aria-pressed={wire.colour === name} onClick={() => onChange({ colour: name })} />)}
+        <label className="ms-colour"><span className="sr-only">Custom colour</span><input type="color" value={wireHex(wire.colour)} onChange={(e) => onChange({ colour: e.target.value })} /></label>
+      </div>
+    </fieldset>
+    <label className="field"><span>Routing</span>
+      <select className="select" value={wire.route ?? "curve"} onChange={(e) => onChange({ route: e.target.value as WireRoute })}>
+        <option value="curve">Curved (flexible jumper)</option><option value="orthogonal">Right angles (tidy schematic)</option><option value="straight">Straight lines</option>
+      </select></label>
+    <div className="inline">
+      <button type="button" className="btn" onClick={() => onChange({ route: "orthogonal", points: [] })}>Tidy route</button>
+      <button type="button" className="btn" disabled={!wire.points?.length} onClick={() => onChange({ points: [] })}>Clear bend points ({wire.points?.length ?? 0})</button>
+      <button type="button" className="btn" onClick={onDelete}>Delete wire</button>
+    </div>
+    <p className="small muted">Drag the white handles to bend the wire. Double-click the wire to add a bend; double-click a handle to remove it. Drag an end handle onto another pin to reconnect it.</p>
+  </div>;
+}
+
+export function ConnectionCheck({ issues, bench, running, onFocus }: { issues: Issue[]; bench: Warning[]; running: boolean; onFocus: (partId: string) => void }) {
+  const list = (items: { level: string; message: string; partId?: string }[]) => <ul className="ms-issues">{items.map((w) => <li key={w.message} className={`studio-warning ${w.level}`}>
+    {w.partId ? <button type="button" className="kit-clear" onClick={() => onFocus(w.partId!)}>{w.message}</button> : w.message}
+  </li>)}</ul>;
+  return <div className="ms-inspector">
+    <h3>Connection check</h3>
+    <p className="small muted">A static check of nets, power and ground. It is not a simulation.</p>
+    {issues.length ? list(issues) : <p className="small">No connection problems found.</p>}
+    <h3>Bench check {running ? "(live)" : ""}</h3>
+    <p className="small muted">What the circuit does with the board{running ? " while your code runs" : " at rest"}, from the simulator.</p>
+    {bench.length ? list(bench) : <p className="small">No behaviour problems found.</p>}
+  </div>;
+}

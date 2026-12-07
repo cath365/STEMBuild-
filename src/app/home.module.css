@@ -1,37 +1,37 @@
 /* Homepage. Shared primitives (buttons, headings, icon tiles) come from design-system.css. */
-.home { background: #ffffff; color: var(--ds-text); min-height: 100vh; }
-.skipLink { position: fixed; top: 10px; left: 10px; z-index: 100; padding: 10px 16px; border-radius: 6px; background: #ffffff; color: var(--ds-text); transform: translateY(-150%); }
+.home { background: var(--ide-bg); color: var(--ds-text); min-height: 100vh; }
+.skipLink { position: fixed; top: 10px; left: 10px; z-index: 100; padding: 10px 16px; border-radius: 4px; background: var(--ide-surface); color: var(--ds-text); transform: translateY(-150%); }
 .skipLink:focus { transform: translateY(0); }
 .section { padding-block: 72px 0; }
 
-/* Hero: brand navy with the orange action, as in the logo. */
-.hero { background-color: var(--brand-navy); color: #ffffff; padding: 72px 0 80px; }
+/* Hero: the editor's deepest surface with a faint grid, one blue action. */
+.hero { background-color: var(--ide-bg-deep); background-image: linear-gradient(var(--ide-line) 1px, transparent 1px), linear-gradient(90deg, var(--ide-line) 1px, transparent 1px); background-size: 48px 48px; background-position: -1px -1px; color: #ffffff; padding: 72px 0 80px; border-bottom: 1px solid var(--ide-line); }
 .heroGrid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 64px; align-items: center; }
-.heroKicker { margin: 0 0 18px; font-family: var(--ds-mono); font-size: 13px; color: #9fc3e6; }
+.heroKicker { margin: 0 0 18px; font-family: var(--ds-mono); font-size: 13px; color: var(--ide-link); }
 .heroCopy h1 { color: #ffffff; font-size: clamp(36px, 4.4vw, 56px); line-height: 1.08; letter-spacing: -0.025em; font-weight: 600; max-width: 16ch; }
-.heroLead { margin: 22px 0 32px; font-size: 18px; line-height: 1.65; color: #c9d9ea; max-width: 52ch; }
+.heroLead { margin: 22px 0 32px; font-size: 18px; line-height: 1.65; color: var(--ide-fg-2); max-width: 52ch; }
 .heroActions { display: flex; flex-wrap: wrap; gap: 12px; }
-.primaryButton, .secondaryButton { display: inline-flex; align-items: center; gap: 10px; min-height: 46px; padding: 10px 20px; border-radius: 6px; font-size: 15px; font-weight: 600; border: 1px solid transparent; transition: background .12s ease, border-color .12s ease; }
-.primaryButton { background: var(--brand-orange); border-color: var(--brand-orange); color: var(--brand-navy); }
-.primaryButton:hover { background: #ffdcab; border-color: #ffdcab; }
-.secondaryButton { color: #ffffff; border-color: rgba(255, 255, 255, .35); }
-.secondaryButton:hover { border-color: #ffffff; background: rgba(255, 255, 255, .08); }
+.primaryButton, .secondaryButton { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 8px 18px; border-radius: 2px; font-size: 15px; font-weight: 600; border: 1px solid transparent; transition: background .12s ease, border-color .12s ease; }
+.primaryButton { background: var(--ide-accent); border-color: var(--ide-accent); color: #ffffff; }
+.primaryButton:hover { background: var(--ide-accent-2); border-color: var(--ide-accent-2); }
+.secondaryButton { color: var(--ide-fg); background: #2b2b2b; border-color: var(--ide-line-2); }
+.secondaryButton:hover { border-color: #555; background: #333; }
 .buttonIcon { width: 18px; height: 18px; }
-.hero :is(a, button):focus-visible { outline: 3px solid #ffdcab; outline-offset: 3px; }
-.heroFacts { display: flex; flex-wrap: wrap; gap: 0; margin: 44px 0 0; padding: 0; border-top: 1px solid rgba(255, 255, 255, .14); }
-.heroFacts > div { padding: 18px 32px 0 0; margin-right: 32px; border-right: 1px solid rgba(255, 255, 255, .14); }
+.hero :is(a, button):focus-visible { outline: 2px solid var(--ide-link); outline-offset: 3px; }
+.heroFacts { display: flex; flex-wrap: wrap; gap: 0; margin: 44px 0 0; padding: 0; border-top: 1px solid var(--ide-line-2); }
+.heroFacts > div { padding: 18px 32px 0 0; margin-right: 32px; border-right: 1px solid var(--ide-line-2); }
 .heroFacts > div:last-child { border-right: 0; margin-right: 0; }
-.heroFacts dt { font-size: 13px; color: #9fc3e6; }
+.heroFacts dt { font-size: 13px; color: var(--ide-mute); }
 .heroFacts dd { margin: 4px 0 0; font-family: var(--ds-mono); font-size: 28px; font-weight: 500; color: #ffffff; }
 .heroFigure { margin: 0; min-width: 0; }
-.photoFrame { position: relative; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: #0a2747; }
+.photoFrame { position: relative; aspect-ratio: 4 / 3; border-radius: 4px; border: 1px solid var(--ide-line-2); overflow: hidden; background: var(--ide-bg-deep); }
 .photoFrame img { object-fit: cover; }
-.heroFigure figcaption { margin-top: 12px; font-size: 13px; color: #9fc3e6; }
+.heroFigure figcaption { margin-top: 12px; font-size: 13px; color: var(--ide-mute); }
 
 /* Three ways to start */
 .startGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
-.startCard { display: flex; flex-direction: column; gap: 12px; padding: 28px; border: 1px solid var(--ds-line); border-radius: 10px; background: #ffffff; transition: border-color .12s ease; }
-.startCard:hover { border-color: var(--ds-line-strong); }
+.startCard { display: flex; flex-direction: column; gap: 12px; padding: 28px; border: 1px solid var(--ds-line); border-radius: 4px; background: var(--ide-surface); transition: border-color .12s ease; }
+.startCard:hover { border-color: var(--ide-accent); }
 .startCard h3 { font-size: 20px; margin-top: 8px; }
 .startCard p { margin: 0; color: var(--ds-text-2); flex: 1; }
 .cardCta { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 15px; font-weight: 600; color: var(--ds-accent-strong); }
@@ -40,8 +40,8 @@
 
 /* Projects */
 .projectGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.projectCard { display: flex; flex-direction: column; gap: 8px; padding: 20px; border: 1px solid var(--ds-line); border-radius: 10px; background: #ffffff; transition: border-color .12s ease; }
-.projectCard:hover { border-color: var(--ds-line-strong); }
+.projectCard { display: flex; flex-direction: column; gap: 8px; padding: 20px; border: 1px solid var(--ds-line); border-radius: 4px; background: var(--ide-surface); transition: border-color .12s ease; }
+.projectCard:hover { border-color: var(--ide-accent); }
 .projectCard:hover h3 { color: var(--ds-accent-strong); }
 .projectMeta { font-family: var(--ds-mono); font-size: 12px; color: var(--ds-muted); }
 .projectCard h3 { font-size: 17px; }
@@ -49,14 +49,14 @@
 .projectFoot { display: flex; justify-content: space-between; padding-top: 12px; margin-top: 4px; border-top: 1px solid var(--ds-line); font-family: var(--ds-mono); font-size: 12px; color: var(--ds-muted); }
 
 /* Virtual lab band */
-.labBand { margin-top: 80px; padding-block: 72px; background: var(--ds-subtle); border-block: 1px solid var(--ds-line); }
+.labBand { margin-top: 80px; padding-block: 72px; background: var(--ide-bg-deep); border-block: 1px solid var(--ds-line); }
 .labGrid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 64px; align-items: center; }
 .labGrid h2 { font-size: clamp(26px, 2.8vw, 34px); max-width: 18ch; }
 .labGrid > div > p { color: var(--ds-text-2); margin: 16px 0 28px; max-width: 48ch; }
 .labGrid :global(.btn) { width: auto; }
 .toolList { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.toolList a { display: flex; align-items: center; gap: 14px; padding: 14px 16px; background: #ffffff; border: 1px solid var(--ds-line); border-radius: 10px; transition: border-color .12s ease; }
-.toolList a:hover { border-color: var(--ds-line-strong); }
+.toolList a { display: flex; align-items: center; gap: 14px; padding: 14px 16px; background: var(--ide-surface); border: 1px solid var(--ds-line); border-radius: 4px; transition: border-color .12s ease; }
+.toolList a:hover { border-color: var(--ide-accent); }
 .toolList a > span:nth-child(2) { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .toolList strong { font-size: 15px; font-weight: 600; }
 .toolList a > span:nth-child(2) > span { font-size: 13px; color: var(--ds-muted); }
@@ -64,14 +64,11 @@
 
 /* Learning areas: each keeps one hue from the logo as a thin top rule. */
 .topicGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.topicCard { display: flex; flex-direction: column; gap: 10px; padding: 22px; border: 1px solid var(--ds-line); border-top-width: 3px; border-radius: 10px; background: #ffffff; }
+.topicCard { display: flex; flex-direction: column; gap: 10px; padding: 22px; border: 1px solid var(--ds-line); border-top-width: 2px; border-radius: 4px; background: var(--ide-surface); }
 .topicCard h3 { font-size: 18px; }
 .topicCard p { margin: 0; font-size: 15px; color: var(--ds-text-2); }
 .topicCard ul { margin: 4px 0 0; padding-left: 18px; font-size: 14px; color: var(--ds-text-2); line-height: 1.8; flex: 1; }
-.electronics { border-top-color: var(--brand-orange); }
-.programming { border-top-color: var(--brand-blue); }
-.sensors { border-top-color: var(--brand-teal); }
-.robotics { border-top-color: var(--brand-sky); }
+.electronics, .programming, .sensors, .robotics { border-top-color: var(--ide-accent); }
 
 /* Teachers */
 .teacherBand { margin-top: 8px; padding-block: 72px; border-top: 1px solid var(--ds-line); }

@@ -25,6 +25,16 @@ enum Difficulty {
   ADVANCED
 }
 
+/// Who the content is pitched at. Mirrors EDUCATION_LEVELS in src/lib/learn/levels.ts.
+enum EducationLevel {
+  PRIMARY
+  SECONDARY
+  TVET
+  UNDERGRAD_LOWER
+  UNDERGRAD_UPPER
+  POSTGRAD
+}
+
 enum EnrollmentStatus {
   INVITED
   ACTIVE
@@ -166,6 +176,8 @@ model School {
 model User {
   id                     String                  @id @default(cuid())
   email                  String                  @unique
+  /// Pupil accounts made by a teacher sign in with a username (their email is a placeholder that cannot receive mail).
+  username               String?                 @unique
   passwordHash           String
   displayName            String
   role                   Role
@@ -199,8 +211,57 @@ model User {
   challengeAttempts       ChallengeAttempt[]
   tokensCreated           AccountToken[]          @relation("AccountTokenCreator")
   accountTokens           AccountToken[]          @relation("AccountTokenUser")
+  activitiesAssigned      ActivityAssignment[]    @relation("ActivityAssigner")
+  activityProgress        ActivityProgress[]
+  auditActions            AuditLog[]              @relation("AuditActor")
+  studioProjects          StudioProject[]
+  hardwareAssemblies      HardwareAssembly[]
+  robotBuilds             RobotBuild[]
 
   @@index([schoolId, role])
+}
+
+/// A Maker Studio circuit (parts, wires, bend points, code). Private to its owner.
+/// A saved 3D Hardware Lab assembly. Owned by one user; every query filters by ownerId.
+model HardwareAssembly {
+  id        String   @id @default(cuid())
+  ownerId   String
+  name      String
+  boardId   String
+  doc       Json
+  revision  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, updatedAt])
+}
+
+/// Robot Builder progress saved to an account: which parts are fitted and which wires are made.
+model RobotBuild {
+  id        String   @id @default(cuid())
+  ownerId   String
+  robotId   String
+  doc       Json
+  revision  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, robotId])
+}
+
+model StudioProject {
+  id        String   @id @default(cuid())
+  ownerId   String
+  name      String
+  doc       Json
+  revision  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, updatedAt])
 }
 
 enum AccountTokenKind {
@@ -272,6 +333,7 @@ model Classroom {
   projectSubmissions ProjectSubmission[]
   learningEvents LearningEvent[]
   kitUsages      KitUsage[]
+  activities     ActivityAssignment[]
 
   @@index([teacherId])
   @@index([schoolId])
@@ -297,6 +359,7 @@ model Course {
   description  String
   status       ContentStatus       @default(DRAFT)
   difficulty   Difficulty          @default(BEGINNER)
+  level        EducationLevel      @default(SECONDARY)
   isDemo       Boolean             @default(false)
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
@@ -346,6 +409,7 @@ model Lesson {
   expectedOutput      String
   generalTroubleshoot String
   difficulty          Difficulty              @default(BEGINNER)
+  level               EducationLevel          @default(SECONDARY)
   estimatedMinutes    Int                     @default(45)
   order               Int
   status              ContentStatus           @default(DRAFT)
@@ -364,9 +428,24 @@ model Lesson {
   aiCoachSessions      AiCoachSession[]
   offlineCheckpoints   OfflineLessonCheckpoint[]
   kitUsages            KitUsage[]
+  prerequisites        LessonPrerequisite[]    @relation("LessonRequires")
+  unlocks              LessonPrerequisite[]    @relation("LessonUnlocks")
 
   @@unique([moduleId, slug])
   @@unique([moduleId, order])
+  @@index([level])
+}
+
+/// "lesson requires prerequisite". Guidance, not a hard lock; cycles are rejected in curriculum-actions.ts.
+model LessonPrerequisite {
+  lessonId       String
+  prerequisiteId String
+  createdAt      DateTime @default(now())
+  lesson         Lesson   @relation("LessonRequires", fields: [lessonId], references: [id], onDelete: Cascade)
+  prerequisite   Lesson   @relation("LessonUnlocks", fields: [prerequisiteId], references: [id], onDelete: Cascade)
+
+  @@id([lessonId, prerequisiteId])
+  @@index([prerequisiteId])
 }
 
 model LessonLearningOutcome {
@@ -1034,4 +1113,75 @@ model AiHelpRequest {
   lesson     Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
 
   @@index([studentId, lessonId, createdAt])
+}
+
+/// STEMBuild activities a teacher can assign beyond database lessons and projects.
+enum ActivityKind {
+  COMPONENT_LESSON
+  ROADMAP_STAGE
+  STUDIO_CHALLENGE
+  ROBOT_BUILD
+  VIRTUAL_BUILD
+  WORKSHOP_PROJECT
+}
+
+/// A component lesson, roadmap stage, Maker Studio challenge or robot build assigned to a class.
+model ActivityAssignment {
+  id           String           @id @default(cuid())
+  classroomId  String
+  kind         ActivityKind
+  /// Slug or id of the activity (component slug, roadmap stage id, challenge id, robot kit id).
+  ref          String
+  note         String?
+  dueAt        DateTime?
+  status       AssignmentStatus @default(ACTIVE)
+  assignedById String
+  createdAt    DateTime         @default(now())
+  classroom    Classroom        @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  assignedBy   User             @relation("ActivityAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@unique([classroomId, kind, ref])
+  @@index([classroomId, status])
+}
+
+/// A learner's progress on an activity, recorded by the browser while they work. Studio challenges
+/// are tracked in ChallengeAttempt instead.
+model ActivityProgress {
+  id          String       @id @default(cuid())
+  studentId   String
+  kind        ActivityKind
+  ref         String
+  startedAt   DateTime     @default(now())
+  completedAt DateTime?
+  student     User         @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, kind, ref])
+  @@index([studentId])
+}
+
+/// Who did what to which account, for safeguarding and accountability. Kept when accounts are deleted.
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorId      String?
+  action       String
+  targetUserId String?
+  targetLabel  String?
+  schoolId     String?
+  details      Json?
+  createdAt    DateTime @default(now())
+  actor        User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([schoolId, createdAt])
+}
+
+/// An activity hidden from teachers' assignment lists: for one school, or everywhere when schoolId is null.
+model HiddenActivity {
+  id        String       @id @default(cuid())
+  schoolId  String?
+  kind      ActivityKind
+  ref       String
+  createdAt DateTime     @default(now())
+
+  @@unique([schoolId, kind, ref])
 }

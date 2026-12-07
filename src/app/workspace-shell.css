@@ -1,0 +1,48 @@
+/* Shared engineering workspace shell. The canvas gets every pixel the panels do not use. */
+.ws-root { --ws-offset: 0px; display: flex; flex-direction: column; height: calc(100dvh - var(--ws-offset)); min-height: 420px; background: var(--ds-subtle, var(--ide-surface-2)); border-top: 1px solid var(--ds-line, var(--ide-line)); overflow: hidden; position: relative; }
+.ws-root.is-full { height: 100dvh; min-height: 0; }
+.ws-root.is-max { position: fixed; inset: 0; z-index: 1000; }
+.ws-toolbar { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 10px; background: var(--ide-surface); border-bottom: 1px solid var(--ds-line, var(--ide-line)); overflow-x: auto; scrollbar-width: thin; flex-shrink: 0; }
+.ws-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 0; }
+.ws-tools { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.ws-toggles { display: flex; gap: 4px; flex-shrink: 0; }
+.ws-icon-btn { display: inline-grid; place-items: center; min-width: 36px; height: 36px; padding: 0 8px; border: 1px solid var(--ds-line, var(--ide-line)); border-radius: 4px; background: var(--ide-surface); color: var(--ds-text, var(--ide-fg)); font: inherit; font-size: 15px; line-height: 1; cursor: pointer; white-space: nowrap; }
+.ws-icon-btn:hover { border-color: var(--ds-accent, #1a73e8); }
+.ws-icon-btn[aria-pressed="true"] { background: hsl(212 45% 16%); border-color: #9cc3f5; }
+.ws-icon-btn:disabled { opacity: .45; cursor: not-allowed; }
+.ws-icon-btn:focus-visible, .ws-resizer:focus-visible { outline: 2px solid var(--ds-accent, #1a73e8); outline-offset: 1px; }
+.ws-sep { width: 1px; height: 24px; background: var(--ds-line, #dfe3e8); flex-shrink: 0; }
+.ws-body { display: flex; flex: 1; min-height: 0; position: relative; }
+.ws-side { display: flex; flex-direction: column; min-width: 0; background: var(--ide-surface); flex-shrink: 0; overflow: hidden; }
+.ws-left { border-right: 1px solid var(--ds-line, var(--ide-line)); }
+.ws-right { border-left: 1px solid var(--ds-line, var(--ide-line)); }
+.ws-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--ds-line, var(--ide-line)); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--ds-text-2, var(--ide-fg-2)); min-height: 40px; }
+.ws-side-content { flex: 1; min-height: 0; overflow: auto; }
+.ws-center { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.ws-canvas { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.ws-bottom { flex-shrink: 0; background: var(--ide-surface); border-top: 1px solid var(--ds-line, var(--ide-line)); overflow: auto; }
+.ws-resizer { flex-shrink: 0; background: transparent; position: relative; z-index: 2; touch-action: none; }
+.ws-resizer.vertical { width: 6px; margin: 0 -3px; cursor: col-resize; }
+.ws-resizer.horizontal { height: 6px; margin: -3px 0; cursor: row-resize; }
+.ws-resizer:hover, .ws-resizer:active { background: rgba(26, 115, 232, .35); }
+.ws-message { display: grid; place-items: center; gap: 8px; padding: 32px; text-align: center; height: 100%; }
+.ws-message.error strong { color: hsl(3 71% 72%); }
+.ws-spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--ide-line); border-top-color: var(--ds-accent, #1a73e8); animation: ws-spin .8s linear infinite; }
+@keyframes ws-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ws-spinner { animation: none; } }
+/* Canvas tools use (nearly) the full window width instead of the reading-width container. */
+.ws-wide { width: min(1920px, calc(100% - 24px)); margin-inline: auto; }
+/* Lighter frame for editors with their own internal layout. */
+.ws-frame { display: flex; flex-direction: column; border: 1px solid var(--ds-line, var(--ide-line)); border-radius: 4px; background: var(--ide-surface); overflow: hidden; }
+.ws-frame-body { padding: 12px; min-width: 0; }
+.ws-frame.is-full { border-radius: 0; border: 0; height: 100dvh; }
+.ws-frame.is-full .ws-frame-body { flex: 1; overflow: auto; }
+.ws-frame.is-max { position: fixed; inset: 0; z-index: 1000; }
+/* Phones and small tablets: panels slide over the canvas instead of squeezing it. */
+.ws-root.is-narrow .ws-side { position: absolute; top: 0; bottom: 0; z-index: 20; box-shadow: 0 8px 28px rgba(15, 23, 42, .22); }
+.ws-root.is-narrow .ws-left { left: 0; }
+.ws-root.is-narrow .ws-right { right: 0; }
+@media (max-width: 480px) {
+  .ws-toolbar { padding: 4px 6px; gap: 4px; }
+  .ws-icon-btn { min-width: 34px; height: 34px; padding: 0 6px; }
+}

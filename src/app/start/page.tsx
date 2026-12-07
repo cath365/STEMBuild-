@@ -4,6 +4,7 @@ import { PublicHeader } from "@/components/public-header";
 import { PublicFooter } from "@/components/public-footer";
 import { BoardPicker } from "@/components/learn/component-lab";
 import { RoadmapProgress } from "@/components/learn/roadmap-progress";
+import { PlacementCheck } from "@/components/learn/placement-check";
 import { componentCatalog } from "@/lib/build-catalog";
 import { COMPONENT_GUIDES } from "@/lib/learn/guides";
 import { CAREER_ROLES, ROADMAP } from "@/lib/learn/roadmap";
@@ -43,6 +44,8 @@ export default function StartPage() {
       </section>
 
       <div className="container section stack">
+        <PlacementCheck names={NAMES} />
+
         <section className="card" aria-labelledby="board-heading">
           <div className="eyebrow">Before you begin</div>
           <h2 id="board-heading" style={{ marginTop: 8 }}>Which board do you have?</h2>

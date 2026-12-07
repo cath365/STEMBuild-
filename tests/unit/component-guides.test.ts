@@ -98,7 +98,7 @@ test("code is adapted to each board", () => {
 test("Try-it builds open as wired Maker Studio circuits that match the guide", () => {
   const unoPins = new Set(UNO_PINS.map((p) => p.id));
   const withStudio = COMPONENT_GUIDES.filter((g) => g.studio);
-  assert.equal(withStudio.length, 19);
+  assert.equal(withStudio.length, 27);
   for (const guide of withStudio) {
     const doc = studioDocFor(guide)!;
     assert.ok(doc, guide.slug);
@@ -116,6 +116,18 @@ test("Try-it builds open as wired Maker Studio circuits that match the guide", (
   assert.equal(led.parts[1].props.ohms, 220);
   assert.ok(led.wires.some((w) => w.a === "uno:D9" && w.b === "r1:a"));
   assert.match(led.code, /const int LED_PIN = 9;/);
+
+  // The LDR lesson gets its 10 kΩ pull-down, so the analog pin reads a real divider.
+  const ldr = studioDocFor(guideFor("ldr")!)!;
+  const nets = buildNets(ldr);
+  assert.deepEqual(ldr.parts.map((p) => p.type), ["ldr", "resistor"]);
+  const analog = ldr.wires.find((w) => w.b === "p1:b")!.a;
+  assert.match(analog, /^uno:A\d$/);
+  assert.equal(nets.of(`${ldr.parts[1].id}:a`), nets.of(analog));
+  assert.equal(nets.of(`${ldr.parts[1].id}:b`), nets.of("uno:GND_T"));
+  // I2C screens land on A4/A5.
+  const oled = studioDocFor(guideFor("oled-i2c")!)!;
+  assert.ok(oled.wires.some((w) => w.a === "uno:A4" && w.b === "p1:sda") && oled.wires.some((w) => w.a === "uno:A5" && w.b === "p1:scl"));
 });
 
 test("learning progress: stored slugs are validated and the next step skips what is learned", () => {

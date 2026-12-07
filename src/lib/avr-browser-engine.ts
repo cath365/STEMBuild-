@@ -1,5 +1,9 @@
 "use client";
 
+import { dhtReply, I2cLcd, Ssd1306 } from "@/lib/studio/devices";
+import { injectSimLibraries } from "@/lib/studio/sim-libraries";
+import { tailorManifest } from "@/lib/studio/link-plan";
+
 // The 53 MB avr-gcc toolchain is fetched on first compile from a public CDN, with a mirror if
 // the first is blocked. Both URLs are version-pinned (immutable), and the service worker keeps
 // them so later compiles work offline and never re-download.
@@ -57,7 +61,15 @@ export async function compileUnoFirmware(source: string): Promise<FirmwareCompil
   let compiler: RemoteModule;
   // Arduino IDE preprocessing implicitly provides Arduino.h for .ino sketches.
   // The WASM compiler consumes C++ directly, so mirror that standard step when needed.
-  const compileSource = /#\s*include\s*[<"]Arduino\.h[>"]/.test(source) ? source : `#include <Arduino.h>\n${source}`;
+  // Libraries the toolchain lacks (LiquidCrystal_I2C, Keypad, Stepper, Adafruit_NeoPixel) are pasted
+  // in place of their #include, keeping the learner's line numbers.
+  const compileSource = injectSimLibraries(/#\s*include\s*[<"]Arduino\.h[>"]/.test(source) ? source : `#include <Arduino.h>\n${source}`);
+  // The toolchain links the OLED (Adafruit GFX + SSD1306) and time-of-flight (VL53L0X) libraries
+  // only when asked; the rest (Wire, Servo, DHT, …) are always available.
+  const sensors = [
+    ...(/#\s*include\s*[<"](Adafruit_SSD1306|Adafruit_GFX)\.h[>"]/.test(source) ? ["OLED"] : []),
+    ...(/#\s*include\s*[<"]VL53L0X\.h[>"]/.test(source) ? ["TOF"] : []),
+  ];
   // Pick the first mirror whose compiler module downloads. A mirror is skipped only when the
   // download fails; errors in the learner's code are reported straight away, never retried.
   let base = "";
@@ -65,27 +77,55 @@ export async function compileUnoFirmware(source: string): Promise<FirmwareCompil
   for (const mirror of COMPILER_MIRRORS) {
     try { compiler = await remoteImport(`${mirror}index.js`); base = mirror; break; } catch (error) { downloadError = error; }
   }
-  if (!base) throw new Error(`The compiler could not be downloaded (network): ${downloadError instanceof Error ? downloadError.message : String(downloadError)}`);
+  if (!base) throw new Error(typeof navigator !== "undefined" && !navigator.onLine
+    ? "You are offline and the Arduino compiler is not saved on this device yet. Connect to the internet once and press “⤓ Use offline” (or just Run while online), and it will work offline after that."
+    : `The compiler could not be downloaded (network): ${downloadError instanceof Error ? downloadError.message : String(downloadError)}`);
   const finish = (result: RemoteModule) => ({
     hex: String(result.hex),
     flashBytes: Number(result.flashBytes ?? 0),
     fitsTarget: Boolean(result.fitsTarget),
     compileMs: performance.now() - started,
   });
-  try {
-    return finish(await compiler!.compile({ source: compileSource, sensors: [], assetsBase: base }));
-  } catch (workerError) {
-    // Some browsers block a cross-origin module Worker. The package also
-    // exposes the same compiler pipeline for direct execution.
+  const build = async () => {
     try {
-      const direct = await remoteImport(`${base}firmware-builder.js`);
-      return finish(await direct.buildFirmware({ source: compileSource, sensors: [], assetsBase: base }));
-    } catch (directError) {
-      const first = workerError instanceof Error ? workerError.message : String(workerError);
-      const second = directError instanceof Error ? directError.message : String(directError);
-      throw new Error(`Browser AVR compilation failed. Worker: ${first}. Direct fallback: ${second}`);
+      return finish(await compiler!.compile({ source: compileSource, sensors, assetsBase: base }));
+    } catch (workerError) {
+      // Some browsers block a cross-origin module Worker. The package also
+      // exposes the same compiler pipeline for direct execution.
+      try {
+        const direct = await remoteImport(`${base}firmware-builder.js`);
+        return finish(await direct.buildFirmware({ source: compileSource, sensors, assetsBase: base }));
+      } catch (directError) {
+        const first = workerError instanceof Error ? workerError.message : String(workerError);
+        const second = directError instanceof Error ? directError.message : String(directError);
+        throw new Error(`Browser AVR compilation failed. Worker: ${first}. Direct fallback: ${second}`);
+      }
     }
+  };
+  try {
+    return await withTailoredManifest(compileSource, build);
+  } catch (error) {
+    // Should a library need an object the plan left out, link everything as the toolchain does.
+    // Not when the compiler itself rejected the code: its link errors only follow from that.
+    const message = error instanceof Error ? error.message : String(error);
+    if (/undefined reference/.test(message) && !/\[cc1plus\][^\n]*error:/.test(message)) return build();
+    throw error;
   }
+}
+
+/**
+ * Runs a build while the toolchain's manifest request is answered with only the libraries the
+ * sketch includes (see link-plan.ts). The builder fetches its manifest afresh on every build.
+ */
+async function withTailoredManifest<T>(source: string, build: () => Promise<T>): Promise<T> {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await original(input, init);
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!response.ok || !/avr-gcc-wasm@[^/]+\/assets\/manifest\.json$/.test(url)) return response;
+    return new Response(JSON.stringify(tailorManifest(await response.json(), source)), { headers: { "content-type": "application/json" } });
+  };
+  try { return await build(); } finally { globalThis.fetch = original; }
 }
 
 // ATmega328P data-space addresses: TCCRnA holds the COMnx1 enable bits, OCRnx the compare value.
@@ -210,11 +250,27 @@ export async function startUnoBoard(
 export type StudioPinMode = "output" | "input" | "pullup";
 export type StudioSnapshot = { duty: number[]; mode: StudioPinMode[]; freq: number[]; pulseUs: number[]; cycles: number };
 export type StudioUltrasonic = { trigPin: number; echoPin: number; distanceCm: number };
+/** Two board pins joined by a held keypad key. */
+export type StudioLink = { a: number; b: number };
+export type StudioDht = { pin: number; model: "DHT22" | "DHT11"; celsius: number; humidity: number };
+export type StudioI2cDevice = { address: number; kind: "ssd1306" | "lcd1602" };
 
 export type UnoStudioSimulation = {
   setDigital(pin: number, high: boolean): void;
   setAnalog(channel: number, volts: number): void;
   setUltrasonic(links: StudioUltrasonic[]): void;
+  /**
+   * Keypad wiring: `managed` pins are read through the keypad; while a key joins two of them, an
+   * OUTPUT on one side drives the other within the same instruction. Otherwise they read HIGH.
+   */
+  setLinks(managed: number[], links: StudioLink[]): void;
+  /** DHT22/DHT11 sensors: each answers its host's start signal with a timed 40-bit reply. */
+  setDht(sensors: StudioDht[]): void;
+  /** I2C devices on A4 (SDA) / A5 (SCL) that acknowledge their address. */
+  setI2cDevices(devices: StudioI2cDevice[]): void;
+  i2cDevice(address: number): Ssd1306 | I2cLcd | undefined;
+  /** The latest r, g, b bytes per LED that the sketch sent to NeoPixels on `pin`. */
+  neopixels(pin: number): number[] | undefined;
   /** Run `callback` after `micros` of emulated time (used for switch-bounce tests). */
   scheduleMicros(micros: number, callback: () => void): void;
   cycles(): number;
@@ -222,6 +278,11 @@ export type UnoStudioSimulation = {
   drainEdges(): StudioEdge[];
   /** Current logic level of D0–D13. */
   levels(): boolean[];
+  /** Send text to the sketch's Serial input (RX), one byte per UART frame at the sketch's baud rate. */
+  serialWrite(text: string): void;
+  /** Freeze the processor (no instructions, no emulated time) until resume(). */
+  pause(): void;
+  resume(): void;
   stop(): void;
 };
 
@@ -251,6 +312,7 @@ export async function startUnoStudio(
   adc.avcc = 5;
   let pending = "";
   usart.onByteTransmit = (byte: number) => { pending += String.fromCharCode(byte); };
+  const rxQueue: number[] = [];
 
   const level = new Array<boolean>(14).fill(false);
   const highCycles = new Array<number>(14).fill(0);
@@ -267,11 +329,74 @@ export async function startUnoStudio(
     if (pin >= 0 && pin <= 7) portD.setPin(pin, high);
     else if (pin >= 8 && pin <= 13) portB.setPin(pin - 8, high);
   };
+  const modeOf = (pin: number): StudioPinMode => {
+    const state = pin < 8 ? portD.pinState(pin) : portB.pinState(pin - 8);
+    return state === avr.PinState.Input ? "input" : state === avr.PinState.InputPullUp ? "pullup" : "output";
+  };
+
+  // Keypad: a held key joins a row pin and a column pin.
+  let managed: number[] = [];
+  let links: StudioLink[] = [];
+  const applyLinks = () => {
+    for (const pin of managed) {
+      if (modeOf(pin) === "output") continue;
+      let high = true;
+      for (const { a, b } of links) {
+        const other = a === pin ? b : b === pin ? a : -1;
+        if (other >= 0 && modeOf(other) === "output" && !level[other]) high = false;
+      }
+      setInput(pin, high);
+    }
+  };
+
+  // DHT sensors: the host holds DATA LOW for over 0.8 ms, then releases it; the sensor answers.
+  let dhtSensors: StudioDht[] = [];
+  const lastFall = new Array<number>(14).fill(-1);
+  const dhtBusyUntil = new Array<number>(14).fill(0);
+  const answerDht = (sensor: StudioDht, now: number) => {
+    let at = 30;   // µs after the release
+    for (const [high, us] of dhtReply(sensor.model, sensor.celsius, sensor.humidity)) {
+      cpu.addClockEvent(() => setInput(sensor.pin, high), at * 16);
+      at += us;
+    }
+    dhtBusyUntil[sensor.pin] = now + at * 16;
+  };
+
+  // I2C (TWI on A4/A5): the OLED and LCD decode what the sketch sends.
+  const twi = new avr.AVRTWI(cpu, avr.twiConfig, 16_000_000);
+  const i2c = new Map<number, Ssd1306 | I2cLcd>();
+  let i2cTarget: Ssd1306 | I2cLcd | null = null;
+  twi.eventHandler = {
+    start: () => twi.completeStart(),
+    stop: () => { i2cTarget = null; twi.completeStop(); },
+    connectToSlave: (address: number, write: boolean) => {
+      const device = i2c.get(address);
+      i2cTarget = device && write ? device : null;
+      i2cTarget?.begin();
+      twi.completeConnect(Boolean(device));
+    },
+    writeByte: (value: number) => { i2cTarget?.write(value); twi.completeWrite(Boolean(i2cTarget)); },
+    readByte: () => twi.completeRead(0xff),
+  };
+
+  // NeoPixels: the simulated Adafruit_NeoPixel library writes the pin to GPIOR1, each colour byte
+  // to GPIOR0 and commits the frame with GPIOR2 (registers nothing else in the core uses).
+  const neopixel = new Map<number, number[]>();
+  let neoPin = -1;
+  let neoBytes: number[] = [];
+  cpu.writeHooks[0x4a] = (value: number) => { cpu.data[0x4a] = value; neoPin = value; neoBytes = []; return true; };
+  cpu.writeHooks[0x3e] = (value: number) => { cpu.data[0x3e] = value; if (neoBytes.length < 3 * 512) neoBytes.push(value); return true; };
+  cpu.writeHooks[0x4b] = (value: number) => { cpu.data[0x4b] = value; if (neoPin >= 0) neopixel.set(neoPin, neoBytes); neoBytes = []; return true; };
 
   let edgeLog: StudioEdge[] = [];
   const onEdge = (pin: number, high: boolean) => {
     const now = cpu.cycles;
     if (edgeLog.length < MAX_PENDING_EDGES) edgeLog.push({ pin, high, cycle: now });
+    if (!high) lastFall[pin] = now;
+    else if (dhtSensors.length && lastFall[pin] >= 0 && now - lastFall[pin] >= 800 * 16 && now >= dhtBusyUntil[pin]) {
+      const sensor = dhtSensors.find((s) => s.pin === pin);
+      if (sensor) answerDht(sensor, now);
+    }
     if (high) {
       rises[pin]++;
       if (firstRise[pin] < 0) firstRise[pin] = now;
@@ -302,22 +427,21 @@ export async function startUnoStudio(
         since[pin] = cpu.cycles;
         onEdge(pin, high);
       }
+      // Also on a mode change with no level change (pinMode(OUTPUT) while LOW drives a keypad row).
+      if (managed.length) applyLinks();
     });
   };
   watch(portD, 0, 8);
   watch(portB, 8, 6);
   for (let pin = 0; pin <= 13; pin++) setInput(pin, false);
 
-  const modeOf = (pin: number): StudioPinMode => {
-    const state = pin < 8 ? portD.pinState(pin) : portB.pinState(pin - 8);
-    return state === avr.PinState.Input ? "input" : state === avr.PinState.InputPullUp ? "pullup" : "output";
-  };
-
   let stopped = false;
+  let paused = false;
   let frame = 0;
   let lastTime = performance.now();
   const runChunk = (now: number) => {
     if (stopped) return;
+    if (paused) { lastTime = now; frame = requestAnimationFrame(runChunk); return; }
     const elapsed = Math.min(Math.max(now - lastTime, 0), 50);
     lastTime = now;
     const stopAt = cpu.cycles + elapsed * 16_000;
@@ -326,6 +450,7 @@ export async function startUnoStudio(
     while (!stopped && cpu.cycles < stopAt) {
       avr.avrInstruction(cpu);
       cpu.tick();
+      if (rxQueue.length && usart.rxEnable && !usart.rxBusy) usart.writeByte(rxQueue.shift()!);
       if (++instructions % 1024 === 0 && performance.now() >= deadline) break;
     }
     const total = Math.max(1, cpu.cycles - frameStart);
@@ -353,11 +478,29 @@ export async function startUnoStudio(
   return {
     setDigital: (pin, high) => { if (modeOf(pin) !== "output") setInput(pin, high); },
     setAnalog: (channel, volts) => { adc.channelValues[channel] = Math.min(5, Math.max(0, volts)); },
-    setUltrasonic: (links) => { ultrasonic = links; },
+    setUltrasonic: (next) => { ultrasonic = next; },
+    setLinks: (pins, joined) => { managed = pins; links = joined; applyLinks(); },
+    setDht: (sensors) => {
+      // A newly wired sensor idles HIGH (its pull-up); a reply in progress is left alone.
+      for (const sensor of sensors) if (!dhtSensors.some((s) => s.pin === sensor.pin) && cpu.cycles >= dhtBusyUntil[sensor.pin]) setInput(sensor.pin, true);
+      dhtSensors = sensors;
+    },
+    setI2cDevices: (devices) => {
+      for (const { address, kind } of devices) {
+        const existing = i2c.get(address);
+        if (!existing || (kind === "ssd1306") !== existing instanceof Ssd1306) i2c.set(address, kind === "ssd1306" ? new Ssd1306() : new I2cLcd());
+      }
+      for (const address of [...i2c.keys()]) if (!devices.some((d) => d.address === address)) i2c.delete(address);
+    },
+    i2cDevice: (address) => i2c.get(address),
+    neopixels: (pin) => neopixel.get(pin),
     scheduleMicros: (micros, callback) => { cpu.addClockEvent(callback, Math.max(1, Math.round(micros * 16))); },
     cycles: () => cpu.cycles,
     drainEdges: () => { const drained = edgeLog; edgeLog = []; return drained; },
     levels: () => level.slice(),
+    serialWrite: (text) => { for (const ch of text.slice(0, 256)) rxQueue.push(ch.charCodeAt(0) & 0xff); },
+    pause: () => { paused = true; },
+    resume: () => { paused = false; lastTime = performance.now(); },
     stop: () => { stopped = true; cancelAnimationFrame(frame); },
   };
 }

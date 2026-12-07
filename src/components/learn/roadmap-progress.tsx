@@ -1,18 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { ROADMAP } from "@/lib/learn/roadmap";
-import { useLearned } from "@/components/learn/use-learning";
+import { currentStage, stageProgress } from "@/lib/learn/roadmap";
+import { LEVEL_INFO, suitsLevel } from "@/lib/learn/levels";
+import { useLearned, useLevel } from "@/components/learn/use-learning";
 import { useIsClient } from "@/lib/use-stored-value";
 
 export function RoadmapProgress({ names, studioReady }: { names: Record<string, string>; studioReady: string[] }) {
   const [learned] = useLearned();
+  const [level] = useLevel();
   const isClient = useIsClient();
-  const total = ROADMAP.reduce((n, s) => n + s.core.length, 0);
-  const done = ROADMAP.reduce((n, s) => n + s.core.filter((c) => learned.has(c)).length, 0);
-  const current = ROADMAP.find((s) => s.core.some((c) => !learned.has(c))) ?? ROADMAP[ROADMAP.length - 1];
+  const progress = stageProgress(learned);
+  const total = progress.reduce((n, p) => n + p.stage.core.length, 0);
+  const done = progress.reduce((n, p) => n + p.learned, 0);
+  const current = currentStage(learned);
   const nextSlug = current.core.find((c) => !learned.has(c));
   const simulated = new Set(studioReady);
+  const stageNumber = Object.fromEntries(progress.map((p, i) => [p.stage.id, i + 1]));
 
   return <div className="roadmap">
     <div className="roadmap-summary card" aria-live="polite">
@@ -26,14 +30,20 @@ export function RoadmapProgress({ names, studioReady }: { names: Record<string, 
     </div>
 
     <ol className="roadmap-stages">
-      {ROADMAP.map((stage, index) => {
-        const stageDone = stage.core.filter((c) => learned.has(c)).length;
-        return <li key={stage.id} className="card roadmap-stage" data-current={stage.id === current.id && isClient ? "true" : undefined}>
+      {progress.map(({ stage, learned: stageDone, status, missing }, index) => {
+        const beyond = isClient && level !== null && !suitsLevel(stage.level, level) && status !== "done";
+        return <li key={stage.id} id={`stage-${stage.id}`} className="card roadmap-stage" data-current={stage.id === current.id && isClient ? "true" : undefined} data-status={isClient ? status : undefined} data-beyond={beyond ? "true" : undefined}>
           <div className="roadmap-stage-head">
             <span className="roadmap-number" aria-hidden="true">{index + 1}</span>
             <div>
               <h3>Stage {index + 1}: {stage.title}</h3>
               <p className="small muted">{stage.goal}</p>
+              <p className="small muted roadmap-stage-meta">
+                <span className="badge" title={LEVEL_INFO[stage.level].who}>From {LEVEL_INFO[stage.level].short}</span>
+                {stage.requires.length ? <span> Builds on {stage.requires.map((id) => `Stage ${stageNumber[id]}`).join(" and ")}.</span> : <span> No prerequisites.</span>}
+                {beyond && level ? <span> Usually taught after {LEVEL_INFO[level].short.toLowerCase()} level. Curious? Go ahead.</span> : null}
+                {isClient && status === "locked" ? <span> You can look ahead, but finish {missing.map((s) => `Stage ${stageNumber[s.id]} (${s.title})`).join(" and ")} first for the best start.</span> : null}
+              </p>
             </div>
             <span className="roadmap-count">{stageDone}/{stage.core.length}</span>
           </div>

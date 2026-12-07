@@ -8,14 +8,14 @@ import { VIRTUAL_TOOLS } from "@/components/tools/tool-shell";
 
 export const metadata: Metadata = {
   title: "Virtual Electronics Lab",
-  description: "Free virtual engineering tools: calculators, a circuit bench with multimeter, oscilloscope, logic gates and a virtual Arduino Uno. No components needed.",
+  description: "Free virtual engineering equipment: circuit bench, oscilloscope, virtual Arduino, sensor bench, electronic load, thermal camera, PCB design, CAD and 3D printing, and a PLC training rig with HMI. No equipment needed.",
 };
 
 const ladder = [
-  { level: "1", name: "Foundations", tools: "Multimeter, breadboard, resistor colour code, Ohm’s law", here: ["calculators", "multimeter"] },
-  { level: "2", name: "Building and coding", tools: "Arduino programming, digital logic, serial monitor", here: ["virtual-arduino", "logic", "hardware-monitor"] },
-  { level: "3", name: "Seeing signals", tools: "Oscilloscope, function generator, filters, PWM", here: ["oscilloscope"] },
-  { level: "4", name: "Designing products", tools: "PCB design (KiCad), circuit simulation (LTspice), CAD", here: [], external: "Free desktop apps: KiCad, LTspice, FreeCAD" },
+  { level: "1", name: "Foundations", tools: "Multimeter, breadboard, resistor colour code, Ohm’s law", here: ["calculators", "multimeter", "bench-psu"] },
+  { level: "2", name: "Building, coding and connecting", tools: "Arduino programming, digital logic, serial monitor, IoT and MQTT", here: ["virtual-arduino", "logic", "hardware-monitor", "iot-sandbox", "network-lab", "software-lab", "developer-studio"] },
+  { level: "3", name: "Seeing signals and measuring power", tools: "Oscilloscope, sensors and calibration, electronic load, thermal camera", here: ["oscilloscope", "sensor-bench", "electronic-load", "thermal-camera", "solar-design"] },
+  { level: "4", name: "Designing products and automating machines", tools: "PCB design and prototyping, parametric CAD and 3D printing, PLCs and HMIs", here: ["pcb-designer", "3d-printing", "plc-trainer", "electrical-lab"], external: "Then move on to the free professional desktop apps: KiCad (PCB), FreeCAD (CAD), LTspice (simulation)" },
   { level: "5", name: "Advanced systems", tools: "ROS 2, control systems, computer vision, TinyML", here: [], external: "Free and open source: ROS 2, OpenCV, Edge Impulse" },
 ];
 
@@ -46,9 +46,10 @@ export default function ToolsPage() {
           {ladder.map((row) => <li key={row.level}>
             <span className="vl-ladder-level">{row.level}</span>
             <div><h3>{row.name}</h3><p>{row.tools}</p></div>
-            <div className="vl-ladder-links">{row.here.length
-              ? row.here.map((slug) => { const tool = VIRTUAL_TOOLS.find((t) => t.slug === slug)!; return <Link key={slug} className="text-link" href={tool.href}>{tool.name}</Link>; })
-              : <span className="muted small">{row.external}</span>}</div>
+            <div className="vl-ladder-links">
+              {row.here.map((slug) => { const tool = VIRTUAL_TOOLS.find((t) => t.slug === slug)!; return <Link key={slug} className="text-link" href={tool.href}>{tool.name}</Link>; })}
+              {row.external ? <span className="muted small">{row.external}</span> : null}
+            </div>
           </li>)}
         </ol>
         <p className="small muted" style={{ marginTop: 20 }}>Simulations teach the ideas and the measuring habits. Real components behave slightly differently (tolerances, noise, worn batteries), so build the real circuit when you can.</p>

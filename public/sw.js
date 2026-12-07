@@ -1,5 +1,9 @@
-const SHELL_CACHE = "stembuild-shell-v7";
+const SHELL_CACHE = "stembuild-shell-v8";
+// Content-hashed scripts and styles: kept across versions so pages saved for offline use keep working.
 const STATIC_CACHE = "stembuild-static-v7";
+// Lab pages and the MicroPython runtime saved with "Make available offline" (src/lib/offline-labs.ts).
+const LAB_CACHE = "stembuild-labs-v1";
+const LAB_PREFIXES = ["/studio", "/build/", "/projects", "/pcb-studio", "/hardware-lab"];
 // Kept across service-worker versions: the toolchain URLs are immutable, so it never goes stale.
 const TOOLCHAIN_CACHE = "stembuild-toolchain-avr-gcc-0.2.0";
 const TOOLCHAIN_PREFIXES = [
@@ -98,7 +102,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((key) => key.startsWith("stembuild-") && ![SHELL_CACHE, STATIC_CACHE, TOOLCHAIN_CACHE].includes(key)).map((key) => caches.delete(key)));
+    await Promise.all(keys.filter((key) => key.startsWith("stembuild-") && ![SHELL_CACHE, STATIC_CACHE, TOOLCHAIN_CACHE, LAB_CACHE].includes(key)).map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
 });
@@ -135,6 +139,28 @@ self.addEventListener("fetch", (event) => {
       if (response.ok) await cache.put(request, response.clone());
       return response;
     }));
+    return;
+  }
+
+  // ESP32 MicroPython runtime: version-pinned files, cache-first once saved.
+  if (url.pathname.startsWith("/micropython/") || url.pathname.startsWith("/offline/")) {
+    event.respondWith(caches.open(LAB_CACHE).then(async (cache) => (await cache.match(url.pathname)) || fetch(request)));
+    return;
+  }
+
+  // Labs: always the fresh page when online (and refresh the saved copy if there is one); the saved
+  // copy when offline.
+  if (request.mode === "navigate" && LAB_PREFIXES.some((p) => url.pathname.startsWith(p))) {
+    event.respondWith((async () => {
+      const cache = await caches.open(LAB_CACHE);
+      try {
+        const response = await fetch(request);
+        if (response.ok && (await cache.match(url.pathname))) await cache.put(url.pathname, response.clone());
+        return response;
+      } catch {
+        return (await cache.match(url.pathname)) || (await caches.open(SHELL_CACHE).then((c) => c.match("/offline"))) || Response.error();
+      }
+    })());
     return;
   }
 

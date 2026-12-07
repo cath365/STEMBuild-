@@ -3,6 +3,10 @@
 import type { PartType } from "@/lib/studio/parts";
 import type { PartView, StudioDoc } from "@/lib/studio/circuit";
 import { STUDIO_EXAMPLES } from "@/lib/studio/examples";
+import { analyseLedD8, LED_LIMIT_MA } from "@/lib/studio/experiments/led-d8";
+import { PROJECTS } from "@/lib/studio/experiments/projects";
+import { BUILD_DEFS } from "@/lib/studio/experiments/build-projects";
+import { resolve } from "@/lib/studio/experiments/framework";
 
 export type ChallengeLevel = "Beginner" | "Intermediate" | "Advanced" | "Expert";
 
@@ -20,7 +24,11 @@ export type Harness = {
   now(): number;
   view(partId: string): PartView;
   serial(): string;
+  /** Type text into the Serial input (what a Bluetooth module or the Serial monitor would send). */
+  send(text: string): void;
   code: string;
+  /** The circuit under test (read-only): lets a check verify the real wiring, not just the outputs. */
+  doc: StudioDoc;
 };
 
 export type Check = { label: string; passed: boolean; detail?: string };
@@ -60,6 +68,25 @@ const blinkRate = (values: boolean[] & { elapsedMs: number }) => transitions(val
 const stripComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 
 export const CHALLENGES: Challenge[] = [
+  {
+    id: "led-d8-assess", outcomes: ["LO1", "LO2", "LO4"], level: "Beginner", title: "Assessment: LED on D8 at 2 Hz", parts: ["breadboard", "resistor", "led"], concepts: ["series circuits", "current limiting", "breadboard strips", "digitalWrite"],
+    brief: "Without step-by-step help: on the breadboard, build a circuit in which pin D8 drives an LED through a suitable resistor, and program it to blink at 2 Hz (on 250 ms, off 250 ms).",
+    criteria: ["LED and resistor are plugged into the breadboard", "D8 → resistor → LED → GND is a complete series loop, LED the right way round", "The LED current is safe (1–20 mA)", "The LED blinks at about 2 Hz in the simulation"],
+    async run(h) {
+      const a = analyseLedD8(h.doc);
+      const checks: Check[] = [
+        { label: "LED and resistor are plugged into the breadboard", passed: a.ledOnBoard && a.resistorOnBoard, detail: !a.ledId || !a.resistorId ? "Add an LED and a resistor." : a.ledOnBoard && a.resistorOnBoard ? undefined : "Drop each part onto the breadboard so its legs go into holes." },
+        { label: "D8 → resistor → LED → GND is a complete series loop, LED the right way round", passed: a.ok, detail: a.ok ? undefined : a.faults[0]?.explain.beginner },
+        { label: "The LED current is safe (1–20 mA)", passed: a.currentMa !== null && a.currentMa >= 1 && a.currentMa <= LED_LIMIT_MA, detail: a.currentMa !== null ? `(5 V − ${a.vf} V) / ${a.ohms} Ω = ${a.currentMa.toFixed(1)} mA` : undefined },
+      ];
+      if (!a.ledId) return [...checks, { label: "The LED blinks at about 2 Hz in the simulation", passed: false }];
+      const states = await sample(h, 3000, 20, () => h.view(a.ledId!));
+      const on = Object.assign(states.map(lit), { elapsedMs: states.elapsedMs });
+      const rate = blinkRate(on);
+      checks.push({ label: "The LED blinks at about 2 Hz in the simulation", passed: !states.some((x) => x.burnt) && rate >= 1.7 && rate <= 2.3, detail: `Measured ${rate.toFixed(2)} flashes per second over ${(states.elapsedMs / 1000).toFixed(1)} s of emulated time.` });
+      return checks;
+    },
+  },
   {
     id: "blink-2hz", outcomes: ["LO1", "LO2"], level: "Beginner", title: "Blink at 2 Hz", parts: ["led", "resistor"], concepts: ["digitalWrite", "delay", "current limiting"],
     brief: "Make an LED flash twice every second: on for a quarter second, off for a quarter second.",
@@ -327,3 +354,13 @@ CHALLENGES.push(
     brief: "This parking sensor never beeps and the Serial monitor always shows 0 cm. Use the monitor and the inspector to find the mismatch, then fix it.",
     criteria: byId("parking-sensor").criteria, run: (h) => byId("parking-sensor").run(h) },
 );
+
+// Assessments for the reference projects: the same test bench, checking the real wiring first.
+for (const def of [...PROJECTS, ...BUILD_DEFS]) {
+  CHALLENGES.push({
+    id: `${def.id}-assess`, level: def.level === "Advanced" ? "Advanced" : def.level === "Intermediate" ? "Intermediate" : "Beginner",
+    title: `Assessment: ${def.title}`, outcomes: ["LO1", "LO3", "LO4"], parts: def.parts.map((p) => p.type), concepts: def.concepts.map((c) => c.title),
+    brief: def.brief, criteria: ["Wiring matches the datasheet pinout", "Behaves correctly when the test bench changes its inputs"],
+    run: (h) => def.assess(h, resolve(h.doc, def)),
+  });
+}

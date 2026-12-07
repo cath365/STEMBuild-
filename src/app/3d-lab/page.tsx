@@ -31,6 +31,7 @@ export default function ThreeDLabPage() {
             </ul>
             <p className="lab-hero-note"><Link className="text-link" href="/learn/arduino-led-blink">New? Learn the LED step by step →</Link></p>
             <p className="lab-hero-note" style={{ marginTop: 8 }}>Want to build with any part and run your own code? <Link className="text-link" href="/studio">Open Maker Studio →</Link></p>
+            <p className="lab-hero-note" style={{ marginTop: 8 }}>Assemble real boards in 3D (Uno shield, ESP32, Pi-style computer, build-your-own Arduino)? <Link className="text-link" href="/hardware-lab">Open the 3D Hardware Lab →</Link></p>
           </div>
           <div className="lab-ux-hero-visual free circuit-hero" aria-label="Arduino Uno LED blink circuit wiring preview">
             <div className="circuit-hero-head">

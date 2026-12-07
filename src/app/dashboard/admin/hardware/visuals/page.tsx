@@ -1,11 +1,11 @@
 import { componentCatalog } from "@/lib/build-catalog";
 import { componentVisualFor } from "@/lib/component-visuals";
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/session";
+import { requirePlatformAdmin } from "@/lib/admin-scope";
 import { deleteComponentMedia, setComponentMediaVerified, uploadComponentMedia } from "@/lib/admin-actions";
 
 export default async function ComponentVisualsAdminPage() {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const media = await db.componentMedia.findMany({ orderBy: [{ componentSlug: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }] });
   const grouped = new Map<string, typeof media>();
   for (const item of media) grouped.set(item.componentSlug, [...(grouped.get(item.componentSlug) ?? []), item]);

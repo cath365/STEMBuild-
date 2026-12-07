@@ -1,17 +1,22 @@
 // Maker Studio part library: geometry (for drawing and wiring) and behaviour notes.
 // Pin coordinates are relative to the part's top-left corner on the studio canvas.
 
+import { BREADBOARD_PINS, BREADBOARD_SIZE } from "@/lib/studio/breadboard";
+
 export type PinRole = "signal" | "power" | "ground" | "passive";
 export type PartPin = { id: string; label: string; x: number; y: number; role: PinRole };
-export type PartCategory = "Outputs" | "Inputs" | "Sensors" | "Motion" | "Passive";
+export type PartCategory = "Outputs" | "Displays" | "Inputs" | "Sensors" | "Motion" | "Power" | "Passive" | "Prototyping";
+export type Rotation = 0 | 90 | 180 | 270;
 
 export type PartType =
   | "led" | "rgb-led" | "seven-segment" | "buzzer" | "active-buzzer" | "traffic-light"
-  | "button" | "switch" | "potentiometer" | "tilt-switch" | "joystick"
-  | "light-sensor" | "temp-sensor" | "ultrasonic" | "pir"
+  | "four-digit" | "oled" | "lcd1602" | "neopixel"
+  | "button" | "switch" | "potentiometer" | "tilt-switch" | "joystick" | "keypad" | "rotary-encoder"
+  | "light-sensor" | "temp-sensor" | "ultrasonic" | "pir" | "ldr" | "dht22"
   | "ir-obstacle" | "line-sensor" | "flame-sensor" | "sound-sensor" | "hall-sensor" | "soil-moisture" | "gas-sensor"
-  | "servo" | "motor-driver" | "vibration-motor" | "relay"
-  | "resistor";
+  | "servo" | "motor-driver" | "vibration-motor" | "relay" | "stepper" | "dc-motor"
+  | "mosfet" | "battery"
+  | "resistor" | "breadboard";
 
 /** A control shown under the workbench while running, to change what a sensor senses. */
 export type PartControl =
@@ -29,8 +34,19 @@ export type PartDefinition = {
   /** How to wire it, in one line. */
   wiring: string;
   defaults?: Record<string, string | number | boolean>;
-  control?: PartControl;
+  control?: PartControl | PartControl[];
+  /** Supply voltage range from the module's datasheet, checked against what VCC is wired to. */
+  supply?: { min: number; max: number };
+  /** Searchable extra words. */
+  keywords?: string;
 };
+
+/** The 4×4 keypad's keys, row by row. */
+export const KEYPAD_KEYS = ["1", "2", "3", "A", "4", "5", "6", "B", "7", "8", "9", "C", "*", "0", "#", "D"];
+/** Light-dependent resistor: about 200 kΩ in the dark, 10 kΩ in a room, 1 kΩ in bright light. */
+export const ldrOhms = (light: number) => 10 ** (5.3 - 2.3 * Math.max(0, Math.min(1, light)));
+export const BATTERY_VOLTS = [3, 4.5, 6, 9];
+export const NEOPIXEL_COUNTS = [8, 12, 16];
 
 const row = (ids: [string, string, PinRole][], y: number, startX: number, gap: number): PartPin[] =>
   ids.map(([id, label, role], index) => ({ id, label, role, x: startX + index * gap, y }));
@@ -62,11 +78,31 @@ export const PART_DEFINITIONS: PartDefinition[] = [
   { type: "gas-sensor", name: "Gas sensor (MQ-2)", category: "Sensors", width: 70, height: 72, pins: row([["vcc", "VCC", "power"], ["gnd", "GND", "ground"], ["ao", "AO", "signal"]], 72, 13, 22), summary: "Heated sensing element. AO voltage rises with smoke or gas in the air.", wiring: "VCC to 5V, GND to GND, AO to an analog pin", defaults: { gas: 0.1 }, control: { kind: "range", prop: "gas", min: 0, max: 1, step: 0.01, format: (v) => (v < 0.25 ? "Clean air" : v < 0.6 ? "Some smoke" : "Heavy smoke") } },
   { type: "vibration-motor", name: "Vibration motor", category: "Motion", width: 66, height: 66, pins: row([["in", "IN", "signal"], ["vcc", "VCC", "power"], ["gnd", "GND", "ground"]], 66, 12, 21), summary: "Module with its own transistor. Buzzes while IN is HIGH; PWM on IN sets the strength.", wiring: "IN to a digital pin (~ for strength), VCC to 5V, GND to GND" },
   { type: "relay", name: "Relay module", category: "Motion", width: 96, height: 76, pins: row([["vcc", "VCC", "power"], ["gnd", "GND", "ground"], ["in", "IN", "signal"]], 76, 16, 22), summary: "An electromagnet switch with a lamp on its contacts. Most modules switch ON when IN is LOW.", wiring: "VCC to 5V, GND to GND, IN to a digital pin" },
+  { type: "four-digit", name: "4-digit display", category: "Displays", width: 200, height: 96, pins: row([["a", "a", "signal"], ["b", "b", "signal"], ["c", "c", "signal"], ["d", "d", "signal"], ["e", "e", "signal"], ["f", "f", "signal"], ["g", "g", "signal"], ["dp", "dp", "signal"], ["d1", "D1", "signal"], ["d2", "D2", "signal"], ["d3", "D3", "signal"], ["d4", "D4", "signal"]], 96, 12, 16), summary: "Four common-cathode digits sharing a–g. Light one digit at a time (its D pin LOW) quickly enough and all four look lit: multiplexing. Segment resistors are on the module.", wiring: "a–g (and dp) to digital pins; D1–D4 to four more digital pins" },
+  { type: "oled", name: "OLED 128×64 (I2C)", category: "Displays", width: 120, height: 96, pins: row([["gnd", "GND", "ground"], ["vcc", "VCC", "power"], ["scl", "SCL", "signal"], ["sda", "SDA", "signal"]], 96, 24, 24), summary: "SSD1306 graphics screen at I2C address 0x3C. Draw text and shapes with the Adafruit_SSD1306 library.", wiring: "GND to GND, VCC to 5V, SDA to A4, SCL to A5" },
+  { type: "lcd1602", name: "LCD 16×2 (I2C)", category: "Displays", width: 200, height: 86, pins: row([["gnd", "GND", "ground"], ["vcc", "VCC", "power"], ["sda", "SDA", "signal"], ["scl", "SCL", "signal"]], 86, 73, 18), summary: "Two lines of 16 characters with a PCF8574 I2C backpack at address 0x27. Use the LiquidCrystal_I2C library.", wiring: "GND to GND, VCC to 5V, SDA to A4, SCL to A5" },
+  { type: "neopixel", name: "NeoPixel ring", category: "Displays", width: 110, height: 118, pins: row([["din", "DIN", "signal"], ["vcc", "5V", "power"], ["gnd", "GND", "ground"]], 118, 33, 22), summary: "Addressable RGB LEDs (WS2812B) controlled through one data pin. Use the Adafruit_NeoPixel library.", wiring: "DIN to a digital pin, 5V to 5V, GND to GND", defaults: { count: 12 } },
+  { type: "keypad", name: "4×4 keypad", category: "Inputs", width: 150, height: 176, pins: row([["r1", "R1", "signal"], ["r2", "R2", "signal"], ["r3", "R3", "signal"], ["r4", "R4", "signal"], ["c1", "C1", "signal"], ["c2", "C2", "signal"], ["c3", "C3", "signal"], ["c4", "C4", "signal"]], 176, 19, 16), summary: "16 keys in a grid of 4 rows and 4 columns. A key joins its row wire to its column wire; the Keypad library scans them.", wiring: "R1–R4 and C1–C4 to eight digital pins" },
+  { type: "rotary-encoder", name: "Rotary encoder", category: "Inputs", width: 100, height: 82, pins: row([["clk", "CLK", "signal"], ["dt", "DT", "signal"], ["sw", "SW", "signal"], ["vcc", "+", "power"], ["gnd", "GND", "ground"]], 82, 14, 18), summary: "A knob that clicks round forever. CLK and DT pulse in turn as it turns; which one changes first tells the direction. Press it for SW.", wiring: "CLK and DT to digital pins, SW to a digital pin (INPUT_PULLUP), + to 5V, GND to GND", defaults: { turns: 0, pressed: false } },
+  { type: "ldr", name: "Photoresistor (LDR)", category: "Sensors", width: 44, height: 72, pins: [{ id: "a", label: "", x: 14, y: 72, role: "passive" }, { id: "b", label: "", x: 30, y: 72, role: "passive" }], summary: "A resistor whose value falls as light gets brighter (about 200 kΩ dark, 1 kΩ bright). Pair it with a 10 kΩ resistor to make a voltage divider.", wiring: "One leg to 5V; the other leg to an analog pin and through a 10 kΩ resistor to GND", defaults: { light: 0.6 }, control: { kind: "range", prop: "light", min: 0, max: 1, step: 0.01, format: (v) => `${Math.round(v * 1000)} lux` } },
+  { type: "dht22", name: "DHT22 temp & humidity", category: "Sensors", width: 60, height: 92, pins: row([["vcc", "+", "power"], ["data", "OUT", "signal"], ["gnd", "−", "ground"]], 92, 12, 18), summary: "Digital sensor that sends temperature and humidity as a 40-bit timed pulse train on one wire. Read it with the DHT library.", wiring: "+ to 5V, − to GND, OUT to a digital pin", defaults: { celsius: 24, humidity: 55, model: "DHT22" }, control: [{ kind: "range", prop: "celsius", min: -20, max: 60, step: 0.5, format: (v) => `${v} °C` }, { kind: "range", prop: "humidity", min: 0, max: 100, step: 1, format: (v) => `${v}% RH` }] },
+  { type: "stepper", name: "Stepper motor + ULN2003", category: "Motion", width: 140, height: 122, pins: row([["in1", "IN1", "signal"], ["in2", "IN2", "signal"], ["in3", "IN3", "signal"], ["in4", "IN4", "signal"], ["vcc", "+", "power"], ["gnd", "−", "ground"]], 122, 20, 20), summary: "28BYJ-48 geared stepper on its driver board: energise the four coils in order and the shaft moves in exact steps (2048 per turn).", wiring: "IN1–IN4 to digital pins, + to 5V, − to GND. In code: Stepper(2048, IN1, IN3, IN2, IN4)" },
+  { type: "dc-motor", name: "DC motor", category: "Motion", width: 80, height: 76, pins: [{ id: "plus", label: "+", x: 28, y: 76, role: "passive" }, { id: "minus", label: "−", x: 52, y: 76, role: "passive" }], summary: "A plain hobby motor. It needs far more current than a pin can give, so switch it with a MOSFET (or a motor driver) from a battery.", wiring: "+ to the battery +; − to the MOSFET drain (D); battery − to GND" },
+  { type: "mosfet", name: "MOSFET (N-channel)", category: "Power", width: 50, height: 88, pins: row([["g", "G", "signal"], ["d", "D", "passive"], ["s", "S", "ground"]], 88, 11, 14), summary: "Logic-level IRLZ44N: a 5 V gate (G) lets large current flow from drain (D) to source (S). PWM on G sets a motor's speed.", wiring: "G to a PWM pin (~) with 10 kΩ from G to GND; S to GND; D to the motor −" },
+  { type: "battery", name: "Battery pack", category: "Power", width: 96, height: 58, pins: [{ id: "plus", label: "+", x: 26, y: 58, role: "power" }, { id: "minus", label: "−", x: 70, y: 58, role: "ground" }], summary: "Separate power for motors, so they don’t brown out the Arduino. Join its − to the Arduino GND (common ground).", wiring: "+ to the motor +; − to GND", defaults: { volts: 6 } },
   { type: "resistor", name: "Resistor", category: "Passive", width: 96, height: 24, pins: [{ id: "a", label: "", x: 0, y: 12, role: "passive" }, { id: "b", label: "", x: 96, y: 12, role: "passive" }], summary: "Limits current. 220–330 Ω for LEDs; 10 kΩ as a pull-up or pull-down.", wiring: "In series with an LED, or between a pin and GND/5V", defaults: { ohms: 220 } },
+  { type: "breadboard", name: "Breadboard (400 holes)", category: "Prototyping", width: BREADBOARD_SIZE.width, height: BREADBOARD_SIZE.height, pins: BREADBOARD_PINS, keywords: "solderless prototype rail strip", summary: "Each numbered column of five holes (a–e, and f–j) is connected inside. The centre gap separates the two halves. The + and − rails run along the edges.", wiring: "Plug LEDs, resistors and buzzers straight into holes, or connect any hole with a jumper wire. Feed the rails from 5V and GND.", defaults: { splitRails: false } },
 ];
 
+// Datasheet supply ranges for modules that do not run on 3.3 V.
+const SUPPLY: Partial<Record<PartType, { min: number; max: number }>> = {
+  ultrasonic: { min: 4.5, max: 5.5 }, relay: { min: 4.5, max: 5.5 }, servo: { min: 4.8, max: 6 }, pir: { min: 4.5, max: 20 },
+  "gas-sensor": { min: 4.9, max: 5.1 }, "motor-driver": { min: 4.5, max: 5.5 },
+};
+for (const def of PART_DEFINITIONS) if (SUPPLY[def.type]) def.supply = SUPPLY[def.type];
+
 export const PART_BY_TYPE = Object.fromEntries(PART_DEFINITIONS.map((part) => [part.type, part])) as Record<PartType, PartDefinition>;
-export const PART_CATEGORIES: PartCategory[] = ["Outputs", "Inputs", "Sensors", "Motion", "Passive"];
+export const PART_CATEGORIES: PartCategory[] = ["Prototyping", "Outputs", "Displays", "Inputs", "Sensors", "Motion", "Power", "Passive"];
 export const RESISTOR_VALUES = [100, 150, 220, 330, 470, 1000, 2200, 4700, 10_000, 47_000, 100_000];
 export const LED_COLOURS = { red: { hex: "#ff3b30", vf: 2.0 }, yellow: { hex: "#ffd60a", vf: 2.1 }, green: { hex: "#30d158", vf: 2.2 }, blue: { hex: "#0a84ff", vf: 3.0 }, white: { hex: "#f5f5f7", vf: 3.0 } } as const;
 export type LedColour = keyof typeof LED_COLOURS;
@@ -88,13 +124,75 @@ export const UNO_PINS: { id: string; label: string; x: number; y: number }[] = [
 
 export function isGround(unoPin: string) { return unoPin.startsWith("GND"); }
 
-export function pinPosition(endpoint: string, parts: { id: string; type: PartType; x: number; y: number }[]) {
+type Positioned = { id: string; type: PartType; x: number; y: number; rot?: Rotation };
+
+/** Width and height of a part on the canvas after rotation. */
+export function partBox(part: Positioned) {
+  const def = PART_BY_TYPE[part.type];
+  const turned = part.rot === 90 || part.rot === 270;
+  return { x: part.x, y: part.y, width: turned ? def.height : def.width, height: turned ? def.width : def.height };
+}
+
+/**
+ * Rotate a point given in the part's own coordinates. The part keeps its top-left corner at
+ * (part.x, part.y) after rotation, so the rotated box still starts there.
+ */
+export function rotateLocal(x: number, y: number, w: number, h: number, rot: Rotation = 0) {
+  if (rot === 90) return { x: h - y, y: x };
+  if (rot === 180) return { x: w - x, y: h - y };
+  if (rot === 270) return { x: y, y: w - x };
+  return { x, y };
+}
+
+/** SVG transform that draws a part's artwork (in its own coordinates) rotated in place. */
+export function partTransform(part: Positioned) {
+  const def = PART_BY_TYPE[part.type];
+  const rot = part.rot ?? 0;
+  if (rot === 90) return `translate(${part.x + def.height} ${part.y}) rotate(90)`;
+  if (rot === 180) return `translate(${part.x + def.width} ${part.y + def.height}) rotate(180)`;
+  if (rot === 270) return `translate(${part.x} ${part.y + def.width}) rotate(270)`;
+  return `translate(${part.x} ${part.y})`;
+}
+
+export function pinPosition(endpoint: string, parts: Positioned[]) {
   const [owner, pinId] = endpoint.split(":");
   if (owner === "uno") {
     const pin = UNO_PINS.find((p) => p.id === pinId);
     return pin ? { x: pin.x, y: pin.y } : null;
   }
   const part = parts.find((p) => p.id === owner);
-  const pin = part ? PART_BY_TYPE[part.type].pins.find((p) => p.id === pinId) : undefined;
-  return part && pin ? { x: part.x + pin.x, y: part.y + pin.y } : null;
+  if (!part) return null;
+  const def = PART_BY_TYPE[part.type];
+  const pin = def.pins.find((p) => p.id === pinId);
+  if (!pin) return null;
+  const r = rotateLocal(pin.x, pin.y, def.width, def.height, part.rot);
+  return { x: part.x + r.x, y: part.y + r.y };
+}
+
+/** Which way a wire should leave a pin (outward from the part), accounting for rotation. */
+export function pinDirection(endpoint: string, parts: Positioned[]) {
+  const [owner, pinId] = endpoint.split(":");
+  if (owner === "uno") return (UNO_PINS.find((p) => p.id === pinId)?.y ?? 0) < UNO.y + 40 ? { x: 0, y: -1 } : { x: 0, y: 1 };
+  const part = parts.find((p) => p.id === owner);
+  if (!part) return { x: 0, y: 1 };
+  if (part.type === "breadboard") return { x: 0, y: -1 };
+  const def = PART_BY_TYPE[part.type], pin = def.pins.find((p) => p.id === pinId);
+  if (!pin) return { x: 0, y: 1 };
+  const local = pin.x <= 0 ? { x: -1, y: 0 } : pin.x >= def.width ? { x: 1, y: 0 } : pin.y <= 0 ? { x: 0, y: -1 } : { x: 0, y: 1 };
+  const rot = part.rot ?? 0;
+  const v = (x: number, y: number) => ({ x: x + 0, y: y + 0 });   // + 0 turns -0 into 0
+  if (rot === 90) return v(-local.y, local.x);
+  if (rot === 180) return v(-local.x, -local.y);
+  if (rot === 270) return v(local.y, -local.x);
+  return local;
+}
+
+/** Every pin on the canvas with its absolute position, for snapping and hit testing. */
+export function allPins(parts: Positioned[]) {
+  const out: { endpoint: string; x: number; y: number }[] = UNO_PINS.map((p) => ({ endpoint: `uno:${p.id}`, x: p.x, y: p.y }));
+  for (const part of parts) for (const pin of PART_BY_TYPE[part.type].pins) {
+    const pos = pinPosition(`${part.id}:${pin.id}`, parts)!;
+    out.push({ endpoint: `${part.id}:${pin.id}`, ...pos });
+  }
+  return out;
 }

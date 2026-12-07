@@ -1,0 +1,23 @@
+{
+  "id": "dht22",
+  "name": "DHT22 / AM2302 temperature-humidity sensor",
+  "category": "Sensors",
+  "enclosable": false,
+  "outline": { "length": 15.1, "width": 25.1, "verified": true, "note": "Body 15.1 mm wide, 25.1 mm tall including the mounting tab (20.0 mm without it), lying flat with the pins at the bottom edge." },
+  "board": { "thickness": 0, "verified": true, "note": "Moulded body, no board." },
+  "height": { "value": 7.7, "verified": true, "note": "Body thickness 7.7 mm." },
+  "holes": [ { "name": "Mounting hole in the tab", "x": 7.55, "y": 22.55, "d": 3.0 } ],
+  "holesVerified": false,
+  "holesNote": "Ø3.0 is on the drawing; the hole is drawn centred in the tab but its position is not dimensioned.",
+  "ports": [],
+  "pins": [
+    { "n": 1, "name": "VDD", "type": "power", "voltage": "3.3–6 V" },
+    { "n": 2, "name": "DATA", "type": "digital", "note": "Single-bus; add a pull-up resistor." },
+    { "n": 3, "name": "NC", "type": "none" },
+    { "n": 4, "name": "GND", "type": "ground" }
+  ],
+  "pinsNote": "Four pins, 8.5 mm long, numbered 1–4 from left to right. Pin pitch is not clearly dimensioned on the drawing (typically 2.54 mm): measure yours.",
+  "electrical": { "supply": "3.3–6 V DC (typical 5 V)", "current": "1–1.5 mA measuring, 40–50 µA stand-by", "verified": true },
+  "connector": "4 male pins (fits a female Dupont or a breadboard)",
+  "sources": [ { "title": "Aosong DHT22 (AM2302) datasheet: dimensions, pin functions, electrical characteristics", "url": "https://cdn.sparkfun.com/assets/f/7/d/9/c/DHT22.pdf" } ]
+}

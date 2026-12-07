@@ -1,9 +1,9 @@
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/session";
+import { requirePlatformAdmin } from "@/lib/admin-scope";
 import { createOutcome } from "@/lib/admin-actions";
 
 export default async function Outcomes() {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const [outcomes, skills] = await Promise.all([
     db.learningOutcome.findMany({ include: { skill: true, _count: { select: { lessons: true } } }, orderBy: { code: "asc" } }),
     db.skill.findMany({ orderBy: { name: "asc" } }),

@@ -3,18 +3,21 @@
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { verifyPassword } from "@/lib/password";
+import { cleanUsername } from "@/lib/pupil-accounts";
 import { createSession, destroySession } from "@/lib/session";
 
 export type LoginState = { error?: string };
 
 export async function login(_: LoginState, formData: FormData): Promise<LoginState> {
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  // Pupils sign in with the username their teacher gave them; everyone else with their email.
+  const login = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
-  const genericError = { error: "Invalid email or password." };
+  const genericError = { error: "Invalid email, username or password." };
+  const username = login.includes("@") ? "" : cleanUsername(login);
 
-  if (!email.includes("@") || password.length < 1) return genericError;
+  if ((!login.includes("@") && username.length < 2) || password.length < 1) return genericError;
 
-  const user = await db.user.findUnique({ where: { email } });
+  const user = username ? await db.user.findUnique({ where: { username } }) : await db.user.findUnique({ where: { email: login } });
   if (!user || !user.isActive) return genericError;
 
   if (user.lockedUntil && user.lockedUntil > new Date()) {

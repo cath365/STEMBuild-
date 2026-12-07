@@ -49,7 +49,7 @@ export type ComponentGuide = {
   check: CheckQuestion;
   inIndustry: string;
   /** Maker Studio part this maps to, with guide pin id → studio pin id. */
-  studio?: { type: PartType; pins: Record<string, string>; props?: Record<string, string | number | boolean> };
+  studio?: { type: PartType; pins: Record<string, string>; props?: Record<string, string | number | boolean>; pullDown?: { pin: string; ohms: number } };
   /** Guides to read alongside this one. */
   related?: string[];
 };

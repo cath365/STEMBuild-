@@ -1,9 +1,18 @@
 // SVG artwork for Maker Studio parts, drawn at the part's own size (origin at its top-left).
 import type { PartView, PlacedPart } from "@/lib/studio/circuit";
-import { PART_BY_TYPE } from "@/lib/studio/parts";
+import { KEYPAD_KEYS, PART_BY_TYPE, ldrOhms } from "@/lib/studio/parts";
 import { BAND_COLOURS, bandsFromResistor, formatSI } from "@/lib/electronics";
+import { BB_COLUMNS, BB_ROWS_BOTTOM, BB_ROWS_TOP, RAIL_SPLIT_AFTER, columnX, railColumn, rowY } from "@/lib/studio/breadboard";
 
 const PCB_BLUE = "#1d4f91", PCB_GREEN = "#1f6f4a", PCB_EDGE = "#0e2a4f", SILK = "#e8f0f8";
+
+// Seven-segment glyph (50 × 90), segments a–g.
+const SEGMENT_PATHS: [string, string][] = [["a", "M6 0 h32 l-4 6 h-24 z"], ["b", "M40 2 v38 l-6 -4 v-30 z"], ["c", "M40 46 v38 l-6 -4 v-30 z"], ["d", "M6 86 h32 l-4 -6 h-24 z"], ["e", "M4 46 v38 l6 -4 v-30 z"], ["f", "M4 2 v38 l6 -4 v-30 z"], ["g", "M8 43 h28 l-4 4 h-20 z"]];
+
+/** Straight legs from a body edge down to each pin. */
+function Legs({ type, from, colour = "#9aa5b1", width = 2 }: { type: PlacedPart["type"]; from: number; colour?: string; width?: number }) {
+  return <>{PART_BY_TYPE[type].pins.map((pin) => <line key={pin.id} x1={pin.x} y1={from} x2={pin.x} y2={pin.y} stroke={colour} strokeWidth={width} />)}</>;
+}
 
 function Label({ x, y, children, anchor = "middle", fill = SILK, size = 9 }: { x: number; y: number; children: React.ReactNode; anchor?: "start" | "middle" | "end"; fill?: string; size?: number }) {
   return <text x={x} y={y} textAnchor={anchor} fontSize={size} fontFamily="var(--ds-mono)" fill={fill}>{children}</text>;
@@ -240,6 +249,161 @@ export function PartArt({ part, view, pressed }: { part: PlacedPart; view?: Part
         <circle cx={52} cy={8} r={3} fill={on ? "#ff3b30" : "#334"} />
       </g>;
     }
+    case "four-digit": {
+      const digits = view?.digits ?? [];
+      const lit = (d: number, s: number) => digits[d]?.[s] ?? 0;
+      const fill = (b: number) => (b > 0.05 ? "#ff3b30" : "#3a1d1d");
+      return <g>
+        <Legs type={part.type} from={76} width={1.5} />
+        <rect x={2} y={4} width={w - 4} height={74} rx={4} fill="#151515" stroke="#000" />
+        {[0, 1, 2, 3].map((d) => <g key={d} transform={`translate(${22 + d * 44} 12) scale(0.6) skewX(-6)`}>
+          {SEGMENT_PATHS.map(([id, path], s) => <path key={id} d={path} fill={fill(lit(d, s))} opacity={lit(d, s) > 0.05 ? 0.4 + 0.6 * lit(d, s) : 1} />)}
+          <circle cx={50} cy={84} r={3.5} fill={fill(lit(d, 7))} />
+        </g>)}
+      </g>;
+    }
+    case "oled":
+      return <g>
+        <Board w={w} h={h} colour="#14315e" title="SSD1306 · 0x3C" />
+        <rect x={6} y={6} width={108} height={56} rx={2} fill="#000" stroke="#333" />
+        <g transform="translate(8 8) scale(0.8125)">
+          {view?.screen ? <path d={view.screen} fill="#8fd9ff" /> : null}
+        </g>
+        {!view?.screen && !view?.powered ? <Label x={60} y={38} fill="#4a5a6a" size={8}>OLED 128×64</Label> : null}
+      </g>;
+    case "lcd1602": {
+      const lines = view?.lines ?? ["", ""];
+      const lightOn = Boolean(view?.backlight);
+      return <g>
+        <Board w={w} h={h} colour={PCB_GREEN} title="LCD1602 · I2C 0x27" />
+        <rect x={8} y={8} width={184} height={54} rx={3} fill="#111" />
+        <rect x={14} y={14} width={172} height={42} rx={2} fill={lightOn ? "#9fd356" : "#3f5a2c"} />
+        {[0, 1].map((row) => Array.from({ length: 16 }, (_, col) => {
+          const ch = (lines[row] ?? "")[col] ?? " ";
+          const x = 16 + col * 10.6, y = 16 + row * 20;
+          return <g key={`${row}-${col}`}>
+            <rect x={x} y={y} width={9} height={17} fill={lightOn ? "#94c84d" : "#3a5428"} />
+            {ch !== " " ? <text x={x + 4.5} y={y + 13.5} textAnchor="middle" fontSize={13} fontFamily="var(--ds-mono)" fill={lightOn ? "#14240a" : "#1d2c14"}>{ch}</text> : null}
+          </g>;
+        }))}
+      </g>;
+    }
+    case "neopixel": {
+      const count = Number(p.count ?? 12);
+      const pixels = view?.pixels ?? [];
+      return <g>
+        <Legs type={part.type} from={94} />
+        <circle cx={55} cy={50} r={42} fill="none" stroke="#1b1b1b" strokeWidth={18} />
+        {Array.from({ length: count }, (_, i) => {
+          const angle = (i / count) * 2 * Math.PI - Math.PI / 2;
+          const x = 55 + 42 * Math.cos(angle), y = 50 + 42 * Math.sin(angle);
+          const colour = pixels[i];
+          return <g key={i}>
+            {colour ? <circle cx={x} cy={y} r={9} fill={colour} opacity={0.35} /> : null}
+            <rect x={x - 4.5} y={y - 4.5} width={9} height={9} rx={1.5} fill={colour || "#f2f2f2"} stroke="#999" strokeWidth={0.5} />
+          </g>;
+        })}
+        <Label x={55} y={54} fill="#45566b" size={8}>WS2812</Label>
+      </g>;
+    }
+    case "keypad": {
+      const held = String(p.key ?? "");
+      return <g>
+        <rect x={12} y={140} width={126} height={22} fill="#d9dee5" stroke="#9aa5b1" />
+        <Legs type={part.type} from={156} width={1.5} />
+        <rect x={4} y={4} width={142} height={142} rx={6} fill="#1b1b1b" stroke="#000" />
+        {KEYPAD_KEYS.map((key, i) => {
+          const x = 12 + (i % 4) * 32.5, y = 12 + Math.floor(i / 4) * 32.5, down = held === key;
+          return <g key={key}>
+            <rect x={x} y={y} width={28} height={28} rx={4} fill={down ? "#0b3d91" : /[A-D]/.test(key) ? "#c62828" : "#1f5fd0"} stroke={down ? "#ffd60a" : "#0e2a4f"} strokeWidth={down ? 2 : 1} />
+            <Label x={x + 14} y={y + 18} size={12}>{key}</Label>
+          </g>;
+        })}
+      </g>;
+    }
+    case "rotary-encoder": {
+      const turns = Number(p.turns ?? 0);
+      return <g>
+        <Board w={w} h={h} colour={PCB_BLUE} title="KY-040" />
+        <rect x={32} y={12} width={36} height={36} rx={3} fill="#c7ccd3" stroke="#6b7380" />
+        <g transform={`rotate(${turns * 18} 50 30)`}>
+          <circle cx={50} cy={30} r={15} fill={p.pressed ? "#3a3f46" : "#2a2f36"} stroke="#111" strokeWidth={2} />
+          <line x1={50} y1={30} x2={50} y2={17} stroke="#e8f0f8" strokeWidth={3} strokeLinecap="round" />
+        </g>
+        <Label x={86} y={20} size={8}>{turns}</Label>
+      </g>;
+    }
+    case "ldr": {
+      const light = Number(p.light ?? 0.6);
+      return <g>
+        <Legs type={part.type} from={34} />
+        {light > 0.05 ? <circle cx={22} cy={18} r={20} fill="#ffd60a" opacity={0.12 + light * 0.3} /> : null}
+        <circle cx={22} cy={18} r={15} fill="#c8a25a" stroke="#6b5426" />
+        <path d="M12 12 h6 v4 h-6 v4 h6 v4 h-6 M32 12 h-6 v4 h6 v4 h-6 v4 h6" stroke="#6b3d12" strokeWidth={1.5} fill="none" />
+        <Label x={22} y={48} fill="#45566b" size={8}>{formatSI(Math.round(ldrOhms(light) / 100) * 100, "Ω")}</Label>
+      </g>;
+    }
+    case "dht22":
+      return <g>
+        <Legs type={part.type} from={66} />
+        <rect x={4} y={2} width={52} height={66} rx={4} fill="#f2f2f2" stroke="#b6bcc4" />
+        {[0, 1, 2, 3].map((r) => [0, 1, 2].map((c) => <rect key={`${r}-${c}`} x={12 + c * 13} y={7 + r * 9} width={10} height={5} rx={2} fill="#9aa5b1" />))}
+        <Label x={30} y={52} fill="#0e3462" size={8}>{Number(p.celsius ?? 24)}°C</Label>
+        <Label x={30} y={62} fill="#0e3462" size={8}>{Number(p.humidity ?? 55)}%</Label>
+        {view?.powered ? <circle cx={50} cy={8} r={2.5} fill="#30d158" /> : null}
+      </g>;
+    case "stepper": {
+      const angle = view?.angle ?? 0;
+      return <g>
+        <Board w={w} h={h} colour={PCB_GREEN} title="28BYJ-48 · ULN2003" />
+        <circle cx={44} cy={48} r={32} fill="#c7ccd3" stroke="#6b7380" strokeWidth={2} />
+        <circle cx={44} cy={48} r={24} fill="#d9dee5" stroke="#9aa5b1" />
+        <g transform={`rotate(${angle} 44 48)`}>
+          <path d="M44 48 L44 20" stroke="#0172e5" strokeWidth={6} strokeLinecap="round" />
+          <circle cx={44} cy={48} r={5} fill="#ffcc00" stroke="#9a7400" />
+        </g>
+        <rect x={90} y={14} width={38} height={56} rx={3} fill="#151515" />
+        <Label x={109} y={46} size={7}>ULN2003</Label>
+        <Label x={44} y={92} size={8}>{angle}°</Label>
+      </g>;
+    }
+    case "dc-motor": {
+      const speed = view?.speed ?? 0, dir = view?.direction ?? 0;
+      return <g>
+        <Legs type={part.type} from={56} />
+        <circle cx={40} cy={30} r={27} fill="#c7ccd3" stroke="#6b7380" strokeWidth={2} />
+        <g transform="translate(40 30)">
+          <g className={speed > 0.02 ? (dir < 0 ? "studio-spin reverse" : "studio-spin") : undefined} style={{ animationDuration: `${Math.max(0.12, 1.2 - speed)}s` }}>
+            {[0, 120, 240].map((a) => <path key={a} d="M0 0 L0 -20" stroke="#374151" strokeWidth={6} strokeLinecap="round" transform={`rotate(${a})`} />)}
+          </g>
+          <circle r={4} fill="#374151" />
+        </g>
+        <Label x={20} y={70} fill="#d32f2f" size={9}>+</Label>
+        <Label x={66} y={70} fill="#45566b" size={8}>{speed > 0.02 ? `${Math.round(speed * 100)}%` : ""}</Label>
+      </g>;
+    }
+    case "mosfet": {
+      const on = view?.brightness ?? 0;
+      return <g>
+        <Legs type={part.type} from={54} />
+        <rect x={8} y={2} width={34} height={16} rx={2} fill="#c7ccd3" stroke="#6b7380" />
+        <circle cx={25} cy={9} r={3.5} fill="#fff" stroke="#6b7380" />
+        <rect x={6} y={16} width={38} height={40} rx={2} fill="#1b1b1b" stroke={on > 0.05 ? "#30d158" : "#000"} strokeWidth={on > 0.05 ? 2 : 1} />
+        <Label x={25} y={32} fill="#bbb" size={6}>IRLZ44N</Label>
+        <Label x={25} y={46} fill={on > 0.05 ? "#30d158" : "#777"} size={8}>{on > 0.05 ? `${Math.round(on * 100)}%` : "off"}</Label>
+      </g>;
+    }
+    case "battery": {
+      const volts = Number(p.volts ?? 6);
+      return <g>
+        <line x1={26} y1={42} x2={26} y2={h} stroke="#d32f2f" strokeWidth={3} />
+        <line x1={70} y1={42} x2={70} y2={h} stroke="#1f2933" strokeWidth={3} />
+        <rect x={2} y={4} width={92} height={40} rx={4} fill="#1b1b1b" stroke="#000" />
+        <rect x={8} y={10} width={80} height={28} rx={3} fill="#2a2f36" />
+        <Label x={48} y={28} fill="#ffd60a" size={11}>{volts} V</Label>
+        <Label x={14} y={28} fill="#ff6b6b" size={11}>+</Label><Label x={82} y={28} fill="#9aa5b1" size={11}>−</Label>
+      </g>;
+    }
     case "resistor": {
       const ohms = Number(p.ohms ?? 220);
       const bands = bandsFromResistor(ohms) ?? [];
@@ -248,6 +412,23 @@ export function PartArt({ part, view, pressed }: { part: PlacedPart; view?: Part
         <rect x={24} y={3} width={48} height={18} rx={8} fill="#e8d3a9" stroke="#b89b6a" />
         {bands.map((band, i) => <rect key={i} x={30 + i * 9 + (i === 3 ? 6 : 0)} y={3} width={5} height={18} fill={BAND_COLOURS[band].hex} />)}
         <Label x={48} y={-3} fill="#45566b" size={9}>{formatSI(ohms, "Ω")}</Label>
+      </g>;
+    }
+    case "breadboard": {
+      const split = Boolean(p.splitRails);
+      const firstX = columnX(railColumn(1)) - 8, lastX = columnX(railColumn(25)) + 8, splitX = (columnX(railColumn(RAIL_SPLIT_AFTER)) + columnX(railColumn(RAIL_SPLIT_AFTER + 1))) / 2;
+      const railLine = (y: number, colour: string) => split
+        ? <g><line x1={firstX} x2={splitX - 6} y1={y} y2={y} stroke={colour} strokeWidth={2} /><line x1={splitX + 6} x2={lastX} y1={y} y2={y} stroke={colour} strokeWidth={2} /></g>
+        : <line x1={firstX} x2={lastX} y1={y} y2={y} stroke={colour} strokeWidth={2} />;
+      return <g>
+        <rect x={0} y={0} width={w} height={h} rx={6} fill="#f4f1ea" stroke="#cfc8b8" strokeWidth={1.5} />
+        <rect x={6} y={138} width={w - 12} height={8} rx={2} fill="#e3ddcf" />
+        {railLine(6, "#d32f2f")}{railLine(39, "#1f6fd1")}{railLine(240, "#1f6fd1")}{railLine(273, "#d32f2f")}
+        {def.pins.map((pin) => <rect key={pin.id} x={pin.x - 2.5} y={pin.y - 2.5} width={5} height={5} rx={1} fill="#3d3a33" />)}
+        {Array.from({ length: BB_COLUMNS }, (_, i) => i + 1).filter((c) => c === 1 || c % 5 === 0).map((c) => <g key={c}><Label x={columnX(c)} y={50} fill="#8a8170" size={7}>{c}</Label><Label x={columnX(c)} y={238} fill="#8a8170" size={7}>{c}</Label></g>)}
+        {[...BB_ROWS_TOP, ...BB_ROWS_BOTTOM].map((r) => <Label key={r} x={11} y={rowY(r) + 3} fill="#8a8170" size={7}>{r}</Label>)}
+        <Label x={10} y={17} fill="#d32f2f" size={10}>+</Label><Label x={10} y={33} fill="#1f6fd1" size={10}>−</Label>
+        <Label x={10} y={251} fill="#1f6fd1" size={10}>−</Label><Label x={10} y={267} fill="#d32f2f" size={10}>+</Label>
       </g>;
     }
   }

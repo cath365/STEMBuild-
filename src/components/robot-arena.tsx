@@ -2,11 +2,20 @@
 import {RobotBuilder} from '@/components/robot-builder';
 import {createRobotModels} from '@/lib/robot-models';
 import {useEffect,useRef,useState} from 'react';
-import { robotMounts, validateRobotCircuit } from '@/lib/robot-circuit';
+import { requiredRobotNets, robotMounts, terminalLabel, validateRobotCircuit } from '@/lib/robot-circuit';
+import { buildSheetHtml, openBuildSheet } from '@/components/robot-bench/build-sheet';
+import { openRobotInWorkshop } from '@/components/robot-bench/open-in-workshop';
+import { obstacleLayout, OBSTACLE_IDS } from '@/lib/parts3d/robot-layout';
 import { ROBOT_PROJECT_KEY, parseSavedRobotProject, type RobotBuilderSnapshot, type SavedRobotProject } from '@/lib/robot-save';
-import {collides,initialRobot,repositionObstacle,robotParts,robotSketch,stepRobot,type Obstacle} from '@/lib/robot-arena';
+import {collides,frontDistance,initialRobot,repositionObstacle,robotParts,robotSketch,stepRobot,stepRobotWheels,type Obstacle} from '@/lib/robot-arena';
+import { useRealSketch, type RealSketch } from '@/components/robot-bench/use-real-sketch';
+import { RealCodeSwitch } from '@/components/robot-bench/real-code-switch';
+import { motorSpeed } from '@/lib/uno-core';
+import { useAccountSync } from '@/components/robot-bench/use-account-sync';
+import { createDriveBus } from '@/components/robot-bench/drive-bus';
+import { useMemo } from 'react';
 
-export function RobotArena({active=true}:{active?:boolean}){
+export function RobotArena({active=true,onStart}:{active?:boolean;onStart?:()=>void}){
  const [parts,setParts]=useState<string[]>([]),[wiringReady,setWiringReady]=useState(false);
  const [blocks,setBlocks]=useState<Obstacle[]>([{id:1,x:0,z:0,size:22}]);
  const [running,setRunning]=useState(false),[threshold,setThreshold]=useState(25);
@@ -19,6 +28,20 @@ export function RobotArena({active=true}:{active?:boolean}){
  const [hydrated,setHydrated]=useState(false),[storageAllowed,setStorageAllowed]=useState(true),[builderRevision,setBuilderRevision]=useState(0);
  const [saveStatus,setSaveStatus]=useState('Checking saved robot project…');
  const inspect=useRef<(()=>void)|null>(null);
+ const real=useRealSketch(robotSketch(threshold));
+ const [driveBus]=useState(createDriveBus);
+ const lastPose=useRef(initialRobot);
+ // The assembled robot on the bench drives with the arena: wheel speeds come from how it moved.
+ useEffect(()=>{
+  const p=lastPose.current;lastPose.current=robot;
+  const turn=Math.max(-1,Math.min(1,(robot.heading-p.heading)*20)),fwd=Math.hypot(robot.x-p.x,robot.z-p.z)>0.01?1:0;
+  driveBus.publish({pose:{x:robot.x,z:robot.z,heading:robot.heading},left:fwd-turn,right:fwd+turn,arena:{kind:'blocks',blocks}});
+ },[robot,blocks,driveBus]);
+ // Kept in the learner's account too; the account records the real save time itself.
+ const accountDoc=useMemo(()=>({version:1 as const,builder,blocks,threshold,updatedAt:'2026-01-01T00:00:00.000Z'}),[builder,blocks,threshold]);
+ const accountStatus=useAccountSync('obstacle',accountDoc,(doc)=>restore(doc),(doc)=>{const p=parseSavedRobotProject(doc);return {version:1 as const,builder:p.builder,blocks:p.blocks,threshold:p.threshold,updatedAt:'2026-01-01T00:00:00.000Z'};});
+ const realRef=useRef<RealSketch>(real);
+ useEffect(()=>{realRef.current=real;});
  const mount=useRef<HTMLDivElement>(null),latest=useRef({robot,blocks,parts});
  // Preserve mounted assembly, but stop movement and free 3D resources while hidden
  // (adjusted during render when `active` changes, rather than in an effect).
@@ -91,7 +114,13 @@ export function RobotArena({active=true}:{active?:boolean}){
  useEffect(()=>{
   if(!running)return;
   let raf=0,last=0;
-  function frame(t:number){if(last){const dt=(t-last)/1000;setRobot(s=>stepRobot(s,blocks,dt,threshold));}last=t;raf=requestAnimationFrame(frame);}
+  function frame(t:number){if(last){const dt=Math.min(.05,(t-last)/1000);const uno=realRef.current.mode==='on'?realRef.current.uno.current:null;
+   if(uno){
+    // The real sketch: the HC-SR04 echo comes from the arena, the L298N inputs move the wheels.
+    const d=frontDistance(latest.current.robot,blocks);uno.setUltrasonic(9,8,d<200?d:null);
+    const step=uno.run(dt*1000),l=motorSpeed(step,4,5),r=motorSpeed(step,6,7);
+    setRobot(s=>stepRobotWheels(s,blocks,dt,l,r));
+   }else setRobot(s=>stepRobot(s,blocks,dt,threshold));}last=t;raf=requestAnimationFrame(frame);}
   raf=requestAnimationFrame(frame);return ()=>cancelAnimationFrame(raf);
  },[running,blocks,threshold]);
  useEffect(()=>{
@@ -100,17 +129,18 @@ export function RobotArena({active=true}:{active?:boolean}){
   const objects:any[]=[];
   async function boot(){try{
    const imp=new Function('url','return import(url)') as (url:string)=>Promise<any>;
-   const [T,O]=await Promise.all([imp('https://esm.sh/three@0.180.0'),imp('https://esm.sh/three@0.180.0/examples/jsm/controls/OrbitControls.js')]);
+   const [T,O]:any[]=await Promise.all([import('three'),import('three/examples/jsm/controls/OrbitControls.js')]);void imp;
    if(dead||!mount.current)return;
-   scene=new T.Scene();scene.background=new T.Color(0xf0f4f8);
-   renderer=new T.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));mount.current.replaceChildren(renderer.domElement);
+   scene=new T.Scene();scene.background=new T.Color(0x1b1d21);
+   renderer=new T.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=.85;mount.current.replaceChildren(renderer.domElement);
+   {const {RoomEnvironment}=await import('three/examples/jsm/environments/RoomEnvironment.js');const pm=new T.PMREMGenerator(renderer);scene.environment=pm.fromScene(new RoomEnvironment(),.04).texture;scene.environmentIntensity=.55;pm.dispose();}
    const camera=new T.PerspectiveCamera(45,1,.1,1000);camera.position.set(160,240,230);
    controls=new O.OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.minDistance=20;controls.maxDistance=450;
    inspect.current=()=>{const r=latest.current.robot;camera.position.set(r.x+28,32,r.z+38);controls.target.set(r.x,7,r.z);controls.update();};
-   scene.add(new T.HemisphereLight(0xffffff,0x64748b,3));
+   scene.add(new T.HemisphereLight(0xffffff,0x2a2622,.6));{const key=new T.DirectionalLight(0xfff6ea,2.6);key.position.set(-120,260,160);scene.add(key);}
    function box(w:number,h:number,d:number,color:number,x=0,y=0,z=0,parent=scene){const m=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshStandardMaterial({color}));m.position.set(x,y,z);parent.add(m);return m;}
-   box(200,1,200,0xe1e8ef,0,-1,0);scene.add(new T.GridHelper(200,20,0x8ca2b8,0xc4d1dd));
-   for(const [w,d,x,z] of [[204,3,0,-102],[204,3,0,102],[3,200,-102,0],[3,200,102,0]])box(w,10,d,0x7c8fa3,x,4,z);
+   box(200,1,200,0x2b2f35,0,-1,0);scene.add(new T.GridHelper(200,20,0x4b5563,0x353a42));
+   for(const [w,d,x,z] of [[204,3,0,-102],[204,3,0,102],[3,200,-102,0],[3,200,102,0]])box(w,10,d,0x5b6470,x,4,z);
    const car=new T.Group();scene.add(car);
    objects.push(...createRobotModels(T,car));
    const blockGroup=new T.Group();scene.add(blockGroup);let key='';
@@ -137,14 +167,14 @@ export function RobotArena({active=true}:{active?:boolean}){
   <div className="eyebrow">Robotics · Build and test</div><h2>Obstacle-avoiding robot</h2>
   <p>Assemble a two-wheel Uno robot and add blocks to its test arena. This model tests the generated avoidance logic; arbitrary Arduino code execution and motor electronics are not connected to this arena yet.</p>
   <div className="lab-project-save">
-   <p role="status">{saveStatus}</p>
+   <p role="status">{saveStatus}</p>{accountStatus?<p className="small muted rk-account">{accountStatus}</p>:null}
    <div className="inline"><button type="button" className="btn" onClick={saveNow} disabled={!hydrated||running}>Save project</button><button type="button" className="btn" onClick={exportProject} disabled={!hydrated}>Download project backup</button>
     <label className="btn">Import project backup<input type="file" accept="application/json,.json" onChange={async e=>{const file=e.target.files?.[0];if(file)await importProject(file);e.target.value='';}} /></label>
    </div>
    <p className="small muted">Autosave restores this assembly, its connections and obstacles after restarting the computer in the same browser. It is not cloud sync; download a backup before clearing browser data or changing devices.</p>
   </div>
-  <div className="robot-lab-grid"><aside className="card">{hydrated?<RobotBuilder key={builderRevision} initial={builder} disabled={running} onChange={(assembled,wired,snapshot)=>{setParts(assembled);setWiringReady(wired);setBuilder(snapshot);}}/>:<p className="muted">Restoring your robot assembly…</p>}</aside>
-  <div className="robot-test-pane"><div className="robot-test-toolbar">  <div className="inline"><button className="btn btn-primary" disabled={!ready||running} onClick={()=>{setRunning(true);setMessage('Robot running. Stop to edit the arena.');}}>Start robot</button><button className="btn" onClick={()=>setRunning(false)}>Stop robot</button><button className="btn" onClick={()=>{setRunning(false);setRobot(initialRobot);setBlocks(b=>b.filter(block=>!collides(initialRobot.x,initialRobot.z,[block])));setMessage('Robot reset. Any block covering its starting position was removed.');}}>Reset robot</button></div></div><div className="robot-stage-view"><button className="btn" onClick={()=>{setShow3D(s=>!s);setView(show3D?"Top view · low-data mode":"Loading 3D…");}}>{show3D?"Close robot 3D":"Launch robot 3D"}</button>{show3D?<button className="btn" onClick={()=>inspect.current?.()}>Inspect robot parts</button>:null}{show3D?<div className="robot-view" ref={mount} aria-label="3D robot arena"/>:null}<p className="small muted">{view} · orbit and zoom in 3D. Place obstacles using the top view below.</p>
+  <div className="robot-lab-grid"><aside className="card">{hydrated?<RobotBuilder key={builderRevision} initial={builder} disabled={running} driveBus={driveBus} onChange={(assembled,wired,snapshot)=>{setParts(assembled);setWiringReady(wired);setBuilder(snapshot);}}/>:<p className="muted">Restoring your robot assembly…</p>}</aside>
+  <div className="robot-test-pane"><div className="robot-test-toolbar">  <div className="inline"><button className="btn btn-primary" disabled={!ready||running} onClick={()=>{setRunning(true);setMessage('Robot running. Stop to edit the arena.');onStart?.();}}>Start robot</button><button className="btn" onClick={()=>setRunning(false)}>Stop robot</button><button className="btn" onClick={()=>{setRunning(false);setRobot(initialRobot);setBlocks(b=>b.filter(block=>!collides(initialRobot.x,initialRobot.z,[block])));void real.restart();setMessage('Robot reset. Any block covering its starting position was removed.');}}>Reset robot</button></div></div><RealCodeSwitch real={real} disabled={running}/><div className="robot-stage-view"><button className="btn" onClick={()=>{setShow3D(s=>!s);setView(show3D?"Top view · low-data mode":"Loading 3D…");}}>{show3D?"Close robot 3D":"Launch robot 3D"}</button>{show3D?<button className="btn" onClick={()=>inspect.current?.()}>Inspect robot parts</button>:null}{show3D?<div className="robot-view" ref={mount} aria-label="3D robot arena"/>:null}<p className="small muted">{view} · orbit and zoom in 3D. Place obstacles using the top view below.</p>
   <p className="small muted">Tap empty space to add an obstacle. Drag blocks to move them, or focus a block and use arrow keys. Obstacles cannot overlap each other or the robot.</p>
   <svg className="robot-map" viewBox="-100 -100 200 200" role="group" aria-label="Robot top view: add, select and drag obstacles"
    onPointerMove={e=>{if(draggingBlock.current===null)return;const p=arenaPoint(e);moveBlock(draggingBlock.current,p.x,p.z);}}
@@ -172,7 +202,7 @@ export function RobotArena({active=true}:{active?:boolean}){
   <p role="status">{message}</p><p><strong>{robot.action}</strong> · sensor {robot.distance.toFixed(0)} cm · {blocks.length}/20 obstacles</p>
   <label>Avoidance distance: {threshold} cm<input type="range" min="15" max="50" value={threshold} disabled={running} onChange={e=>setThreshold(Number(e.target.value))}/></label>
 
-  <h3>3. Take the program to your Uno</h3><p className="small muted">Changing avoidance distance updates both this preview and the exported sketch. The arena simplifies speed, traction and ultrasonic sensing; test the physical robot separately.</p><button className="btn" onClick={download}>Download robot .ino</button><details><summary>View generated Arduino code</summary><pre className="robot-code">{robotSketch(threshold)}</pre></details>
+  <h3>3. Take the program to your Uno</h3><p className="small muted">Changing avoidance distance updates both this preview and the exported sketch. The arena simplifies speed, traction and ultrasonic sensing; test the physical robot separately.</p><button className="btn" onClick={download}>Download robot .ino</button><button className="btn" onClick={()=>openBuildSheet(buildSheetHtml({title:'Obstacle-avoiding robot',summary:'An ultrasonic sensor spots blocks; the robot turns before it hits them.',layout:obstacleLayout(),names:(id)=>robotMounts.find(m=>OBSTACLE_IDS[m.name]===id)?.name??id,code:robotSketch(threshold),wires:requiredRobotNets.map(([a,b])=>({from:terminalLabel(a),to:terminalLabel(b),why:/GND|−/.test(a+b)?'Ground: every part shares 0 V.':/5V|VCC|VS|\+/.test(a+b)?'Power.':'Signal or motor connection.'}))}))}>Print build sheet</button><button className="btn" onClick={()=>void openRobotInWorkshop(obstacleLayout(),'Obstacle-avoiding robot')}>Open in 3D Workshop (CAD)</button><details><summary>View generated Arduino code</summary><pre className="robot-code">{robotSketch(threshold)}</pre></details>
   </div></div></div>
  </section>;
 }

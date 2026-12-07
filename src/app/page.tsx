@@ -53,6 +53,7 @@ export default function Home() {
             <p className={styles.heroLead}>Guided projects for Arduino, ESP32 and Raspberry Pi Pico, a virtual lab for when the parts haven’t arrived, and practical assessment teachers can rely on.</p>
             <div className={styles.heroActions}>
               <Link className={styles.primaryButton} href="/projects">Start a project <ArrowRightIcon className={styles.buttonIcon} /></Link>
+              <Link className={styles.secondaryButton} href="/workshop">Design and 3D print</Link>
               <Link className={styles.secondaryButton} href="/3d-lab">Launch 3D Lab</Link>
             </div>
             <dl className={styles.heroFacts}>

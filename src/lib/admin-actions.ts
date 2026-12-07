@@ -5,33 +5,36 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
-import { requireRole } from "@/lib/session";
+import { audit, canManageUser, requireAdmin, requirePlatformAdmin } from "@/lib/admin-scope";
 import { componentBySlug } from "@/lib/build-catalog";
 import { deleteEvidence, storeEvidence } from "@/lib/evidence-storage";
 import { evidenceSignature } from "@/lib/validation";
 import { validateDisplayName, validateEmail, validateNewPassword } from "@/lib/account-tokens";
+import { DEFAULT_LEVEL, parseEducationLevel } from "@/lib/learn/levels";
 import type { FormState } from "@/lib/account-actions";
 
 function slugify(value: string) { return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
 
 export async function createSchool(formData: FormData) {
-  await requireRole("ADMIN");
+  const { user } = await requirePlatformAdmin();
   const name = String(formData.get("name") ?? "").trim();
   if (name.length < 2) throw new Error("School name is required.");
-  await db.school.create({ data: { name, slug: `${slugify(name)}-${Date.now().toString(36)}` } });
+  const school = await db.school.create({ data: { name, slug: `${slugify(name)}-${Date.now().toString(36)}` } });
+  await audit(user.id, "school.create", { schoolId: school.id, targetLabel: name });
   revalidatePath("/dashboard/admin/schools");
 }
 
 /** Returns a message for the form instead of throwing, so a mistake never shows an error page. */
 export async function createUser(_: FormState, formData: FormData): Promise<FormState> {
-  await requireRole("ADMIN");
+  const scope = await requireAdmin();
   const name = validateDisplayName(String(formData.get("displayName") ?? ""));
   if ("error" in name) return { error: name.error };
   const email = validateEmail(String(formData.get("email") ?? ""));
   if ("error" in email) return { error: email.error };
   const role = String(formData.get("role") ?? "STUDENT") as "STUDENT" | "TEACHER" | "ADMIN";
   if (!["STUDENT", "TEACHER", "ADMIN"].includes(role)) return { error: "Choose a role." };
-  const schoolId = String(formData.get("schoolId") ?? "") || null;
+  // A school administrator can only add people to their own school.
+  const schoolId = scope.platform ? String(formData.get("schoolId") ?? "") || null : scope.schoolId;
   if (schoolId && !await db.school.findUnique({ where: { id: schoolId } })) return { error: "That school no longer exists. Refresh the page and choose again." };
   const password = String(formData.get("password") ?? "");
   const problem = validateNewPassword(password, password, email.value);
@@ -39,7 +42,8 @@ export async function createUser(_: FormState, formData: FormData): Promise<Form
   if (await db.user.findUnique({ where: { email: email.value } })) return { error: `An account already uses ${email.value}. Find it in the list below; use "Reset link" if that person has forgotten the password.` };
   const passwordHash = await hashPassword(password);
   try {
-    await db.user.create({ data: { displayName: name.value, email: email.value, passwordHash, role, schoolId } });
+    const created = await db.user.create({ data: { displayName: name.value, email: email.value, passwordHash, role, schoolId } });
+    await audit(scope.user.id, "user.create", { targetUserId: created.id, targetLabel: `${name.value} <${email.value}>`, schoolId, details: { role } });
   } catch (error) {
     if ((error as { code?: string }).code === "P2002") return { error: `An account already uses ${email.value}.` };   // created at the same moment
     throw error;
@@ -49,7 +53,7 @@ export async function createUser(_: FormState, formData: FormData): Promise<Form
 }
 
 export async function createHardware(formData: FormData) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const name = String(formData.get("name") ?? "").trim();
   const family = String(formData.get("family") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
@@ -61,7 +65,7 @@ export async function createHardware(formData: FormData) {
 
 
 export async function createRoboticsKit(formData: FormData) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const schoolId = String(formData.get("schoolId") ?? "");
   const hardwarePlatformId = String(formData.get("hardwarePlatformId") ?? "");
   const name = String(formData.get("name") ?? "").trim();
@@ -77,7 +81,7 @@ export async function createRoboticsKit(formData: FormData) {
 }
 
 export async function toggleRoboticsKit(kitId: string) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const kit = await db.roboticsKit.findUnique({ where: { id: kitId }, select: { active: true } });
   if (!kit) throw new Error("Robotics kit not found.");
   await db.roboticsKit.update({ where: { id: kitId }, data: { active: !kit.active } });
@@ -85,7 +89,7 @@ export async function toggleRoboticsKit(kitId: string) {
 }
 
 export async function createOutcome(formData: FormData) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const code = String(formData.get("code") ?? "").trim().toUpperCase();
   const title = String(formData.get("title") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
@@ -97,16 +101,18 @@ export async function createOutcome(formData: FormData) {
 }
 
 export async function createCourse(formData: FormData) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const title = String(formData.get("title") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
   if (!title || !description) throw new Error("Title and description are required.");
-  await db.course.create({ data: { title, slug: `${slugify(title)}-${Date.now().toString(36)}`, description, status: "DRAFT", difficulty: "BEGINNER" } });
+  const level = parseEducationLevel(formData.get("level") ?? DEFAULT_LEVEL);
+  if (!level) throw new Error("Choose a valid education level.");
+  await db.course.create({ data: { title, slug: `${slugify(title)}-${Date.now().toString(36)}`, description, status: "DRAFT", difficulty: "BEGINNER", level } });
   revalidatePath("/dashboard/admin/curriculum");
 }
 
 export async function upsertLessonHardwareVariant(formData: FormData) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const lessonId = String(formData.get("lessonId") ?? "");
   const hardwarePlatformId = String(formData.get("hardwarePlatformId") ?? "");
   const title = String(formData.get("title") ?? "").trim();
@@ -161,7 +167,7 @@ export async function upsertLessonHardwareVariant(formData: FormData) {
 }
 
 export async function upsertProjectHardwareVariant(formData: FormData) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const projectId = String(formData.get("projectId") ?? "");
   const hardwarePlatformId = String(formData.get("hardwarePlatformId") ?? "");
   const notes = String(formData.get("notes") ?? "").trim() || null;
@@ -216,15 +222,18 @@ export async function upsertProjectHardwareVariant(formData: FormData) {
 }
 
 export async function toggleUserActive(userId: string) {
-  await requireRole("ADMIN");
+  const scope = await requireAdmin();
   const user = await db.user.findUnique({ where: { id: userId } });
-  if (!user) throw new Error("User not found.");
+  if (!user || !canManageUser(scope, user)) throw new Error("User not found.");
+  if (user.id === scope.user.id) throw new Error("You cannot disable your own account.");
   await db.user.update({ where: { id: userId }, data: { isActive: !user.isActive } });
+  if (user.isActive) await db.session.deleteMany({ where: { userId } });   // a disabled account is signed out everywhere
+  await audit(scope.user.id, user.isActive ? "user.disable" : "user.enable", { targetUserId: user.id, targetLabel: `${user.displayName} <${user.email}>`, schoolId: user.schoolId });
   revalidatePath("/dashboard/admin/users");
 }
 
 export async function setCourseStatus(courseId: string, formData: FormData) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const status = String(formData.get("status") ?? "DRAFT") as "DRAFT" | "PUBLISHED" | "ARCHIVED";
   if (!["DRAFT", "PUBLISHED", "ARCHIVED"].includes(status)) throw new Error("Invalid course status.");
   await db.course.update({ where: { id: courseId }, data: { status } });
@@ -232,7 +241,7 @@ export async function setCourseStatus(courseId: string, formData: FormData) {
 }
 
 export async function toggleHardwareActive(hardwareId: string) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const hardware = await db.hardwarePlatform.findUnique({ where: { id: hardwareId } });
   if (!hardware) throw new Error("Hardware platform not found.");
   await db.hardwarePlatform.update({ where: { id: hardwareId }, data: { active: !hardware.active } });
@@ -240,7 +249,7 @@ export async function toggleHardwareActive(hardwareId: string) {
 }
 
 export async function createRubric(formData: FormData) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const name = String(formData.get("name") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
   const lines = String(formData.get("criteria") ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
@@ -275,7 +284,7 @@ async function assertComponentMediaFile(value: FormDataEntryValue | null) {
 }
 
 export async function uploadComponentMedia(formData: FormData) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const componentSlug = String(formData.get("componentSlug") ?? "").trim();
   const kind = String(formData.get("kind") ?? "PHOTO");
   const altText = String(formData.get("altText") ?? "").trim();
@@ -329,7 +338,7 @@ export async function uploadComponentMedia(formData: FormData) {
 }
 
 export async function setComponentMediaVerified(mediaId: string, formData: FormData) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const verified = String(formData.get("verified") ?? "false") === "true";
   const media = await db.componentMedia.findUnique({ where: { id: mediaId }, select: { componentSlug: true } });
   if (!media) throw new Error("Component media not found.");
@@ -339,7 +348,7 @@ export async function setComponentMediaVerified(mediaId: string, formData: FormD
 }
 
 export async function deleteComponentMedia(mediaId: string) {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const media = await db.componentMedia.findUnique({ where: { id: mediaId } });
   if (!media) throw new Error("Component media not found.");
   await db.componentMedia.delete({ where: { id: mediaId } });

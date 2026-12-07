@@ -175,4 +175,185 @@ void loop() {
       wires: [w("w1", "m1:vcc", "uno:5V", "red"), w("w2", "m1:gnd", "uno:GND_B2", "black"), w("w3", "m1:in1", "uno:D7", "green"), w("w4", "m1:in2", "uno:D6", "yellow"), w("w5", "m1:en", "uno:D5", "blue"),
         w("w6", "p1:end1", "uno:GND_B1", "black"), w("w7", "p1:end2", "uno:5V", "red"), w("w8", "p1:wiper", "uno:A0", "orange")] },
   },
+  {
+    id: "fan-speed", name: "Fan speed with a MOSFET", level: "Intermediate", summary: "A battery-powered motor switched by a MOSFET; the knob on A0 sets the PWM on its gate (D9).",
+    doc: { version: 1,
+      code: `// Fan speed: the knob sets the PWM on the MOSFET's gate, and the MOSFET
+// switches the motor's battery current, far more than a pin could give.
+const int GATE_PIN = 9;
+
+void setup() {
+  pinMode(GATE_PIN, OUTPUT);
+}
+
+void loop() {
+  int speed = analogRead(A0) / 4;   // 0..1023 → 0..255
+  analogWrite(GATE_PIN, speed);
+  delay(20);
+}
+`,
+      parts: [part("b1", "battery", 900, 330, { volts: 6 }), part("m1", "dc-motor", 860, 60), part("q1", "mosfet", 700, 90), part("r1", "resistor", 560, 230, { ohms: 10_000 }), part("p1", "potentiometer", 600, 620, { position: 0.6 })],
+      wires: [w("w1", "q1:g", "uno:D9", "blue"), w("w2", "q1:g", "r1:b", "blue"), w("w3", "r1:a", "uno:GND_T", "black"), w("w4", "q1:s", "uno:GND_B1", "black"),
+        w("w5", "q1:d", "m1:minus", "orange"), w("w6", "m1:plus", "b1:plus", "red"), w("w7", "b1:minus", "uno:GND_B2", "black"),
+        w("w8", "p1:end1", "uno:GND_B2", "black"), w("w9", "p1:end2", "uno:5V", "red"), w("w10", "p1:wiper", "uno:A0", "green")] },
+  },
+  {
+    id: "colour-dial", name: "Colour dial", level: "Intermediate", summary: "Turn the rotary encoder to spin a rainbow round the NeoPixel ring; press it to switch the ring off and on.",
+    doc: { version: 1,
+      code: `#include <Adafruit_NeoPixel.h>
+
+const int CLK = 2, DT = 3, SW = 4, RING_PIN = 6;
+Adafruit_NeoPixel ring(12, RING_PIN, NEO_GRB + NEO_KHZ800);
+int lastClk = HIGH, position = 0;
+bool on = true, lastSw = HIGH;
+
+void show() {
+  for (int i = 0; i < ring.numPixels(); i++) {
+    uint16_t hue = position * 2730L + i * 65536L / ring.numPixels();   // 24 clicks = once round
+    ring.setPixelColor(i, on ? ring.ColorHSV(hue) : 0);
+  }
+  ring.show();
+}
+
+void setup() {
+  pinMode(CLK, INPUT);
+  pinMode(DT, INPUT);
+  pinMode(SW, INPUT_PULLUP);
+  ring.begin();
+  ring.setBrightness(60);
+  show();
+}
+
+void loop() {
+  int clk = digitalRead(CLK);
+  if (clk != lastClk && clk == LOW) {            // one click of the knob
+    position += digitalRead(DT) != clk ? 1 : -1;  // CLK changed first: clockwise
+    show();
+  }
+  lastClk = clk;
+  bool sw = digitalRead(SW);
+  if (sw == LOW && lastSw == HIGH) { on = !on; show(); }
+  lastSw = sw;
+  delay(1);
+}
+`,
+      parts: [part("e1", "rotary-encoder", 560, 80), part("n1", "neopixel", 780, 60, { count: 12 })],
+      wires: [w("w1", "e1:clk", "uno:D2", "blue"), w("w2", "e1:dt", "uno:D3", "green"), w("w3", "e1:sw", "uno:D4", "yellow"), w("w4", "e1:vcc", "uno:5V", "red"), w("w5", "e1:gnd", "uno:GND_T", "black"),
+        w("w6", "n1:din", "uno:D6", "orange"), w("w7", "n1:vcc", "uno:5V", "red"), w("w8", "n1:gnd", "uno:GND_B1", "black")] },
+  },
+  {
+    id: "weather-station", name: "Weather station", level: "Advanced", summary: "A DHT22 on D7 measures temperature and humidity; an I2C OLED on A4/A5 shows them.",
+    doc: { version: 1,
+      code: `#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <DHT.h>
+
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+DHT dht(7, DHT22);
+
+void setup() {
+  Serial.begin(9600);
+  dht.begin();
+  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println(F("OLED not found: check SDA to A4, SCL to A5 and power"));
+    while (true) {}
+  }
+  display.setTextColor(SSD1306_WHITE);
+}
+
+void loop() {
+  float celsius = dht.readTemperature();   // the DHT22 needs 2 s between readings
+  float humidity = dht.readHumidity();
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.println(F("Weather station"));
+  if (isnan(celsius)) {
+    display.setCursor(0, 28);
+    display.println(F("Sensor error"));
+  } else {
+    display.setTextSize(2);
+    display.setCursor(0, 18);
+    display.print(celsius, 1);
+    display.println(F(" C"));
+    display.setCursor(0, 42);
+    display.print(humidity, 0);
+    display.println(F(" %RH"));
+    Serial.print(F("temp:")); Serial.print(celsius); Serial.print(F(" humidity:")); Serial.println(humidity);
+  }
+  display.display();
+  delay(2000);
+}
+`,
+      parts: [part("o1", "oled", 560, 70), part("t1", "dht22", 760, 70, { celsius: 23.5, humidity: 48 })],
+      wires: [w("w1", "o1:gnd", "uno:GND_B1", "black"), w("w2", "o1:vcc", "uno:5V", "red"), w("w3", "o1:sda", "uno:A4", "blue"), w("w4", "o1:scl", "uno:A5", "yellow"),
+        w("w5", "t1:vcc", "uno:5V", "red"), w("w6", "t1:gnd", "uno:GND_T", "black"), w("w7", "t1:data", "uno:D7", "green")] },
+  },
+  {
+    id: "keypad-lock", name: "Keypad code lock", level: "Advanced", summary: "Type 1234 then # on the keypad: the LCD says Unlocked and the green LED lights. * starts again.",
+    doc: { version: 1,
+      code: `#include <Keypad.h>
+#include <LiquidCrystal_I2C.h>
+
+const byte ROWS = 4, COLS = 4;
+char keys[ROWS][COLS] = {
+  {'1', '2', '3', 'A'},
+  {'4', '5', '6', 'B'},
+  {'7', '8', '9', 'C'},
+  {'*', '0', '#', 'D'},
+};
+byte rowPins[ROWS] = {9, 8, 7, 6};
+byte colPins[COLS] = {5, 4, 3, 2};
+Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+const char SECRET[] = "1234";
+const int GREEN_LED = 12;
+char entered[5];
+byte count = 0;
+
+void prompt() {
+  lcd.clear();
+  lcd.print(F("Enter code:"));
+  lcd.setCursor(0, 1);
+  count = 0;
+}
+
+void setup() {
+  pinMode(GREEN_LED, OUTPUT);
+  lcd.init();
+  lcd.backlight();
+  prompt();
+}
+
+void loop() {
+  char key = keypad.getKey();
+  if (!key) return;
+  if (key == '*') { prompt(); return; }    // * starts again
+  if (key == '#') {                        // # checks the code
+    entered[count] = '\\0';
+    lcd.clear();
+    if (strcmp(entered, SECRET) == 0) {
+      lcd.print(F("Unlocked!"));
+      digitalWrite(GREEN_LED, HIGH);
+    } else {
+      lcd.print(F("Wrong code"));
+    }
+    delay(2000);
+    digitalWrite(GREEN_LED, LOW);
+    prompt();
+    return;
+  }
+  if (count < 4) {
+    entered[count++] = key;
+    lcd.print('*');                        // hide the digits as they are typed
+  }
+}
+`,
+      parts: [part("k1", "keypad", 520, 40), part("l1", "lcd1602", 720, 60), part("r1", "resistor", 760, 230, { ohms: 220 }), part("g1", "led", 900, 200, { colour: "green" })],
+      wires: [...["r1", "r2", "r3", "r4", "c1", "c2", "c3", "c4"].map((pin, i) => w(`k${i}`, `k1:${pin}`, `uno:D${9 - i}`, i < 4 ? "blue" : "green")),
+        w("w1", "l1:gnd", "uno:GND_B1", "black"), w("w2", "l1:vcc", "uno:5V", "red"), w("w3", "l1:sda", "uno:A4", "orange"), w("w4", "l1:scl", "uno:A5", "yellow"),
+        w("w5", "uno:D12", "r1:a", "white"), w("w6", "r1:b", "g1:anode", "white"), w("w7", "g1:cathode", "uno:GND_T", "black")] },
+  },
 ];

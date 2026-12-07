@@ -1,0 +1,19 @@
+/* Administration: user filters, imports, invitations, activity log and content visibility. */
+.user-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.user-filters .field { margin: 0; min-width: 170px; }
+.user-filters .field:first-child { flex: 1 1 220px; }
+.import-list { font-family: var(--ds-mono); font-size: 13px; min-height: 140px; }
+.import-results { display: grid; gap: 10px; margin-top: 14px; }
+.import-results table { min-width: 0; font-size: 13px; }
+.import-link { font-size: 11.5px; word-break: break-all; }
+.invite-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; font-size: 13px; }
+.invite-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid var(--ds-line); padding-bottom: 6px; }
+.audit-list { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 6px; }
+.audit-list li { line-height: 1.5; }
+.btn-danger { background: #b3261e; border-color: #b3261e; color: #fff; }
+.btn-danger:hover { background: #8c1d18; }
+.content-group ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; }
+.content-group li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--ds-line); }
+.content-group li.is-hidden > span { opacity: .55; }
+.pager { align-items: center; }
+.row-warn { background: hsl(40 45% 16%); }

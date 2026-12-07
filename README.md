@@ -108,8 +108,23 @@ See `prisma/schema.prisma` for the complete implementation.
 
 ## Local setup
 
+Works on Windows, macOS and Linux. You need **Node.js 22 or newer** (see `.nvmrc`) and PostgreSQL 16, either installed locally or via `docker compose up -d`. CI runs typecheck, lint and unit tests on all three operating systems.
+
+Copy the environment file:
+
 ```bash
+# macOS / Linux
 cp .env.example .env
+```
+
+```powershell
+# Windows (PowerShell)
+Copy-Item .env.example .env
+```
+
+Then, on any OS:
+
+```bash
 npm ci
 npm run db:generate
 npm run db:deploy
@@ -118,6 +133,16 @@ npm run dev
 ```
 
 The seed script creates only synthetic records prefixed/labeled as **DEMO**.
+
+The learner-facing app runs in any modern browser (Chrome, Edge, Firefox, Safari) on Windows, macOS, Linux, ChromeOS, Android and iOS, and can be installed as a PWA. The **Live hardware monitor** uses Web Serial, which only Chromium browsers (Chrome, Edge) on desktop and ChromeOS support. Other browsers show the simulator and offline lessons instead.
+
+## Virtual equipment lab
+
+`/tools` gives every learner browser access to equipment they may not have: a sensor test bench (12 sensors), a DC electronic load, a thermal camera, PCB design & prototyping (exports real Gerber and drill files), CAD & 3D printing (exports STL and Marlin G-code), and a PLC training rig with an HMI. Each instrument runs on a tested physics/logic model and includes self-checking training tasks. See `docs/VIRTUAL_EQUIPMENT.md`.
+
+## Education levels and prerequisites
+
+Courses and lessons carry an `EducationLevel` (Primary → Secondary → TVET → University years 1–2 → University years 3–4 → Master's/PhD) and lessons can require other lessons. Prerequisites guide learners; they never lock them out. Cycles are rejected when an admin adds a link. The public roadmap stages use the same graph (`src/lib/learn/prerequisites.ts`). See `docs/ROADMAP_ALL_LEVELS.md` for the plan to cover every level.
 
 
 ## Learning engineering v0.2

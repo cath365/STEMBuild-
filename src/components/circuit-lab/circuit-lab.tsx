@@ -6,11 +6,31 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LED_HEX, createState, isDynamic, si, step, terminals, type ElementReading, type LedColour, type SimElement, type SimKind, type StepResult } from "@/lib/circuit-sim/engine";
 import { SIM_EXAMPLES } from "@/lib/circuit-sim/examples";
 import { useStoredValue } from "@/lib/use-stored-value";
+import { decodeBuild, encodeBuild, MAX_SHARE_CHARS } from "@/lib/studio/share";
 import { GroundSymbol, PartSymbol } from "@/components/circuit-lab/symbols";
 
 const G = 20, W = 960, H = 580;
 const STORAGE_KEY = "stembuild-circuit-sim-v1";
 const DEFAULT_EXAMPLE = "led-resistor";
+const SHARE_PREFIX = "#circuit=";
+const TRACE_POINTS = 240;
+type TracePoint = { v: number; i: number };
+
+/** A small oscilloscope for the selected part: voltage (blue) and current (orange) over recent frames. */
+function Scope({ points }: { points: TracePoint[] }) {
+  if (points.length < 2) return <p className="small muted">The graph fills as the circuit runs.</p>;
+  const vMax = Math.max(1e-9, ...points.map((p) => Math.abs(p.v))), iMax = Math.max(1e-12, ...points.map((p) => Math.abs(p.i)));
+  const line = (pick: (p: TracePoint) => number, max: number) => points.map((p, k) => `${((k / (TRACE_POINTS - 1)) * 220).toFixed(1)},${(45 - (pick(p) / max) * 40).toFixed(1)}`).join(" ");
+  return <figure className="cl-scope">
+    <svg viewBox="0 0 220 90" role="img" aria-label="Voltage and current over time">
+      <rect width={220} height={90} rx={4} fill="#0d1b2a" />
+      <line x1={0} x2={220} y1={45} y2={45} stroke="#2c3e55" />
+      <polyline points={line((p) => p.v, vMax)} fill="none" stroke="#58a6ff" strokeWidth={1.6} />
+      <polyline points={line((p) => p.i, iMax)} fill="none" stroke="#ffa657" strokeWidth={1.6} />
+    </svg>
+    <figcaption className="small"><span style={{ color: "#1a73e8" }}>■</span> voltage (±{si(vMax, "V")}) · <span style={{ color: "#e37400" }}>■</span> current (±{si(iMax, "A")})</figcaption>
+  </figure>;
+}
 
 const PALETTE: { kind: SimKind; label: string; hint: string }[] = [
   { kind: "wire", label: "Wire", hint: "Connects two points with no resistance." },
@@ -29,6 +49,15 @@ const PALETTE: { kind: SimKind; label: string; hint: string }[] = [
   { kind: "voltmeter", label: "Voltmeter", hint: "Reads the voltage between its ends." },
   { kind: "ammeter", label: "Ammeter", hint: "Reads the current flowing through it." },
   { kind: "ground", label: "Ground", hint: "The 0 V reference point." },
+  { kind: "potentiometer", label: "Potentiometer", hint: "A resistor with a sliding middle contact (the arrow). Turn it while the circuit runs." },
+  { kind: "ldr", label: "LDR (light sensor)", hint: "Its resistance falls as the light gets brighter." },
+  { kind: "thermistor", label: "Thermistor", hint: "NTC: its resistance falls as it gets hotter (10 kΩ at 25 °C)." },
+  { kind: "fuse", label: "Fuse", hint: "Melts and opens the circuit if the current goes over its rating." },
+  { kind: "inductor", label: "Inductor (coil)", hint: "Resists changes in current; stores energy in a magnetic field." },
+  { kind: "zener", label: "Zener diode", hint: "Conducts backwards at a fixed voltage, which makes a simple voltage regulator." },
+  { kind: "relay", label: "Relay", hint: "Current through the coil pulls the contacts (drawn beside it) closed. Pulls in above 30 mA." },
+  { kind: "timer555", label: "555 timer (flasher)", hint: "Astable: the output (side pin) switches on and off. + and 0 V pins need 4.5–15 V." },
+  { kind: "opamp", label: "Op-amp", hint: "Output = huge gain × (+in − −in), limited to ±12 V. −in is at the start, +in beside it." },
 ];
 const NAME = Object.fromEntries(PALETTE.map((p) => [p.kind, p.label])) as Record<SimKind, string>;
 const RESISTORS = [10, 47, 100, 220, 330, 470, 1000, 2200, 4700, 10000, 47000, 100000, 1000000];
@@ -57,6 +86,13 @@ function defaults(kind: SimKind): Partial<SimElement> {
     case "led": return { colour: "red" };
     case "npn": return { value: 100 };
     case "switch": return { closed: false };
+    case "potentiometer": return { value: 10000, position: 0.5 };
+    case "ldr": return { light: 0.5 };
+    case "thermistor": return { celsius: 25 };
+    case "fuse": return { value: 1 };
+    case "inductor": return { value: 0.1 };
+    case "zener": return { value: 5.1 };
+    case "timer555": return { r1: 10000, r2: 47000, value: 10e-6 };
     default: return {};
   }
 }
@@ -96,7 +132,10 @@ export function CircuitLab() {
   const [pressed, setPressed] = useState<Set<string>>(new Set());
   const [past, setPast] = useState<SimElement[][]>([]);
   // What the last frame computed: drawn from state, never read from refs during render.
-  const [view, setView] = useState<{ result: StepResult | null; phase: Record<string, number>; spin: Record<string, number> }>({ result: null, phase: {}, spin: {} });
+  const [view, setView] = useState<{ result: StepResult | null; phase: Record<string, number>; spin: Record<string, number>; trace: TracePoint[] }>({ result: null, phase: {}, spin: {}, trace: [] });
+  const [shareNote, setShareNote] = useState("");
+  const selectedRef = useRef<string | null>(null);
+  const trace = useRef<{ id: string | null; points: TracePoint[] }>({ id: null, points: [] });
   const svgRef = useRef<SVGSVGElement>(null);
   const sim = useRef(createState());
   const result = useRef<StepResult | null>(null);
@@ -106,6 +145,7 @@ export function CircuitLab() {
   const live = useRef({ elements, pressed, speed: 1 });
   const example = SIM_EXAMPLES.find((e) => e.id === doc.example);
   useEffect(() => { live.current = { elements, pressed, speed: 10 ** speedExp }; }, [elements, pressed, speedExp]);
+  useEffect(() => { selectedRef.current = selected; }, [selected]);
 
   function save(next: SimElement[], exampleId = doc.example) {
     setPast((p) => [...p, doc.elements].slice(-40));
@@ -123,8 +163,20 @@ export function CircuitLab() {
     setRunning(true);
   }
 
-  function publish() { setView({ result: result.current, phase: Object.fromEntries(phase.current), spin: Object.fromEntries(spin.current) }); }
+  function publish() { setView({ result: result.current, phase: Object.fromEntries(phase.current), spin: Object.fromEntries(spin.current), trace: [...trace.current.points] }); }
   function reset() { sim.current = createState(); phase.current.clear(); result.current = step(live.current.elements, sim.current, 0, live.current.pressed); publish(); }
+
+  // Opening a shared link: offer to load the circuit it carries, then tidy the address bar.
+  useEffect(() => {
+    if (!window.location.hash.startsWith(SHARE_PREFIX)) return;
+    const encoded = window.location.hash.slice(SHARE_PREFIX.length);
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    void decodeBuild(encoded).then((data) => {
+      const shared = data ? parseDoc(JSON.stringify(data)) : null;
+      if (!shared) { window.alert("That circuit link is damaged or incomplete."); return; }
+      if (window.confirm(`Open the shared circuit (${shared.elements.length} parts)? It replaces the circuit on your bench.`)) setRaw(JSON.stringify({ version: 1, elements: shared.elements } satisfies Doc));
+    });
+  }, [setRaw]);
 
   // Simulation and animation loop.
   useEffect(() => {
@@ -143,10 +195,13 @@ export function CircuitLab() {
           phase.current.set(el.id, ((phase.current.get(el.id) ?? 0) + dotSpeed(r.current) * realDt) % 16);
           if (el.kind === "motor") spin.current.set(el.id, ((spin.current.get(el.id) ?? 0) + (r.level ?? 0) * 900 * realDt) % 360);
         }
+        const sel = selectedRef.current, reading = sel ? result.current?.readings.get(sel) : undefined;
+        if (trace.current.id !== sel) trace.current = { id: sel, points: [] };
+        if (reading) { trace.current.points.push({ v: reading.voltage, i: reading.current }); if (trace.current.points.length > TRACE_POINTS) trace.current.points.shift(); }
       } else if (!result.current) {
         result.current = step(els, sim.current, 0, held);
       }
-      setView({ result: result.current, phase: Object.fromEntries(phase.current), spin: Object.fromEntries(spin.current) });
+      setView({ result: result.current, phase: Object.fromEntries(phase.current), spin: Object.fromEntries(spin.current), trace: [...trace.current.points] });
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
@@ -247,6 +302,12 @@ export function CircuitLab() {
         <button type="button" className="btn" onClick={reset} title="Discharge capacitors and replace burnt LEDs">Reset</button>
         <button type="button" className="btn" disabled={!past.length} onClick={() => { const prev = past.at(-1)!; setPast(past.slice(0, -1)); setRaw(JSON.stringify({ version: 1, example: doc.example, elements: prev })); }}>Undo</button>
         <button type="button" className="btn" onClick={() => { save([], undefined); setSelected(null); reset(); }}>Clear</button>
+        <button type="button" className="btn" onClick={async () => {
+          const encoded = await encodeBuild({ version: 1, elements: doc.elements });
+          if (encoded.length > MAX_SHARE_CHARS) { setShareNote("This circuit is too large for a link."); return; }
+          const url = `${window.location.origin}${window.location.pathname}${SHARE_PREFIX}${encoded}`;
+          try { await navigator.clipboard.writeText(url); setShareNote("Link copied. Anyone who opens it gets a copy of this circuit."); } catch { window.prompt("Copy this link to share your circuit:", url); }
+        }}>Share link</button>
         <label className="cl-speed">Speed <input type="range" min={-2} max={0} step={0.1} value={speedExp} onChange={(e) => setSpeedExp(Number(e.target.value))} aria-label="Simulation speed" /><span>{(10 ** speedExp).toFixed(speedExp < -1 ? 2 : 1)}×</span></label>
       </div>
     </div>
@@ -274,7 +335,7 @@ export function CircuitLab() {
               const rd = r?.readings.get(el.id);
               const isSel = el.id === selected, isDraft = el === draft;
               const label = reading(el, rd);
-              const value = el.kind === "resistor" ? si(el.value ?? 1000, "Ω") : el.kind === "battery" ? `${el.value ?? 9} V` : el.kind === "capacitor" ? si(el.value ?? 1e-4, "F") : el.kind === "ac" ? `${el.value ?? 6} V ${el.freq ?? 50} Hz` : "";
+              const value = el.kind === "resistor" || el.kind === "potentiometer" ? si(el.value ?? (el.kind === "resistor" ? 1000 : 10000), "Ω") : el.kind === "battery" ? `${el.value ?? 9} V` : el.kind === "capacitor" ? si(el.value ?? 1e-4, "F") : el.kind === "ac" ? `${el.value ?? 6} V ${el.freq ?? 50} Hz` : el.kind === "inductor" ? si(el.value ?? 0.1, "H") : el.kind === "zener" ? `${el.value ?? 5.1} V` : el.kind === "fuse" ? `${el.value ?? 1} A` : el.kind === "ldr" ? `${Math.round((el.light ?? 0.5) * 100)}% light` : el.kind === "thermistor" ? `${el.celsius ?? 25} °C` : el.kind === "timer555" ? `${(rd?.aux ?? 0).toFixed(2)} Hz` : "";
               const nx = len ? -(y2 - y1) / len : 0, ny = len ? (x2 - x1) / len : -1;
               const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
               const dots = rd && !isDraft && Math.abs(rd.current) > 1e-6 && el.kind !== "voltmeter" && el.kind !== "ground" ? (() => {
@@ -308,6 +369,7 @@ export function CircuitLab() {
           </svg>
         </div>
 
+        {shareNote ? <p className="small cl-share-note" role="status">{shareNote}</p> : null}
         {r?.warnings.length ? <ul className="cl-warnings" role="alert">{r.warnings.map((w) => <li key={w}>{w}</li>)}</ul> : null}
         {example ? <div className="cl-try"><strong>{example.title}.</strong> {example.summary} <em>Try this:</em> {example.tryThis}</div> : null}
       </div>
@@ -323,6 +385,7 @@ export function CircuitLab() {
             {sel.kind === "led" ? <div><dt>State</dt><dd>{selReading?.burnt ? "Burnt out" : selReading?.state === "on" ? `On, ${Math.round((selReading.level ?? 0) * 100)}% bright` : "Off"}</dd></div> : null}
             {sel.kind === "capacitor" ? <div><dt>Charge</dt><dd>{si(Math.abs((selReading?.voltage ?? 0) * (sel.value ?? 1e-4)), "C")}</dd></div> : null}
           </dl>
+          {sel.kind !== "ground" && sel.kind !== "wire" ? <Scope points={view.trace} /> : null}
           {sel.kind === "battery" || sel.kind === "ac" ? <label className="cl-field">{sel.kind === "ac" ? "Peak voltage" : "Voltage"} <input className="input" type="number" min={0.5} max={48} step={0.5} value={sel.value ?? 9} onChange={(e) => update(sel.id, { value: Math.max(0.5, Math.min(48, Number(e.target.value) || 0.5)) })} /></label> : null}
           {sel.kind === "ac" ? <label className="cl-field">Frequency (Hz) <input className="input" type="number" min={1} max={1000} value={sel.freq ?? 50} onChange={(e) => update(sel.id, { freq: Math.max(1, Math.min(1000, Number(e.target.value) || 1)) })} /></label> : null}
           {sel.kind === "resistor" ? <label className="cl-field">Resistance
@@ -333,6 +396,21 @@ export function CircuitLab() {
             <select className="select" value={sel.colour ?? "red"} onChange={(e) => update(sel.id, { colour: e.target.value as LedColour })}>{(Object.keys(LED_HEX) as LedColour[]).map((c) => <option key={c} value={c}>{c}</option>)}</select></label> : null}
           {sel.kind === "npn" ? <label className="cl-field">Gain β <input className="input" type="number" min={10} max={500} value={sel.value ?? 100} onChange={(e) => update(sel.id, { value: Math.max(10, Math.min(500, Number(e.target.value) || 100)) })} /></label> : null}
           {sel.kind === "switch" ? <button type="button" className="btn" onClick={() => update(sel.id, { closed: !sel.closed })}>{sel.closed ? "Open the switch" : "Close the switch"}</button> : null}
+          {sel.kind === "potentiometer" ? <><label className="cl-field">Knob position <input type="range" min={0} max={1} step={0.01} value={sel.position ?? 0.5} onChange={(e) => update(sel.id, { position: Number(e.target.value) })} /><span className="small muted">{Math.round((sel.position ?? 0.5) * 100)}% · wiper at {si(selReading?.aux ?? 0, "V")}</span></label>
+            <label className="cl-field">Total resistance <select className="select" value={sel.value ?? 10000} onChange={(e) => update(sel.id, { value: Number(e.target.value) })}>{[1000, 4700, 10000, 47000, 100000].map((o) => <option key={o} value={o}>{si(o, "Ω")}</option>)}</select></label></> : null}
+          {sel.kind === "ldr" ? <label className="cl-field">Light level <input type="range" min={0} max={1} step={0.01} value={sel.light ?? 0.5} onChange={(e) => update(sel.id, { light: Number(e.target.value) })} /><span className="small muted">{Math.round((sel.light ?? 0.5) * 100)}% · resistance {si(selReading?.aux ?? 0, "Ω")}</span></label> : null}
+          {sel.kind === "thermistor" ? <label className="cl-field">Temperature <input type="range" min={-10} max={80} step={1} value={sel.celsius ?? 25} onChange={(e) => update(sel.id, { celsius: Number(e.target.value) })} /><span className="small muted">{sel.celsius ?? 25} °C · resistance {si(selReading?.aux ?? 0, "Ω")}</span></label> : null}
+          {sel.kind === "fuse" ? <label className="cl-field">Rating <select className="select" value={sel.value ?? 1} onChange={(e) => update(sel.id, { value: Number(e.target.value) })}>{[0.1, 0.25, 0.5, 1, 2, 5].map((o) => <option key={o} value={o}>{o} A</option>)}</select></label> : null}
+          {sel.kind === "inductor" ? <label className="cl-field">Inductance <select className="select" value={sel.value ?? 0.1} onChange={(e) => update(sel.id, { value: Number(e.target.value) })}>{[0.01, 0.1, 0.5, 1].map((o) => <option key={o} value={o}>{si(o, "H")}</option>)}</select></label> : null}
+          {sel.kind === "zener" ? <label className="cl-field">Zener voltage <select className="select" value={sel.value ?? 5.1} onChange={(e) => update(sel.id, { value: Number(e.target.value) })}>{[3.3, 5.1, 6.2, 9.1, 12].map((o) => <option key={o} value={o}>{o} V</option>)}</select><span className="small muted">{selReading?.state === "breakdown" ? "Regulating (reverse breakdown)" : selReading?.state === "forward" ? "Conducting forwards" : "Not conducting"}</span></label> : null}
+          {sel.kind === "relay" ? <p className="small">Contacts <strong>{selReading?.state === "on" ? "closed" : "open"}</strong> · contact current {si(selReading?.aux ?? 0, "A")}</p> : null}
+          {sel.kind === "opamp" ? <p className="small">Output {si(selReading?.aux ?? 0, "V")} · {selReading?.state === "linear" ? "linear (amplifying)" : `saturated ${selReading?.state === "high" ? "high" : "low"}`}</p> : null}
+          {sel.kind === "timer555" ? <>
+            <p className="small">Output {selReading?.state === "high" ? "HIGH" : "LOW"} · {(selReading?.aux ?? 0).toFixed(2)} Hz</p>
+            <label className="cl-field">R1 <select className="select" value={sel.r1 ?? 10000} onChange={(e) => update(sel.id, { r1: Number(e.target.value) })}>{[1000, 4700, 10000, 47000, 100000].map((o) => <option key={o} value={o}>{si(o, "Ω")}</option>)}</select></label>
+            <label className="cl-field">R2 <select className="select" value={sel.r2 ?? 47000} onChange={(e) => update(sel.id, { r2: Number(e.target.value) })}>{[1000, 4700, 10000, 47000, 100000].map((o) => <option key={o} value={o}>{si(o, "Ω")}</option>)}</select></label>
+            <label className="cl-field">Timing capacitor <select className="select" value={sel.value ?? 10e-6} onChange={(e) => update(sel.id, { value: Number(e.target.value) })}>{CAPACITORS.map((o) => <option key={o} value={o}>{si(o, "F")}</option>)}</select></label>
+          </> : null}
           <div className="cl-inspector-actions">
             {sel.kind !== "ground" ? <button type="button" className="btn" onClick={() => update(sel.id, { x1: sel.x2, y1: sel.y2, x2: sel.x1, y2: sel.y1 })}>Flip direction</button> : null}
             <button type="button" className="btn" onClick={() => remove(sel.id)}>Delete</button>

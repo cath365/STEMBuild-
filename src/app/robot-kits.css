@@ -7,14 +7,14 @@
 .rk-choice small { font-size: 12px; color: var(--ds-accent); font-weight: 600; }
 .rk-choice em { font-style: normal; font-size: 12.5px; color: var(--ds-text-2); line-height: 1.4; }
 .rk-choice:hover { border-color: var(--ds-accent); }
-.rk-choice[aria-checked="true"] { border-color: var(--ds-accent); background: var(--brand-blue-soft, #eaf2ff); box-shadow: inset 0 0 0 1px var(--ds-accent); }
+.rk-choice[aria-checked="true"] { border-color: var(--ds-accent); background: var(--brand-blue-soft, hsl(217 45% 16%)); box-shadow: inset 0 0 0 1px var(--ds-accent); }
 
 .rk-workshop { display: grid; gap: 14px; }
 .rk-workshop > h2, .rk-workshop > p { margin: 0; }
 .rk-progress { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .rk-progress li { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--ds-line-strong); background: var(--ds-surface); font-size: 14px; }
-.rk-progress li[data-done="true"] { border-color: #188038; background: #e9f6ee; }
-.rk-message { margin: 0; padding: 10px 14px; border-left: 3px solid var(--ds-accent); border-radius: 0 var(--ds-radius) var(--ds-radius) 0; background: #f2f8ff; }
+.rk-progress li[data-done="true"] { border-color: #188038; background: hsl(143 42% 16%); }
+.rk-message { margin: 0; padding: 10px 14px; border-left: 3px solid var(--ds-accent); border-radius: 0 var(--ds-radius) var(--ds-radius) 0; background: hsl(212 45% 16%); }
 .rk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; align-items: start; }
 .rk-build, .rk-wire, .rk-arena-card, .rk-code { display: grid; gap: 10px; }
 .rk-build h3, .rk-wire h3, .rk-arena-card h3, .rk-code h3 { margin: 0; }
@@ -37,7 +37,7 @@
 .rk-pins > div > div { display: flex; flex-wrap: wrap; gap: 5px; }
 .rk-pin { min-width: 44px; padding: 5px 8px; border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius); background: var(--ds-surface); color: var(--ds-text); font: 12.5px var(--ds-mono); cursor: pointer; }
 .rk-pin:hover { border-color: var(--ds-accent); }
-.rk-pin.next { border-color: var(--brand-orange, #f29200); background: #fff4e0; box-shadow: 0 0 0 2px rgba(242, 146, 0, .3); font-weight: 700; }
+.rk-pin.next { border-color: var(--brand-orange, #f29200); background: hsl(39 45% 16%); box-shadow: 0 0 0 2px rgba(242, 146, 0, .3); font-weight: 700; }
 .rk-pin.pending { border-color: var(--ds-accent); background: var(--ds-accent); color: #fff; }
 .rk-wire-list ol { margin: 8px 0 0; padding-left: 20px; font-size: 13px; line-height: 1.6; }
 .rk-reset { justify-self: start; }
@@ -54,3 +54,111 @@
 .rk-pad { display: grid; grid-template-columns: repeat(3, 64px); gap: 6px; justify-content: start; }
 .rk-pad .btn { padding: 6px 0; }
 @media (max-width: 760px) { .rk-arena-layout { grid-template-columns: 1fr; } }
+
+/* CAD workspace: robot template test. */
+.cad-robot-test { display: grid; gap: 10px; }
+.cad-robot-ok { color: hsl(138 69% 72%); font-weight: 600; }
+.cad-robot-arena-wrap { display: grid; grid-template-columns: 1fr; gap: 12px; }   /* the test card sits in a narrow column */
+.cad-robot-arena { width: 100%; height: auto; max-width: 480px; border-radius: var(--ds-radius-lg); }
+.cad-robot-readout { display: grid; gap: 6px; }
+.cad-robot-readout p { margin: 0; }
+
+/* Robotic arm: side and top views, and the joystick buttons. */
+.rk-arm-views { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; align-items: start; outline: none; }
+.rk-arm-views:focus-visible { box-shadow: 0 0 0 2px var(--ds-accent); border-radius: var(--ds-radius-lg); }
+.rk-sticks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.rk-sticks .btn { padding: 6px 8px; font-size: 13px; touch-action: none; user-select: none; }
+
+/* Full-screen workspace: the Robot Builder scrolls inside it, so the longer robots are never cut
+   off, and the robot picker shrinks to one row of compact cards. */
+.lab-focus #lab-panel-robot:not([hidden]) { overflow-y: auto; overscroll-behavior: contain; }
+.lab-focus .robot-garage { gap: 10px; }
+.lab-focus .rk-choices { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(160px, 1fr); overflow-x: auto; padding-bottom: 4px; }
+.lab-focus .rk-choice { grid-template-columns: 36px 1fr; gap: 8px; padding: 6px 8px; }
+.lab-focus .rk-choice img { width: 36px; height: 28px; }
+.lab-focus .rk-choice strong { font-size: 13px; line-height: 1.3; }
+.lab-focus .rk-choice em { display: none; }
+/* The kits keep their title, summary and step messages (the obstacle robot's compact layout hides them). */
+.lab-focus .robot-lab.rk-workshop { display: grid; flex: none; }
+.lab-focus .robot-lab.rk-workshop > .eyebrow, .lab-focus .robot-lab.rk-workshop > h2, .lab-focus .robot-lab.rk-workshop > p { display: block; }
+
+/* ---------- 3D assembly bench ---------- */
+.rk-bench-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
+.rk-side { display: grid; gap: 12px; }
+.rk-grid-cols { display: contents; }
+@media (max-width: 1100px) { .rk-bench-grid { grid-template-columns: 1fr; } }
+.rbench { display: grid; border: 1px solid var(--ide-border, #30363d); border-radius: 6px; overflow: hidden; background: #1b1d21; }
+.rbench-stage { position: relative; height: clamp(380px, 62vh, 640px); touch-action: none; }
+.rbench-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+.rbench-loading { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #9aa4b2; font-size: 13px; }
+.rbench-tip { position: absolute; pointer-events: none; padding: 4px 8px; border-radius: 4px; background: rgba(13, 17, 23, .92); border: 1px solid #30363d; color: #e6edf3; font: 600 12px/1.3 ui-sans-serif, system-ui, sans-serif; white-space: nowrap; z-index: 2; }
+.rbench-bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 8px 10px; border-top: 1px solid var(--ide-border, #30363d); background: #161b22; color: #c9d1d9; font-size: 13px; }
+.rbench-step { min-width: 0; flex: 1 1 320px; line-height: 1.45; }
+.rbench-step b { color: #e6edf3; }
+.rbench-count, .rk-count { font-variant-numeric: tabular-nums; color: #8b949e; font-weight: 600; font-size: 12px; margin-left: 4px; }
+.rbench-views { display: inline-flex; border: 1px solid #30363d; border-radius: 4px; overflow: hidden; }
+.rbench-views button { font: inherit; font-size: 12px; padding: 5px 10px; border: 0; border-right: 1px solid #30363d; background: #21262d; color: #c9d1d9; cursor: pointer; }
+.rbench-views button:last-child { border-right: 0; }
+.rbench-views button[aria-pressed="true"] { background: #1f6feb; color: #fff; }
+.rbench-views button:focus-visible { outline: 2px solid #58a6ff; outline-offset: -2px; }
+.rk-bench-grid .rk-tray { display: grid; grid-template-columns: 1fr; gap: 3px; list-style: none; margin: 0; padding: 0; }
+.rk-bench-grid .rk-part, .rk-tray .rk-part { width: 100%; display: flex; gap: 8px; align-items: center; padding: 5px 8px; }
+.rk-step-no { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 50%; border: 1px solid #30363d; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: #8b949e; }
+.rk-part.next .rk-step-no { border-color: #1f6feb; background: #1f6feb; color: #fff; }
+.rk-part.placed .rk-step-no { border-color: #238636; background: #238636; color: #fff; }
+.rk-part.next { border-color: #1f6feb; box-shadow: none; background: rgba(31, 111, 235, .12); }
+.rk-pin-list summary { cursor: pointer; font-size: 13px; color: #8b949e; }
+
+.rbench-tag { position: absolute; transform: translate(-50%, -100%); pointer-events: none; padding: 2px 7px; border-radius: 3px; background: rgba(13, 17, 23, .78); border: 1px solid rgba(240, 246, 252, .14); color: #c9d1d9; font: 600 11px/1.4 ui-sans-serif, system-ui, sans-serif; white-space: nowrap; z-index: 1; }
+.rbench-tag.next { border-color: #1f6feb; color: #fff; background: rgba(31, 111, 235, .85); }
+.rbench-tag.on { border-color: #ffd23f; color: #0d1117; background: #ffd23f; }
+
+.rk-bench-col { display: grid; gap: 8px; min-width: 0; }
+.bg-guide { display: grid; gap: 6px; }
+.bg-guide h4 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
+.bg-kicker, .bg-sub { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8b949e; }
+.bg-sub { margin-top: 6px; }
+.bg-needs, .bg-bom, .bg-fixings ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.bg-needs li, .bg-fixings li { padding: 6px 8px; border: 1px solid #30363d; border-radius: 4px; background: #161b22; }
+.bg-needs b, .bg-fixings b { display: inline-block; min-width: 26px; color: #58a6ff; font-variant-numeric: tabular-nums; }
+.bg-bom li label { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border: 1px solid #30363d; border-radius: 4px; background: #161b22; cursor: pointer; line-height: 1.4; }
+.bg-bom li:hover label { border-color: #ffd23f; }
+.bg-bom input { margin-top: 2px; accent-color: #238636; }
+.bg-fixings summary { cursor: pointer; font-size: 13px; color: #c9d1d9; margin: 4px 0; }
+.bg-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.bg-strip { display: flex; gap: 4px; list-style: none; margin: 0; padding: 2px; overflow-x: auto; scrollbar-width: thin; }
+.bg-strip li { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px 5px 6px; border: 1px solid #30363d; border-radius: 4px; background: #161b22; color: #8b949e; font-size: 12px; white-space: nowrap; }
+.bg-strip li.now { border-color: #1f6feb; color: #e6edf3; background: rgba(31, 111, 235, .14); }
+.bg-strip li.now .rk-step-no { border-color: #1f6feb; background: #1f6feb; color: #fff; }
+.bg-strip li.done { color: #c9d1d9; }
+.bg-strip li.done .rk-step-no { border-color: #238636; background: #238636; color: #fff; }
+
+.robot-builder .rbench, .robot-builder .bg-strip, .robot-builder .rb-guide { margin-bottom: 8px; }
+.robot-builder .rb-guide { padding: 12px; }
+/* In the full-screen workspace the bench fills the space it is given. */
+.lab-focus .rb-stage { overflow: auto; }
+.lab-focus .rbench { flex: 1 0 auto; }
+.lab-focus .rbench-stage { height: clamp(260px, 52vh, 560px); }
+.rbench-loading .btn { margin-top: 10px; }
+
+.bg-jump { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.bg-jump:hover span:last-child { text-decoration: underline; }
+/* Touch screens: a taller bench and bigger controls. */
+@media (pointer: coarse) { .rbench-views button { padding: 9px 13px; font-size: 13px; } .bg-strip li { padding: 8px 12px 8px 8px; } }
+@media (max-width: 600px) { .rbench-stage { height: 62vh; min-height: 340px; } .rbench-bar { padding: 8px; } .rbench-step { flex-basis: 100%; } }
+
+.rk-real { display: grid; gap: 4px; margin: 8px 0; }
+.rk-real-toggle { display: inline-flex; width: fit-content; border: 1px solid #30363d; border-radius: 4px; overflow: hidden; }
+.rk-real-toggle button { font: inherit; font-size: 12.5px; padding: 6px 12px; border: 0; border-right: 1px solid #30363d; background: #21262d; color: #c9d1d9; cursor: pointer; }
+.rk-real-toggle button:last-child { border-right: 0; }
+.rk-real-toggle button[aria-pressed="true"] { background: #1f6feb; color: #fff; }
+.rk-real-toggle button:disabled { opacity: .6; cursor: default; }
+.rk-real-msg { margin: 0; color: #8b949e; }
+.rk-real-msg.error { color: #f85149; }
+.rk-real-tag { margin-left: 8px; padding: 1px 6px; border-radius: 3px; background: rgba(31, 111, 235, .2); color: #58a6ff; font-size: 11px; font-weight: 600; vertical-align: middle; }
+
+.rk-journey { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: sticky; top: 0; z-index: 3; padding: 8px 0; background: var(--bg, #1b1d21); }
+.rk-journey .rk-progress { flex: 1; margin: 0; }
+.rk-journey .rk-progress li { padding: 0; }
+.rk-journey .rk-progress button { font: inherit; color: inherit; background: none; border: 0; padding: 6px 12px; cursor: pointer; }
+.rk-journey .rk-progress li[aria-current="step"] { border-color: #1f6feb; box-shadow: inset 0 -2px 0 #1f6feb; }

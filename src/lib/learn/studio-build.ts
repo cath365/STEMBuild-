@@ -38,5 +38,12 @@ export function studioDocFor(guide: ComponentGuide): StudioDoc | null {
       wires.push({ id: `w${wires.length + 1}`, a: `uno:${unoPin}`, b: `${main.id}:${studioPin}`, colour });
     }
   }
+  const pull = guide.studio.pullDown;
+  if (pull) {
+    const resistor: PlacedPart = { id: `r${parts.length}`, type: "resistor", x: 480, y: 210 + (parts.length - 1) * 50, props: { ohms: pull.ohms } };
+    parts.push(resistor);
+    wires.push({ id: `w${wires.length + 1}`, a: `${main.id}:${pull.pin}`, b: `${resistor.id}:a`, colour: SIGNAL_COLOURS[signals++ % SIGNAL_COLOURS.length] });
+    wires.push({ id: `w${wires.length + 1}`, a: `${resistor.id}:b`, b: `uno:${GROUNDS[grounds++ % GROUNDS.length]}`, colour: "black" });
+  }
   return { version: 1, parts, wires, code };
 }

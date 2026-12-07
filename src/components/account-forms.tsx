@@ -57,7 +57,7 @@ export function CreateUserForm({ action, schools }: { action: Action; schools: {
       <div className="field"><label htmlFor="new-name">Name</label><input id="new-name" className="input" name="displayName" required maxLength={80} /></div>
       <div className="field"><label htmlFor="new-email">Email</label><input id="new-email" className="input" type="email" name="email" required /></div>
       <div className="field"><label htmlFor="new-role">Role</label><select id="new-role" className="select" name="role" defaultValue="STUDENT"><option value="STUDENT">Student</option><option value="TEACHER">Teacher</option><option value="ADMIN">Administrator</option></select></div>
-      <div className="field"><label htmlFor="new-school">School</label><select id="new-school" className="select" name="schoolId"><option value="">No school</option>{schools.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+      {schools.length ? <div className="field"><label htmlFor="new-school">School</label><select id="new-school" className="select" name="schoolId"><option value="">No school</option>{schools.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div> : null}
     </div>
     <div className="field"><label htmlFor="new-password">Temporary password (12+ characters)</label><input id="new-password" className="input" type="password" name="password" minLength={12} required autoComplete="new-password" /></div>
     {state.error ? <div className="error" role="alert">{state.error}</div> : null}

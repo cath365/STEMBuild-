@@ -3,8 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "next dev",
+    "dev:local": "node scripts/dev-local.mjs",
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint .",
@@ -27,19 +31,24 @@
     "@vercel/blob": "2.8.0",
     "ai": "7.0.123",
     "avr8js": "0.21.1",
+    "manifold-3d": "3.5.5",
     "next": "16.3.8",
     "pg": "8.16.3",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",
     "@electric-sql/pglite-socket": "^0.2.11",
     "@playwright/test": "^1.63.0",
+    "@tracespace/parser": "5.0.0-next.0",
+    "@tracespace/plotter": "5.0.0-alpha.0",
     "@types/node": "^22.15.0",
     "@types/pg": "^8.15.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/three": "0.187.0",
     "eslint": "^9.0.0",
     "eslint-config-next": "16.3.8",
     "prisma": "7.10.0",

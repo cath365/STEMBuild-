@@ -265,7 +265,7 @@ async function main() {
     hashPassword(process.env.DEMO_STUDENT_PASSWORD ?? "ChangeMe-Student-2026!"),
   ]);
 
-  const admin = await db.user.create({ data: { email: "demo.admin@stembuild.local", displayName: "DEMO Administrator", passwordHash: adminPassword, role: "ADMIN", schoolId: school.id, isDemo: true } });
+  const admin = await db.user.create({ data: { email: "demo.admin@stembuild.local", displayName: "DEMO Administrator", passwordHash: adminPassword, role: "ADMIN", schoolId: null, isDemo: true } });   // no school: a whole-site administrator
   const teacher = await db.user.create({ data: { email: "demo.teacher@stembuild.local", displayName: "DEMO Teacher", passwordHash: teacherPassword, role: "TEACHER", schoolId: school.id, isDemo: true } });
   const student = await db.user.create({ data: { email: "demo.student@stembuild.local", displayName: "DEMO Student", passwordHash: studentPassword, role: "STUDENT", schoolId: school.id, isDemo: true } });
   void admin;
@@ -359,10 +359,18 @@ async function main() {
       slug: "demo-beginner-robotics-iot-foundations",
       description: "A synthetic demonstration pathway for the STEMBuild MVP. It is not copied from any employer or school curriculum.",
       difficulty: "BEGINNER",
+      level: "SECONDARY",
       status: "PUBLISHED",
       isDemo: true,
     },
   });
+
+  // Modules 1–3 suit upper-primary learners; the rest assume secondary-school maths and reading.
+  const lessonLevel = (index: number) => (index <= 2 ? "PRIMARY" : "SECONDARY") as "PRIMARY" | "SECONDARY";
+  // Which earlier modules each module builds on (by index). Not a straight line: sensors, buzzers
+  // and buttons all branch from digital I/O, and the robot brings three branches together.
+  const lessonRequires: number[][] = [[], [0], [1], [2], [3], [3], [3], [5], [4], [6, 7, 8]];
+  const SHOWCASE_REQUIRES = [6];
 
   const lessonIds: string[] = [];
   for (let index = 0; index < lessons.length; index++) {
@@ -393,6 +401,7 @@ async function main() {
         expectedOutput: source.output,
         generalTroubleshoot: source.troubleshoot,
         difficulty: "BEGINNER",
+        level: lessonLevel(index),
         estimatedMinutes: index === 9 ? 120 : 45,
         order: 1,
         status: "PUBLISHED",
@@ -519,6 +528,7 @@ async function main() {
       expectedOutput: "Serial output shows plausible temperature and humidity measurements and the indicator LEDs respond to the example threshold logic. If the build does not work, the learner should submit honest troubleshooting evidence rather than claim success.",
       generalTroubleshoot: "Check sensor power and ground first, confirm the data pin and exact sensor pinout, confirm the DHT library/toolchain, wait between sensor reads, and treat NaN/invalid values as a fault to investigate. Change one item at a time and record the result.",
       difficulty: "BEGINNER",
+      level: "SECONDARY",
       estimatedMinutes: 90,
       order: 1,
       status: "PUBLISHED",
@@ -552,6 +562,13 @@ async function main() {
     },
   });
   lessonIds.push(showcaseLesson.id);
+
+  await db.lessonPrerequisite.createMany({
+    data: [
+      ...lessonRequires.flatMap((requires, index) => requires.map((required) => ({ lessonId: lessonIds[index], prerequisiteId: lessonIds[required] }))),
+      ...SHOWCASE_REQUIRES.map((required) => ({ lessonId: showcaseLesson.id, prerequisiteId: lessonIds[required] })),
+    ],
+  });
 
   const showcaseComponents = ["Solderless breadboard", "Jumper wires", "DHT11/DHT22 temperature-humidity sensor", "LED", "330 ohm resistor", "10k ohm resistor", "Piezo buzzer"];
   await db.lessonHardwareVariant.createMany({

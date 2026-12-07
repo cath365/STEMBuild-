@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { HardwareImage } from "@/components/hardware-image";
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/session";
+import { requirePlatformAdmin } from "@/lib/admin-scope";
 import { createHardware, createRoboticsKit, toggleHardwareActive, toggleRoboticsKit } from "@/lib/admin-actions";
 
 export default async function Hardware() {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const [items, schools, kits] = await Promise.all([
     db.hardwarePlatform.findMany({ include: { _count: { select: { variants: true, projects: true } } }, orderBy: { name: "asc" } }),
     db.school.findMany({ orderBy: { name: "asc" } }),

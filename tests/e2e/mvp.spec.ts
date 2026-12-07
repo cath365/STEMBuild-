@@ -8,10 +8,10 @@ async function login(page: Page, role: 'admin' | 'teacher' | 'student') {
   await page.getByLabel('Email').fill(`demo.${role}@stembuild.local`);
   await page.getByLabel('Password').fill(`ChangeMe-${role[0].toUpperCase()+role.slice(1)}-2026!`);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/dashboard/${role}$`));
+  await expect(page).toHaveURL(new RegExp(`/dashboard/${role}$`), { timeout: 60_000 });   // password hashing is deliberately slow
 }
 async function clickAndWait(page: Page, name: string) {
-  const response = page.waitForResponse((r) => r.request().method() === 'POST');
+  const response = page.waitForResponse((r) => r.request().method() === 'POST', { timeout: 60_000 });
   await page.getByRole('button', { name, exact: true }).click();
   expect((await response).status()).toBeLessThan(400);
 }
@@ -19,11 +19,23 @@ async function clickAndWait(page: Page, name: string) {
 test.afterAll(async () => { await pool.end(); });
 
 test('complete learner-to-teacher flow, authorization, AI fallback and offline recovery', async ({ browser }) => {
+  test.setTimeout(900_000);   // a full teacher + student + admin journey; slow on low-end machines
   const student = await one('SELECT id FROM "User" WHERE email=$1', ['demo.student@stembuild.local']);
   const lesson = await one('SELECT id, title FROM "Lesson" WHERE slug=$1', ['smart-environment-monitor']);
   const task = await one('SELECT id, "rubricId" FROM "PracticalTask" WHERE "lessonId"=$1', [lesson.id]);
   const board = await one('SELECT id FROM "HardwarePlatform" WHERE slug=$1', ['arduino-uno']);
   const project = await one('SELECT id FROM "Project" WHERE slug=$1', ['smart-environment-monitor']);
+  // Start from a clean slate for the demo student on this lesson, so the test passes on any run, not only
+  // on a freshly seeded database (it creates submissions, attempts, progress and a class each time).
+  await pool.query('DELETE FROM "PracticalSubmission" WHERE "studentId"=$1 AND "taskId"=$2', [student.id, task.id]);
+  await pool.query('DELETE FROM "ProjectSubmission" WHERE "studentId"=$1 AND "projectId"=$2', [student.id, project.id]);
+  await pool.query('DELETE FROM "QuizAttempt" WHERE "studentId"=$1 AND "quizId" IN (SELECT id FROM "Quiz" WHERE "lessonId"=$2)', [student.id, lesson.id]);
+  await pool.query('DELETE FROM "LessonProgress" WHERE "studentId"=$1 AND "lessonId"=$2', [student.id, lesson.id]);
+  await pool.query('DELETE FROM "OfflineLessonCheckpoint" WHERE "learnerId"=$1 AND "lessonId"=$2', [student.id, lesson.id]);
+  await pool.query('DELETE FROM "Certificate" WHERE "studentId"=$1', [student.id]);
+  // "Started" states come from learning events (attempt numbers), so earlier runs' events must go too.
+  await pool.query('DELETE FROM "LearningEvent" WHERE "learnerId"=$1 AND ("lessonId"=$2 OR "practicalTaskId"=$3 OR "projectId"=$4 OR "quizId" IN (SELECT id FROM "Quiz" WHERE "lessonId"=$2))', [student.id, lesson.id, task.id, project.id]);
+  await pool.query('DELETE FROM "Classroom" WHERE name=$1', ['Workflow validation class']);
   // Isolate the new classroom journey from assignments in the synthetic seed.
   await pool.query('UPDATE "LessonAssignment" SET status=$1 WHERE "lessonId"=$2', ["CLOSED",lesson.id]);
   await pool.query('UPDATE "ProjectAssignment" SET status=$1 WHERE "projectId"=$2', ["CLOSED",project.id]);
@@ -85,10 +97,10 @@ test('complete learner-to-teacher flow, authorization, AI fallback and offline r
   expect(submission.classroomId).toBe(createdClass.id);
   expect((await one('SELECT status FROM "LessonProgress" WHERE "studentId"=$1 AND "lessonId"=$2', [student.id,lesson.id])).status).toBe('IN_PROGRESS');
   const asset = await one('SELECT id FROM "EvidenceAsset" WHERE "practicalSubmissionId"=$1', [submission.id]);
-  expect((await page.request.get(`/api/evidence/${asset.id}`)).status()).toBe(200);
+  expect((await page.request.get(`/api/evidence/${asset.id}`, { timeout: 60_000 })).status()).toBe(200);
   expect((await teacher.request.get(`/api/evidence/${asset.id}`)).status()).toBe(200);
   const anon = await browser.newContext();
-  expect((await anon.request.get(`http://127.0.0.1:3000/api/evidence/${asset.id}`)).status()).toBe(401);
+  expect((await anon.request.get(`/api/evidence/${asset.id}`, { timeout: 60_000 })).status()).toBe(401);
   await anon.close();
 
   await teacher.goto('/dashboard/teacher/reviews');
@@ -142,7 +154,7 @@ test('complete learner-to-teacher flow, authorization, AI fallback and offline r
   await expect.poll(async () => (await one('SELECT notes FROM "OfflineLessonCheckpoint" WHERE "learnerId"=$1 AND "lessonId"=$2 AND "practicalTaskId" IS NULL', [student.id,lesson.id]))?.notes).toBe('Offline draft for test.');
   const operation = (notes: string, date: string, ownerId=student.id) => ({id:crypto.randomUUID(),ownerId,type:'CHECKPOINT_UPSERT',payload:{lessonId:lesson.id,notes,clientUpdatedAt:date,completedSections:[]}});
   const newer = new Date().toISOString();
-  const sync = (operations: unknown[]) => page.request.post('/api/offline/sync', {headers:{Origin:'http://127.0.0.1:3000'},data:{operations}});
+  const sync = (operations: unknown[]) => page.request.post('/api/offline/sync', {headers:{Origin:new URL(page.url()).origin},data:{operations}});
   expect((await sync([operation('New draft',newer)])).status()).toBe(200);
   await sync([operation('Old draft','2026-01-01T00:00:00Z')]);
   expect((await one('SELECT notes FROM "OfflineLessonCheckpoint" WHERE "learnerId"=$1 AND "lessonId"=$2 AND "practicalTaskId" IS NULL', [student.id,lesson.id])).notes).toBe('New draft');

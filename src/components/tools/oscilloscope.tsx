@@ -66,7 +66,7 @@ export function Oscilloscope() {
       </div>
       <div className="scope-screen" onPointerMove={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setHover(((event.clientX - rect.left) / rect.width) * W); }} onPointerLeave={() => setHover(null)}>
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Oscilloscope. CH1 ${formatSI(m1.vpp, "V")} peak to peak${m1.frequency ? ` at ${formatSI(m1.frequency, "Hz")}` : ""}. CH2 ${formatSI(m2.vpp, "V")} peak to peak, average ${formatSI(m2.mean, "V")}.`}>
-          <rect width={W} height={H} fill="#fcfcfb" />
+          <rect width={W} height={H} fill="#0d1117" />
           {Array.from({ length: DIVS_X + 1 }, (_, i) => <line key={`v${i}`} x1={(i * W) / DIVS_X} x2={(i * W) / DIVS_X} y1={0} y2={H} className={i === DIVS_X / 2 ? "scope-axis" : "scope-grid"} />)}
           {Array.from({ length: DIVS_Y + 1 }, (_, i) => <line key={`h${i}`} y1={(i * H) / DIVS_Y} y2={(i * H) / DIVS_Y} x1={0} x2={W} className={i === DIVS_Y / 2 ? "scope-axis" : "scope-grid"} />)}
           {ch1.on ? <line x1={0} x2={10} y1={y(0, ch1)} y2={y(0, ch1)} stroke={CH1} strokeWidth={3} /> : null}

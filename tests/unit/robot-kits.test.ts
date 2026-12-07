@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { KIT_BY_ID, LINE_START, ROBOT_KITS, TRACK, canJoin, checkKitWiring, onLine, stepLightSeeker, stepLineFollower, stepRemote, type Pose } from "../../src/lib/robot-kits";
+import { ARM, CUP, KIT_BY_ID, LINE_START, RING, ROBOT_KITS, TRACK, armStart, armTip, canJoin, checkKitWiring, edgeSensors, lineError, onLine, pidStart, sonarCm, stepArm, stepLightSeeker, stepLineFollower, stepPidFollower, stepRemote, stepSumo, sumoStart, type ArmState, type Pose } from "../../src/lib/robot-kits";
 
 test("every kit is consistent: connections use real pins, and the full wiring passes", () => {
   for (const kit of ROBOT_KITS) {
@@ -59,4 +59,66 @@ test("remote car follows commands and stops at walls", () => {
   for (let i = 0; i < 2000; i++) last = stepRemote(last.pose, "F", 0.02);
   assert.match(last.status, /Bumped the wall/);
   assert.ok(Math.abs(last.pose.x) <= 92 && Math.abs(last.pose.z) <= 92);
+});
+
+const offTrack = (pose: Pose) => Math.abs(Math.hypot(pose.x / TRACK.rx, pose.z / TRACK.rz) - 1) * Math.min(TRACK.rx, TRACK.rz);
+
+test("PID line follower: the error follows the sketch, and it laps more smoothly than the two-sensor robot", () => {
+  assert.equal(lineError(false, true, false, 0), 0);
+  assert.equal(lineError(true, true, false, 0), -1);
+  assert.equal(lineError(false, false, true, 0), 2);
+  assert.equal(lineError(false, false, false, -1), -3, "lost: keep turning the way it went");
+  let state = pidStart(), worst = 0, laps = 0;
+  for (let t = 0; t < 90; t += 0.02) { const f = stepPidFollower(state, 0.02); state = f.state; laps = f.laps ?? 0; worst = Math.max(worst, offTrack(state.pose)); }
+  assert.ok(laps >= 2, `laps ${laps}`);
+  assert.ok(worst < 5, `stays within ${worst.toFixed(1)} cm of the line`);
+  let pose: Pose = { ...LINE_START }, travelled = 0, bangWorst = 0;
+  for (let t = 0; t < 90; t += 0.02) { const f = stepLineFollower(pose, 0.02, travelled); pose = f.pose; travelled = f.travelled; bangWorst = Math.max(bangWorst, offTrack(pose)); }
+  assert.ok(worst < bangWorst, `PID ${worst.toFixed(1)} cm vs on/off ${bangWorst.toFixed(1)} cm`);
+});
+
+test("sumo robot waits 5 s, finds the opponent wherever it is and pushes it out without leaving the ring", () => {
+  assert.equal(sonarCm({ x: 0, z: 0, heading: 0 }, { x: 0, z: 40 }), 18, "40 cm ahead, minus the sensor offset and the opponent's half-width");
+  assert.equal(sonarCm({ x: 0, z: 0, heading: 0 }, { x: 40, z: 0 }), 999, "outside the beam: no echo");
+  assert.deepEqual(edgeSensors({ x: 0, z: 0, heading: 0 }), { left: false, right: false });
+  assert.deepEqual(edgeSensors({ x: 0, z: RING.r - 8, heading: 0 }), { left: true, right: true }, "facing the edge");
+  for (const opponent of [{ x: 0, z: -25 }, { x: 40, z: 10 }, { x: -50, z: -30 }, { x: 10, z: 65 }, { x: -60, z: 30 }]) {
+    let state = sumoStart(opponent);
+    let first = stepSumo(state, 0.02);
+    assert.match(first.status, /waiting/);
+    for (let t = 0; t < 60 && !state.outcome; t += 0.02) { first = stepSumo(state, 0.02); state = first.state; assert.ok(state.time > 5 || (first.left === 0 && first.right === 0), "no moving before 5 s"); }
+    assert.equal(state.outcome, "won", `opponent at ${JSON.stringify(opponent)}`);
+    assert.ok(Math.hypot(state.pose.x, state.pose.z) <= RING.r, "the robot stayed in the ring");
+  }
+});
+
+test("robotic arm: joints move 1° per 15 ms within limits, the gripper cannot go through the table, and a pick-and-place works", () => {
+  let state: ArmState = armStart();
+  const hold = (joint: number, target: number) => {
+    for (let i = 0; i < 400 && state.angles[joint] !== target; i++) {
+      const sticks = [0, 0, 0, 0]; sticks[joint] = Math.sign(target - state.angles[joint]);
+      state = stepArm(state, sticks, 0.015).state;
+    }
+  };
+  const once = stepArm(armStart(), [1, 0, 0, 0], 0.15).state;
+  assert.equal(once.angles[0], 100, "0.15 s of holding = 10°");
+  hold(1, 180);
+  assert.equal(state.angles[1], ARM.highest[1], "the shoulder stops at its limit");
+  state = armStart();
+  hold(2, 0);
+  assert.ok(armTip(state.angles).y >= 0.5, "the gripper stops at the table");
+
+  state = armStart();
+  hold(0, 135); hold(2, 87); hold(1, 30);                // reach down around the block
+  assert.ok(armTip(state.angles).y < 3);
+  hold(3, 20);                                           // close the jaws
+  assert.equal(state.block.held, true, "the block is gripped");
+  hold(1, 50); hold(0, 45);                              // lift and swing over the cup
+  assert.ok(state.block.held && Math.abs(state.block.yaw - CUP.yaw) < 1);
+  hold(3, 90);                                           // open
+  assert.equal(state.delivered, true);
+  assert.equal(state.block.held, false);
+  // Closing the jaws away from the block grips nothing.
+  state = armStart(); hold(3, 20);
+  assert.equal(state.block.held, false);
 });

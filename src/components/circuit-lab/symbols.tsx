@@ -5,6 +5,7 @@ import { LED_HEX, type ElementReading, type SimElement } from "@/lib/circuit-sim
 export const BODY: Partial<Record<SimElement["kind"], number>> = {
   resistor: 32, battery: 14, ac: 30, led: 22, diode: 18, lamp: 28, motor: 30, buzzer: 28, switch: 30, button: 28,
   capacitor: 10, voltmeter: 30, ammeter: 30, npn: 30,
+  potentiometer: 32, ldr: 32, thermistor: 32, fuse: 28, inductor: 36, zener: 18, relay: 30, timer555: 36, opamp: 36,
 };
 
 const INK = "#1f2a37";
@@ -97,6 +98,58 @@ export function PartSymbol({ el, len, reading, pressed, spin, colourA, colourB, 
         <line x1={c - 14} y1={0} x2={c - 6} y2={18} stroke={INK} strokeWidth={2.2} />
         <line x1={c + 6} y1={18} x2={c + 14} y2={0} stroke={INK} strokeWidth={2.2} />
         <path d={`M${c + 14} 0 l-7 2 l3 6 Z`} fill={INK} />
+      </g>;
+    case "potentiometer": case "ldr": case "thermistor": {
+      const pts = Array.from({ length: 9 }, (_, i) => `${c - 16 + i * 4},${i === 0 || i === 8 ? 0 : i % 2 ? -7 : 7}`).join(" ");
+      return <g>{leads}<polyline points={pts} fill="none" stroke={INK} strokeWidth={2.2} strokeLinejoin="round" />
+        {el.kind === "potentiometer" ? <g stroke={INK} strokeWidth={2.2} fill={INK}><line x1={c} y1={40} x2={c} y2={11} /><path d={`M${c - 5} 17 L${c} 9 L${c + 5} 17 Z`} /></g> : null}
+        {el.kind === "ldr" ? <g stroke="#e6a100" strokeWidth={1.6} fill="none"><path d={`M${c - 14} -24 l7 9 m-4 0 h4 v-4`} /><path d={`M${c - 4} -26 l7 9 m-4 0 h4 v-4`} /></g> : null}
+        {el.kind === "thermistor" ? <g stroke={INK} strokeWidth={1.6}><line x1={c - 18} y1={12} x2={c + 18} y2={-12} /><line x1={c + 18} y1={-12} x2={c + 24} y2={-12} /><text x={c + 6} y={-16} fontSize={9} fill={INK} stroke="none" transform={`rotate(${-angle} ${c + 10} ${-19})`}>t°</text></g> : null}
+      </g>;
+    }
+    case "fuse": {
+      const blown = reading?.burnt;
+      return <g>{leads}<rect x={c - 14} y={-6} width={28} height={12} rx={3} fill="#fff" stroke={INK} strokeWidth={2} />
+        {blown ? <path d={`M${c - 14} 0 h9 l3 -4 M${c + 14} 0 h-9 l-3 4`} stroke="#c62828" strokeWidth={2} fill="none" /> : <line x1={c - 14} y1={0} x2={c + 14} y2={0} stroke={INK} strokeWidth={1.6} />}</g>;
+    }
+    case "inductor":
+      return <g>{leads}<path d={`M${c - 18} 0 a4.5 6 0 0 1 9 0 a4.5 6 0 0 1 9 0 a4.5 6 0 0 1 9 0 a4.5 6 0 0 1 9 0`} fill="none" stroke={INK} strokeWidth={2.4} /></g>;
+    case "zener": {
+      const on = reading?.state === "forward" || reading?.state === "breakdown";
+      return <g>{leads}
+        <path d={`M${c - 9} -10 L${c - 9} 10 L${c + 8} 0 Z`} fill={on ? "#1a73e8" : INK} />
+        <path d={`M${c + 4} 13 L${c + 9} 10 L${c + 9} -10 L${c + 14} -13`} fill="none" stroke={INK} strokeWidth={2.4} />
+      </g>;
+    }
+    case "relay": {
+      const on = reading?.state === "on";
+      return <g>
+        <line x1={0} y1={0} x2={c - 15} y2={0} stroke={colourA} strokeWidth={3} strokeLinecap="round" />
+        <line x1={c + 15} y1={0} x2={len} y2={0} stroke={colourB} strokeWidth={3} strokeLinecap="round" />
+        <rect x={c - 15} y={-9} width={30} height={18} rx={2} fill={on ? "#e8f0fe" : "#fff"} stroke={INK} strokeWidth={2} />
+        <path d={`M${c - 12} 7 L${c - 6} -7 L${c} 7 L${c + 6} -7 L${c + 12} 7`} fill="none" stroke={INK} strokeWidth={1.4} />
+        <line x1={c} y1={9} x2={c} y2={32} stroke="#6a7a8d" strokeWidth={1.4} strokeDasharray="3 3" />
+        <line x1={0} y1={40} x2={c - 12} y2={40} stroke={INK} strokeWidth={2.4} />
+        <line x1={c + 12} y1={40} x2={len} y2={40} stroke={INK} strokeWidth={2.4} />
+        <circle cx={c - 12} cy={40} r={2.6} fill={INK} /><circle cx={c + 12} cy={40} r={2.6} fill={INK} />
+        <line x1={c - 12} y1={40} x2={c + 12} y2={on ? 40 : 30} stroke={on ? "#1a73e8" : INK} strokeWidth={2.6} strokeLinecap="round" />
+      </g>;
+    }
+    case "timer555":
+      return <g>{leads}
+        <rect x={c - 18} y={-14} width={36} height={40} rx={3} fill="#1f2a37" />
+        <text x={c} y={6} textAnchor="middle" fontSize={11} fontWeight={700} fill="#fff" transform={upright(c, 2)}>555</text>
+        <circle cx={c} cy={20} r={3} fill={reading?.state === "high" ? "#ff3b30" : "#5b6b7d"} />
+        <line x1={c} y1={26} x2={c} y2={40} stroke={INK} strokeWidth={3} />
+      </g>;
+    case "opamp":
+      return <g>
+        <line x1={0} y1={0} x2={c - 18} y2={0} stroke={colourA} strokeWidth={3} strokeLinecap="round" />
+        <line x1={c + 18} y1={0} x2={len} y2={0} stroke={colourB} strokeWidth={3} strokeLinecap="round" />
+        <path d={`M${c - 18} -20 L${c - 18} 20 L${c + 18} 0 Z`} fill="#fff" stroke={INK} strokeWidth={2} />
+        <polyline points={`${c},40 ${c - 26},40 ${c - 26},10 ${c - 18},10`} fill="none" stroke={INK} strokeWidth={2.4} />
+        <text x={c - 13} y={-3} fontSize={12} fontWeight={700} fill={INK} transform={upright(c - 10, -7)}>−</text>
+        <text x={c - 13} y={14} fontSize={12} fontWeight={700} fill={INK} transform={upright(c - 10, 10)}>+</text>
       </g>;
     case "ground":
       return null;

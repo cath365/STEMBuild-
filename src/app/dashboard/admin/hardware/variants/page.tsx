@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/session";
+import { requirePlatformAdmin } from "@/lib/admin-scope";
 import { upsertLessonHardwareVariant, upsertProjectHardwareVariant } from "@/lib/admin-actions";
 
 function VariantFields({ sourceLabel = "Source code" }: { sourceLabel?: string }) {
@@ -18,7 +18,7 @@ function VariantFields({ sourceLabel = "Source code" }: { sourceLabel?: string }
 }
 
 export default async function HardwareVariantsPage() {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const [hardware, lessons, projects, lessonVariants, projectVariants] = await Promise.all([
     db.hardwarePlatform.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
     db.lesson.findMany({ include: { module: { include: { course: true } } }, orderBy: [{ module: { course: { title: "asc" } } }, { order: "asc" }] }),

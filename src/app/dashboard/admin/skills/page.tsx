@@ -1,8 +1,8 @@
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/session";
+import { requirePlatformAdmin } from "@/lib/admin-scope";
 
 export default async function SkillsPage() {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const skills = await db.skill.findMany({
     include: { _count: { select: { outcomes: true, rubricCriteria: true, quizQuestions: true, learningEvents: true } } },
     orderBy: { name: "asc" },

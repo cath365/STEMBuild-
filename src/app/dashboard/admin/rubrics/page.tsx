@@ -1,9 +1,9 @@
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/session";
+import { requirePlatformAdmin } from "@/lib/admin-scope";
 import { createRubric } from "@/lib/admin-actions";
 
 export default async function Rubrics() {
-  await requireRole("ADMIN");
+  await requirePlatformAdmin();
   const [rubrics, skills] = await Promise.all([
     db.rubric.findMany({ include: { criteria: { orderBy: { order: "asc" }, include: { skill: true } }, _count: { select: { practicals: true, projects: true } } }, orderBy: { name: "asc" } }),
     db.skill.findMany({ orderBy: { name: "asc" } }),

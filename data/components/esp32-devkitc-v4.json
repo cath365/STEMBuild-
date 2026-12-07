@@ -1,0 +1,26 @@
+{
+  "id": "esp32-devkitc-v4",
+  "name": "ESP32-DevKitC V4 (Espressif, 38-pin)",
+  "category": "Microcontrollers",
+  "outline": { "length": 27.94, "width": 48.26, "verified": true, "note": "27.94 × 48.26 mm board; the RF antenna overhangs 6.04 mm at the far end (18.00 mm wide)." },
+  "board": { "thickness": 1.6, "verified": false, "note": "Not on the dimensions drawing. Measure yours." },
+  "height": { "value": 8, "verified": false, "note": "Module shield and buttons above the underside, typical; not on the drawing. Pin headers point down below the board." },
+  "holes": [],
+  "holesVerified": true,
+  "pinRows": { "count": 2, "pins": 19, "pitch": 2.54, "rowSpacing": 25.40, "edgeToRow": 1.30, "endToFirstPin": 1.29, "verified": true, "note": "From Espressif's dimensions drawing." },
+  "pinsBelow": { "length": 8.5, "spacer": 2.5, "verified": false, "note": "Male headers soldered pins-down: a 2.5 mm plastic spacer plus about 6 mm of pin, typical; not on the drawing." },
+  "keepOut": [
+    { "name": "RF antenna (keep metal and walls clear)", "x": 4.97, "y": 48.26, "length": 18.00, "width": 6.04, "verified": false, "note": "Width 18.00 and overhang 6.04 are on the drawing; drawn centred, but its position is not dimensioned." }
+  ],
+  "ports": [
+    {
+      "id": "micro-usb", "name": "Micro-USB", "side": "-y", "from": 10.22, "to": 17.72, "overhang": 1.0,
+      "height": 3.0, "heightVerified": false, "verified": false,
+      "matingPlug": { "width": 11, "height": 7, "depth": 25, "verified": false, "note": "Typical micro-USB cable plug body. Measure yours." },
+      "note": "The connector is drawn centred on the USB end but its position, width and height are not dimensioned: typical values."
+    }
+  ],
+  "sources": [
+    { "title": "Espressif ESP32-DevKitC V4 dimensions drawing (linked from the ESP32-DevKitC user guide)", "url": "https://dl.espressif.com/dl/schematics/esp32_devkitc_v4_dimensions.pdf" }
+  ]
+}
