@@ -4,7 +4,7 @@
 // the project state (undo / redo, autosave, files) and the panels; the engineering models live in
 // src/lib/workshop and the 3D view in viewport.ts.
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { MachineRunner, type RunnerSnapshot } from "./machine-runner";
 import { CodePanel, TestLab } from "./test-lab";
 import { WorkspaceShell } from "@/components/workspace/workspace-shell";
@@ -20,6 +20,8 @@ import { boxMesh } from "@/lib/workshop/blueprint";
 import { DRAWING_NOTE } from "@/lib/workshop/tasks";
 import { BlueprintViewer, type BlueprintSubject } from "./blueprint-viewer";
 import { SketchBoard } from "./sketch-board";
+import { AssemblyGuidePanel } from "./assembly-guide-panel";
+import type { GuideItem, GuideJoint } from "@/lib/workshop/assembly-guide";
 import { checkInterference, type Clash } from "@/lib/workshop/kernel-client";
 import { AssemblyTools, solidSpecs } from "./assembly-tools";
 import { WirePanel } from "./wire-panel";
@@ -69,6 +71,7 @@ export function Workshop() {
   const [log, setLog] = useState<{ at: number; kind: "info" | "warn" | "error"; text: string }[]>([]);
   const [meshes, setMeshes] = useState<Record<string, { key: string; result?: EvalResult; error?: string }>>({});
   const [explode, setExplode] = useState(0);
+  const [explodeStyle, setExplodeStyle] = useState<"layers" | "apart">("layers");
   // G-code sliced in this session (large, so kept in memory, not in the project file).
   const [gcodes, setGcodes] = useState<GcodeFile[]>([]);
   const [blueprintOpen, setBlueprintOpen] = useState(false);
@@ -132,7 +135,7 @@ export function Workshop() {
   }, [project !== null]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const v = view.current; if (!v) return; v.onSelect = (id) => setSel(id); }, [project]);
   useEffect(() => { view.current?.setGizmoMode(gizmo); }, [gizmo]);
-  useEffect(() => { view.current?.setExplode(explode); }, [explode]);
+  const getView = useCallback(() => view.current, []);
   useEffect(() => { audio.current?.setVolume(volume); }, [volume]);
   useEffect(() => { audio.current?.setMuted(muted); }, [muted]);
 
@@ -140,6 +143,19 @@ export function Workshop() {
   // Where every body really is: its placement moved by any joints (shared by the view and every check).
   // While the firmware runs, joints are where the simulation has moved them.
   const poses = useMemo(() => (project ? posedBodies(project, running ? runSnap.joints : {}) : new Map()), [project, running, runSnap.joints]);
+  // Parts for the exploded view and the assembly guide: where each really is (test props left out).
+  const guideItems = useMemo((): GuideItem[] => (project ? project.bodies.flatMap((b): GuideItem[] => {
+    const pz = poses.get(b.id);
+    if (!pz) return [];
+    if (b.kind === "stock") {
+      const st = STOCK_BY_ID[b.stockId];
+      if (!st || st.category === "Test objects") return [];
+      return [{ id: b.id, name: b.name, box: worldBounds(pz, { min: [0, 0, 0], max: st.size }), kind: st.category === "Mechanical" ? "fastener" : "electronics", key: b.stockId }];
+    }
+    const r = meshes[b.partId]?.result;
+    return [{ id: b.id, name: b.name, box: r ? worldBounds(pz, { min: r.bbox.min, max: r.bbox.max }) : { min: [0, 0, 0], max: [0, 0, 0] }, kind: "printed", key: b.partId }];
+  }) : []), [project, poses, meshes]);
+  const guideJoints = useMemo((): GuideJoint[] => (project?.joints ?? []).map((j) => ({ parent: j.parent, child: j.child, type: j.type, name: j.name })), [project?.joints]);
   const posedT = (id: string, fallback: Transform) => { const pz = poses.get(id); return pz ? toTransform(pz) : fallback; };
   const clashes = useMemo(() => {
     if (!project) return new Set<string>();
@@ -391,7 +407,9 @@ export function Workshop() {
       onPrinted={(def, record) => recordPrint(def, record)}
       onAssemble={(partId) => assemblePart(partId)}
       printedIds={printedIds} /> : null;
-  else if (mode === "assemble") right = <>{<FitFaces project={project} getView={() => view.current} onProject={(next, msg) => { commit(next); note("info", msg); }} />}
+  else if (mode === "assemble") right = <><AssemblyGuidePanel items={guideItems} joints={guideJoints} getView={getView} explode={explode} style={explodeStyle} onExplode={setExplode} onStyle={setExplodeStyle} projectName={project.name}
+        bom={[...project.bodies.reduce((m, b) => { const st = b.kind === "stock" ? STOCK_BY_ID[b.stockId] : null; if (st?.category === "Test objects") return m; const part = b.kind === "custom" ? project.parts.find((d) => d.id === b.partId) : null; const name = st?.name ?? part?.name ?? b.name; const kind = st ? (st.category === "Mechanical" ? "Buy (fastener)" : `Buy (${st.category.toLowerCase()})`) : `Print (${part?.material ?? "PLA"})`; const e = m.get(name) ?? { name, count: 0, kind }; e.count++; return m.set(name, e); }, new Map<string, { name: string; count: number; kind: string }>()).values()]}
+        onPrinted={(msg) => note("info", msg)} />{<FitFaces project={project} getView={() => view.current} onProject={(next, msg) => { commit(next); note("info", msg); }} />}
       <EnclosurePanel project={project} onProject={(next, msg, warnings) => { commit(next); note("info", msg); for (const w of warnings) note("warn", w); }} />
       <MeasureTool getView={() => view.current} />
       <GroupTools project={project} hidden={hidden} onHidden={setHidden} onProject={(next, msg) => { commit(next); note("info", msg); }} />{selBody ? <BodyProperties project={project} body={selBody} result={selBody.kind === "custom" ? meshes[selBody.partId]?.result : undefined} onMove={(t) => moveBody(selBody.id, t)} onRename={(name) => commit({ ...project, bodies: project.bodies.map((b) => (b.id === selBody.id ? { ...b, name } as Body : b)) }, true)} onRemove={() => removeBody(selBody.id)} meshes={meshes} clash={clashes.has(selBody.id)} posed={(id) => posedT(id, project.bodies.find((b) => b.id === id)!.t)}>

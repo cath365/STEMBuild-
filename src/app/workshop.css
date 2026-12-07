@@ -250,3 +250,15 @@
 @media (max-width: 900px) { .ws-sk-body { grid-template-columns: 1fr; grid-template-rows: minmax(260px, 1fr) minmax(300px, 1fr); } }
 .ws-draw-it { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
 .ws-draw-it button { border: 1px solid #4f8fd6; background: #1d3557; color: inherit; border-radius: 4px; padding: 6px 8px; font-weight: 600; cursor: pointer; text-align: left; }
+
+/* Exploded view and assembly guide */
+.ws-guide summary { font-weight: 600; cursor: pointer; }
+.ws-guide-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.ws-guide-row input[type="range"] { flex: 1 1 90px; }
+.ws-guide-row button, .ws-guide-row select { border: 1px solid var(--ide-line, #333); background: transparent; color: inherit; border-radius: 4px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+.ws-guide-row select option { color: #111; }
+.ws-guide-row button:disabled { opacity: .45; cursor: default; }
+.ws-guide-step { background: #1d3557; border-radius: 6px; padding: 8px 10px; margin: 6px 0; }
+.ws-guide-step p { margin: 4px 0; }
+.ws-guide-step ul { margin: 4px 0; padding-left: 18px; font-size: 12px; }
+.ws-guide-n { display: inline-block; min-width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 11px; background: #3b82f6; color: #fff; margin-right: 6px; font-size: 12px; }

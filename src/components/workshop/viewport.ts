@@ -35,7 +35,10 @@ export class WorkshopViewport {
   private dirty = true;
   private ro: ResizeObserver;
   private selected: string | null = null;
-  private explode = 0;
+  /** Exploded view / assembly guide: how far each body is moved from where it really is (mm). */
+  private offsets = new Map<string, [number, number, number]>();
+  /** Assembly guide: only `show` is drawn; `current` (the step's parts) is highlighted. */
+  private guide: { show: Set<string>; current: Set<string> } | null = null;
   private bodyData = new Map<string, ViewBody>();
   lowPower = lowPowerGraphics();
   onSelect: (id: string | null) => void = () => undefined;
@@ -194,8 +197,7 @@ export class WorkshopViewport {
   /** Hide some parts (hide / isolate); the others are shown. */
   setHidden(ids: Set<string>) {
     this.hidden = new Set(ids);
-    for (const [id, g] of this.bodies) g.visible = !this.hidden.has(id);
-    this.dirty = true;
+    this.applyGuide();
   }
   /** Grid snap for dragging (mm; 0 = free) and angle snap (degrees). */
   setSnap(mm: number, degrees: number) { this.gizmo.setTranslationSnap(mm || null); this.gizmo.setRotationSnap(degrees ? deg(degrees) : null); }
@@ -247,11 +249,11 @@ export class WorkshopViewport {
         this.bodies.set(b.id, g);
       }
       this.bodyData.set(b.id, b);
-      g.visible = !this.hidden.has(b.id);
       g.position.set(...b.t.pos);
       g.rotation.set(deg(b.t.rot[0]), deg(b.t.rot[1]), deg(b.t.rot[2]), "ZYX");   // same as toWorld(): about X first, then Y, then Z
     }
     this.applyExplode();
+    this.applyGuide();
     this.select(this.selected && this.bodies.has(this.selected) ? this.selected : null);
     this.dirty = true;
   }
@@ -304,17 +306,30 @@ export class WorkshopViewport {
   }
   setGizmoMode(mode: "translate" | "rotate") { this.gizmo.setMode(mode); this.dirty = true; }
 
-  setExplode(f: number) { this.explode = f; this.applyExplode(); }
+  /** Moves bodies away from where they really are (exploded view, a part dropping in during a guide step). */
+  setOffsets(o: Map<string, [number, number, number]>) { this.offsets = o; this.applyExplode(); }
   private applyExplode() {
-    // Exploded view: push each body away from the assembly centre, in proportion to its offset.
-    const list = [...this.bodyData.values()];
-    const c = list.reduce((s, b) => [s[0] + b.t.pos[0] / list.length, s[1] + b.t.pos[1] / list.length, s[2] + b.t.pos[2] / list.length], [0, 0, 0]);
-    for (const b of list) {
+    for (const b of this.bodyData.values()) {
       const g = this.bodies.get(b.id);
       if (!g) continue;
-      g.position.set(b.t.pos[0] + (b.t.pos[0] - c[0]) * this.explode, b.t.pos[1] + (b.t.pos[1] - c[1]) * this.explode, b.t.pos[2] + (b.t.pos[2] - c[2]) * this.explode + this.explode * 40 * list.indexOf(b));
+      const o = this.offsets.get(b.id) ?? [0, 0, 0];
+      g.position.set(b.t.pos[0] + o[0], b.t.pos[1] + o[1], b.t.pos[2] + o[2]);
     }
-    this.gizmo.enabled = this.explode === 0;
+    this.gizmo.enabled = !this.guide && ![...this.offsets.values()].some((o) => o[0] || o[1] || o[2]);
+    this.dirty = true;
+  }
+  setGuide(g: { show: Set<string>; current: Set<string> } | null) { this.guide = g; this.applyGuide(); this.applyExplode(); }
+  private applyGuide() {
+    for (const [id, g] of this.bodies) {
+      g.visible = !this.hidden.has(id) && (!this.guide || this.guide.show.has(id));
+      const lit = !!this.guide?.current.has(id);
+      g.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (!m || !("emissive" in m) || !m.emissive) return;
+        if (m.userData.baseEmissive === undefined) m.userData.baseEmissive = m.emissive.getHex();
+        m.emissive.setHex(lit ? 0x1d4ed8 : m.userData.baseEmissive);
+      });
+    }
     this.dirty = true;
   }
 
@@ -383,6 +398,8 @@ export class WorkshopViewport {
   }
 
   snapshot() { this.renderer.render(this.scene, this.camera); return this.renderer.domElement.toDataURL("image/png"); }
+  /** The current view as a JPEG (the printed assembly guide's pictures). */
+  picture() { this.renderer.render(this.scene, this.camera); return this.renderer.domElement.toDataURL("image/jpeg", 0.85); }
   /** A small JPEG of the current view (about 8 kB), for the parts library. */
   thumbnail(w = 160, h = 120) {
     this.renderer.render(this.scene, this.camera);
