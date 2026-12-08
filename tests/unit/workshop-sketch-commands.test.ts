@@ -86,7 +86,6 @@ test("invalid input and Esc leave the drawing unchanged", () => {
   }
   assert.match(errorOf(textInput(empty(), "QQ", null, DEF, id))!, /Unknown command/);
   assert.match(errorOf(textInput(empty(), "12,4", null, DEF, id))!, /not a command/);
-  assert.match(errorOf(textInput(empty(), "L", null, DEF, id))!, /later step/);
   const c = type(empty(), "C", "0,0");
   for (const bad of ["0", "-2", "d0", "d", "r"]) assert.equal(textInput(c, bad, null, DEF, id).board, c, bad);
   // Esc drops the shape in progress and ends the command; the sketch is the same object.
@@ -107,5 +106,5 @@ test("U asks for undo; clicks work like typed points; prompts say what to do nex
   b = pointInput(b, [3, 4], DEF, id).board;
   assert.equal(b.sk.shapes[0].kind, "circle");
   assert.match(prompt({ ...empty(), tool: "rect" }), /first corner/);
-  assert.match(prompt(type(empty(), "PL", "0,0", "1,0", "1,1")), /C or Enter closes/);
+  assert.match(prompt(type(empty(), "PL", "0,0", "1,0", "1,1")), /Enter ends it open; C .* closes it into an area/);
 });

@@ -13,7 +13,7 @@ import { DEFAULT_COLOUR, type EvalResult, type PartDef } from "@/lib/workshop/ca
 import { buildPart } from "@/lib/workshop/kernel-client";
 import { emptyHistory, record, redo as redoHistory, undo as undoHistory, type History } from "@/lib/workshop/history";
 import { wid } from "@/lib/workshop/project";
-import { angleOf, applySketch, dist, edgeLengths, resolveSketch, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
+import { angleOf, applySketch, arcFromCentre, arcGeom, arcPoints, dist, edgeLengths, isFlat, resolveSketch, shapeLines, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
 import { cancel, COMMAND_OF, finish, pointInput, prompt, startTool, textInput, type Board, type Draft, type Msg, type Step, type Tool } from "@/lib/workshop/sketch-commands";
 import { SketchPreview } from "./sketch-3d";
 
@@ -22,12 +22,23 @@ type Drag = { id: string; vertex: number; start: SkPt; orig: SkShape; before: Sk
 
 const TOOLS: { id: Tool; key: string; label: string; hint: string }[] = [
   { id: "select", key: "Esc", label: "Select", hint: "Click a shape to choose it. Drag a corner to move that corner, drag inside a shape to move all of it. Delete removes it. Its height and add/cut are in the list on the right." },
-  { id: "poly", key: COMMAND_OF.poly, label: "Outline", hint: "Click to place corners, or type them. Click the first corner, type C or press Enter to close the outline." },
+  { id: "line", key: COMMAND_OF.line, label: "Line", hint: "Click or type points; every segment is its own line. Type a length to set it exactly. Enter ends, C closes. Lines stay flat: they are drawing lines, not solid." },
+  { id: "poly", key: COMMAND_OF.poly, label: "Polyline", hint: "Joined segments as one shape. Enter ends it open (a flat drawing line); C or a click on the first point closes it into an area that rises in 3D." },
   { id: "rect", key: COMMAND_OF.rect, label: "Rectangle", hint: "Click one corner, then the opposite one. Typed: 0,0 Enter, then @60,40 Enter for a 60 × 40 rectangle." },
   { id: "circle", key: COMMAND_OF.circle, label: "Circle", hint: "Click the centre, then a point on the edge. Typed: 5,5 Enter, then 1.5 Enter (radius) or d3 Enter (diameter)." },
+  { id: "arc", key: COMMAND_OF.arc, label: "Arc", hint: "Three points: start, a point on the arc, end. Or type C first for centre, start, end (anticlockwise). Arcs stay flat." },
   { id: "wall", key: COMMAND_OF.wall, label: "Wall", hint: "Draw walls like a floor plan along the middle of the wall. Type lengths for exact walls (@4000<0). C or a click on the first point closes the room; Enter ends an open wall." },
 ];
-const KIND_NAME: Record<SkKind, string> = { poly: "Outline", rect: "Rectangle", circle: "Circle", wall: "Wall" };
+const KIND_NAME: Record<SkKind, string> = { poly: "Outline", rect: "Rectangle", circle: "Circle", wall: "Wall", line: "Line", arc: "Arc" };
+const shapeName = (s: SkShape) => s.name ?? (s.kind === "poly" && s.open ? "Polyline" : KIND_NAME[s.kind]);
+/** Shapes drawn point after point (each click adds one). */
+const multi = (k: SkKind) => k === "line" || k === "poly" || k === "wall";
+/** Distance from p to the segment a–b. */
+const segDist = (p: SkPt, a: SkPt, b: SkPt) => {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+};
 const f1 = (n: number) => (Math.round(n * 10) / 10).toString();
 
 type Props = {
@@ -124,12 +135,12 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const pickTool = (t: Tool) => { setText(""); run(t === "select" ? cancel(latest().board) : startTool(latest().board, t), t === "select" ? undefined : COMMAND_OF[t as SkKind]); };
 
   // ---- snapping: other corners first (8 px), then the grid / angle steps
-  const corners = useMemo(() => sk.shapes.flatMap((s) => (s.kind === "rect" ? shapePolys(s)[0] : s.kind === "circle" ? [s.pts[0]] : s.pts)), [sk]);
+  const corners = useMemo(() => sk.shapes.flatMap((s) => (s.kind === "rect" ? shapePolys(s)[0] : s.kind === "circle" ? [s.pts[0]] : s.kind === "arc" ? [s.pts[0], s.pts[2]] : s.pts)), [sk]);
   const snapPt = (raw: SkPt, from: SkPt | null): SkPt => {
     const near = [...corners, ...(draft?.pts ?? [])].find((c) => dist(c, raw) * k < 8);
     if (near) return near;
     const m: SnapMode = shift ? "ortho" : mode;
-    return snap(raw, sk.grid, draft && (draft.kind === "poly" || draft.kind === "wall") ? from : null, m);
+    return snap(raw, sk.grid, draft && multi(draft.kind) ? from : null, m);
   };
 
   // ---- keyboard, AutoCAD style: everything typed goes to the command line; Enter or Space runs it,
@@ -170,6 +181,8 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   // ---- pointer on the plan
   const hitShape = (p: SkPt): SkShape | undefined => [...sk.shapes].reverse().find((s) => {
     if (s.kind === "circle") return dist(p, s.pts[0]) <= dist(s.pts[0], s.pts[1]);
+    // Flat shapes are picked by clicking near their line (6 px).
+    if (isFlat(s)) return shapeLines(s).some((l) => l.pts.slice(1).some((q, i) => segDist(p, l.pts[i], q) * k < 6));
     let inside = false;
     for (const poly of shapePolys(s)) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
       const [xi, yi] = poly[i], [xj, yj] = poly[j];
@@ -194,9 +207,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     setText("");
     const b = latest().board, d = b.draft;
     // A click on the first point closes an outline or a room.
-    if (d && (d.kind === "poly" || d.kind === "wall") && d.pts.length >= 3 && dist(p, d.pts[0]) * k < 10) { run(finish(b, true, next, newId)); return; }
+    if (d && multi(d.kind) && d.pts.length >= 3 && dist(p, d.pts[0]) * k < 10) { run(finish(b, true, next, newId)); return; }
     // A second click on the same point (half of a double-click) adds nothing and says nothing.
-    if (d && dist(p, d.pts.at(-1)!) < 1e-6 && (d.kind === "poly" || d.kind === "wall")) return;
+    if (d && d.pts.length && dist(p, d.pts.at(-1)!) < 1e-6 && multi(d.kind)) return;
     run(pointInput(b, p, next, newId));
   };
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -253,7 +266,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const resolved = useMemo(() => resolveSketch(sk), [sk]);
   const isHole = (s: SkShape) => (resolved.get(s.id)?.op ?? s.op) === "cut";
   const through = (s: SkShape) => s.v === 2 && s.op === "auto" && isHole(s) && !!resolved.get(s.id)?.parent;
-  useEffect(() => { preview.current?.setPlan(sk.shapes.map((s) => ({ polys: shapePolys(s), cut: (resolved.get(s.id)?.op ?? s.op) === "cut" })), sk.grid); }, [sk, resolved]);
+  useEffect(() => { preview.current?.setPlan(sk.shapes.flatMap((s) => shapeLines(s).map((l) => ({ polys: [l.pts], cut: (resolved.get(s.id)?.op ?? s.op) === "cut", open: !l.closed, flat: isFlat(s) }))), sk.grid); }, [sk, resolved]);
+  /** Shapes that rise into the solid (lines, arcs and open polylines stay flat). */
+  const solids = valid.filter((s) => !isFlat(s));
 
   const done = () => { onDone(made); };
   // Typing "12" into a height field is one change, not two.
@@ -289,20 +304,37 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   };
   const shapeEl = (s: SkShape) => {
     const isSel = s.id === sel;
-    const cls = `ws-sk-shape ${isHole(s) ? "cut" : s.kind === "wall" ? "wall" : "add"}${isSel ? " sel" : ""}`;
+    const flat = isFlat(s);
+    const cls = `ws-sk-shape ${flat ? "flat" : isHole(s) ? "cut" : s.kind === "wall" ? "wall" : "add"}${isSel ? " sel" : ""}`;
+    const arc = s.kind === "arc" ? arcGeom(s.pts[0], s.pts[1], s.pts[2]) : null;
     const dims = s.kind === "circle"
       ? [(() => { const [x, y] = toS(s.pts[0]); return <text key="d" x={x} y={y + 4} className="ws-sk-dim">Ø{f1(dist(s.pts[0], s.pts[1]) * 2)}</text>; })()]
+      : arc ? [(() => { const [x, y] = toS(s.pts[1]); return <text key="r" x={x} y={y - 8} className="ws-sk-dim">R{f1(arc.r)}</text>; })()]
       : edgeLengths(s).map((e, i) => dimLabel(e.a, e.b, f1(e.len), `e${i}`, s.kind === "wall" ? (s.thick ?? 4) * k / 2 + 10 : 12));
     return <g key={s.id} data-shape={s.id}>
-      <path d={path(shapePolys(s))} className={cls} fillRule="evenodd" />
+      {flat
+        ? shapeLines(s).map((l, i) => <polyline key={i} points={l.pts.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} className={cls} />)
+        : <path d={path(shapePolys(s))} className={cls} fillRule="evenodd" />}
       {s.kind === "wall" ? <polyline points={[...s.pts, ...(s.closed ? [s.pts[0]] : [])].map((q) => toS(q).join(",")).join(" ")} className="ws-sk-centre" /> : null}
       {dims}
       {isSel && tool === "select" ? s.pts.map((q, i) => { const [x, y] = toS(q); return <rect key={i} x={x - 4} y={y - 4} width={8} height={8} className="ws-sk-grip" />; }) : null}
     </g>;
   };
   const draftEl = (() => {
-    if (!draft) return null;
+    if (!draft || !draft.pts.length) return null;
     const last = draft.pts.at(-1)!, c = cursor ?? last;
+    if (draft.kind === "arc") {
+      const [sx, sy] = toS(c);
+      const line = (a: SkPt, b: SkPt) => <line x1={toS(a)[0]} y1={toS(a)[1]} x2={toS(b)[0]} y2={toS(b)[1]} className="ws-sk-rubber" />;
+      // Centre mode: centre → start sets the radius; then the arc runs anticlockwise to the pointer.
+      const three = draft.centre ? (draft.pts.length === 2 ? arcFromCentre(draft.pts[0], draft.pts[1], c) : null) : draft.pts.length === 2 && arcGeom(draft.pts[0], draft.pts[1], c) ? [draft.pts[0], draft.pts[1], c] as [SkPt, SkPt, SkPt] : null;
+      const g = three ? arcGeom(three[0], three[1], three[2]) : null;
+      return <g>
+        {three ? <polyline points={arcPoints(three[0], three[1], three[2]).map((q) => toS(q).join(",")).join(" ")} className="ws-sk-draft open" /> : null}
+        {draft.centre ? <>{line(draft.pts[0], draft.pts.length === 1 ? c : draft.pts[1])}{draft.pts.length === 2 ? line(draft.pts[0], c) : null}</> : !three ? line(last, c) : null}
+        <text x={sx + 12} y={sy - 10} className="ws-sk-live">{g ? `R ${f1(g.r)} mm · ${f1(Math.abs(g.sweep) * 180 / Math.PI)}°` : draft.centre && draft.pts.length === 1 ? `R ${f1(dist(draft.pts[0], c))} mm` : `${f1(dist(last, c))} mm`}</text>
+      </g>;
+    }
     if (draft.kind === "rect") {
       const s: SkShape = { id: "draft", kind: "rect", pts: [draft.pts[0], c], h: 1, op: "add" };
       const w = Math.abs(c[0] - draft.pts[0][0]), h = Math.abs(c[1] - draft.pts[0][1]);
@@ -345,14 +377,14 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         <button type="button" onClick={() => setMsg(undoMsg(undo()))} disabled={!hist.past.length && !draft} title="Undo (Ctrl+Z, or type U)" data-testid="sk-undo">Undo</button>
         <button type="button" onClick={() => setMsg(redoMsg(redo()))} disabled={!hist.future.length || !!draft} title="Redo (Ctrl+Y, or type REDO)" data-testid="sk-redo">Redo</button>
         <button type="button" onClick={fitPlan} title="Show the whole plan">Fit</button>
-        <button type="button" className="ws-sk-done" onClick={done} disabled={!valid.length} data-testid="sk-done">Done: make 3D</button>
+        <button type="button" className="ws-sk-done" onClick={done} disabled={!solids.length} title={solids.length ? undefined : "Draw a closed shape (rectangle, circle, closed polyline or wall) to make a solid"} data-testid="sk-done">Done: make 3D</button>
         <button type="button" onClick={onClose} aria-label="Close without saving" className="ws-bp-close">✕</button>
       </div>
       <p className="ws-sk-hint" data-testid="sk-hint"><b>{TOOLS.find((t) => t.id === tool)!.label}:</b> {hint}</p>
       <div className="ws-sk-body">
         <div className="ws-sk-plan">
           <svg ref={svgRef} width="100%" height="100%" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setCursor(null)} onWheel={onWheel}
-            onDoubleClick={() => { const b = latest().board, d = b.draft; if (d && (d.kind === "poly" || d.kind === "wall")) run(finish(b, d.kind === "poly", next, newId)); }} onContextMenu={(e) => e.preventDefault()} data-testid="sk-plan" style={{ cursor: tool === "select" ? "default" : "crosshair" }}>
+            onDoubleClick={() => { const b = latest().board, d = b.draft; if (d && multi(d.kind)) run(finish(b, false, next, newId)); }} onContextMenu={(e) => e.preventDefault()} data-testid="sk-plan" style={{ cursor: tool === "select" ? "default" : "crosshair" }}>
             <g className="ws-sk-grid">{grid}</g>
             {[...sk.shapes].sort((a, b) => Number(b.id === sel) - Number(a.id === sel)).map(shapeEl)}
             {draftEl}
@@ -375,18 +407,18 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         </div>
         <div className="ws-sk-side">
           <div className="ws-sk-3d" ref={host3d} data-testid="sk-3d"><button type="button" onClick={() => preview.current?.fit()} className="ws-sk-fit3d">Fit view</button></div>
-          <p className="ws-sk-facts" data-testid="sk-facts" aria-live="polite">{!made.features.length ? "Nothing drawn yet." : cur?.error ? <span className="pcb-bad">{cur.error}</span> : r ? <>{solidSize!.map(f1).join(" × ")} mm · {(r.volume / 1000).toFixed(2)} cm³ · {r.watertight ? <span className="pcb-ok">watertight</span> : <span className="pcb-bad">not watertight</span>}{!cur ? " · updating…" : ""}</> : "Building the solid…"}</p>
+          <p className="ws-sk-facts" data-testid="sk-facts" aria-live="polite">{!made.features.length ? (sk.shapes.length ? "Only flat lines so far: close a polyline, or draw a rectangle, circle or wall, to make a solid." : "Nothing drawn yet.") : cur?.error ? <span className="pcb-bad">{cur.error}</span> : r ? <>{solidSize!.map(f1).join(" × ")} mm · {(r.volume / 1000).toFixed(2)} cm³ · {r.watertight ? <span className="pcb-ok">watertight</span> : <span className="pcb-bad">not watertight</span>}{!cur ? " · updating…" : ""}</> : "Building the solid…"}</p>
           <ul className="ws-sk-list" aria-label="Shapes" data-testid="sk-list">
             {sk.shapes.map((s, i) => { const prob = shapeProblem(s); return <li key={s.id} className={s.id === sel ? "sel" : ""} onClick={() => setSel(s.id)}>
-              <span className="ws-sk-name">{i + 1}. {s.name ?? KIND_NAME[s.kind]}{s.kind === "wall" ? (s.closed ? " (room)" : "") : ""}</span>
-              <select value={s.op} onChange={(e) => setShape(s.id, { op: e.target.value as SkShape["op"] })} aria-label={`Shape ${i + 1}: solid or hole`} data-testid={`sk-op-${i}`}>
+              <span className="ws-sk-name">{i + 1}. {shapeName(s)}{s.kind === "wall" ? (s.closed ? " (room)" : "") : ""}</span>
+              {isFlat(s) ? <span className="pcb-muted" title="Lines, arcs and open polylines are drawing lines: they do not rise into the solid" data-testid={`sk-flat-${i}`}>flat drawing line</span> : <><select value={s.op} onChange={(e) => setShape(s.id, { op: e.target.value as SkShape["op"] })} aria-label={`Shape ${i + 1}: solid or hole`} data-testid={`sk-op-${i}`}>
                 {s.v === 2 && s.kind !== "wall" ? <option value="auto">auto: {isHole(s) ? "hole" : "solid"}</option> : null}
                 <option value="add">solid</option><option value="cut">hole</option>
               </select>
               {through(s) ? <span className="pcb-muted" title="An automatic hole goes right through the shape it is drawn in" data-testid={`sk-through-${i}`}>through</span> : <>
                 <label>h <input type="number" min={0.2} step={1} value={s.h} onChange={(e) => setShape(s.id, { h: Math.max(0.2, Number(e.target.value) || 0.2) })} aria-label={`Shape ${i + 1} height`} data-testid={`sk-h-${i}`} /></label>
                 <label title="Starts this high above the plan">z <input type="number" step={1} value={s.z ?? 0} onChange={(e) => setShape(s.id, { z: Number(e.target.value) || 0 })} aria-label={`Shape ${i + 1} start height`} /></label>
-              </>}
+              </>}</>}
               {s.kind === "wall" ? <label>t <input type="number" min={0.4} step={0.5} value={s.thick ?? 4} onChange={(e) => setShape(s.id, { thick: Math.max(0.4, Number(e.target.value) || 0.4) })} aria-label={`Shape ${i + 1} wall thickness`} /></label> : null}
               <button type="button" className="kit-clear" onClick={(e) => { e.stopPropagation(); commit({ ...sk, shapes: sk.shapes.filter((x) => x.id !== s.id) }); }} aria-label={`Remove shape ${i + 1}`}>✕</button>
               {prob ? <small className="pcb-warn">{prob}</small> : null}

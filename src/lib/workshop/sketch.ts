@@ -16,11 +16,16 @@ import type { Feature, PartDef } from "./cad";
 import { ensureCCW, offsetPolygon } from "@/lib/design/geometry";
 
 export type SkPt = [number, number];
-export type SkKind = "poly" | "rect" | "circle" | "wall";
+export type SkKind = "poly" | "rect" | "circle" | "wall" | "line" | "arc";
 export type SkShape = {
   id: string; kind: SkKind;
-  /** poly / wall: the points; rect: two opposite corners; circle: centre and a point on the rim. */
+  /**
+   * poly / wall: the points; rect: two opposite corners; circle: centre and a point on the rim;
+   * line: its two ends; arc: start, a point on the arc, end.
+   */
   pts: SkPt[];
+  /** Polylines only: an open polyline (no area: it stays a flat drawing line). Closed when absent. */
+  open?: true;
   /** Walls only: a closed wall goes round back to its first point. Polys are always closed. */
   closed?: boolean;
   /** Raised this high (mm), starting at `z` (mm, default 0). An automatic hole goes through the shape around it instead. */
@@ -91,8 +96,67 @@ export function wallPolys(pts: SkPt[], t: number, closed: boolean): SkPt[][] {
   return closed && n > 2 ? [left, right] : [[...left, ...right.reverse()]];
 }
 
-/** The plan outline(s) of a shape, as polygons (filled even-odd). */
+/**
+ * Lines, arcs and open polylines have no area: they stay flat on the drawing (construction and
+ * outline geometry, like AutoCAD's), are never raised into the solid and never make holes.
+ */
+export const isFlat = (s: SkShape) => s.kind === "line" || s.kind === "arc" || (s.kind === "poly" && !!s.open);
+
+/** The circle through three points (centre, radius), or null when they are in a line. */
+export function circleThrough(a: SkPt, b: SkPt, c: SkPt): { c: SkPt; r: number } | null {
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+  const span = Math.max(dist(a, b), dist(b, c), dist(a, c));
+  if (!(span > 1e-9) || Math.abs(d) < 1e-9 * span * span) return null;
+  const a2 = a[0] * a[0] + a[1] * a[1], b2 = b[0] * b[0] + b[1] * b[1], c2 = c[0] * c[0] + c[1] * c[1];
+  const ux = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d;
+  const uy = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d;
+  return { c: [ux, uy], r: Math.hypot(a[0] - ux, a[1] - uy) };
+}
+/**
+ * An arc through start a, a point b on it, and end c: its centre, radius, start angle and signed sweep
+ * (radians; positive = anticlockwise). Null when the points are in a line (no arc passes through them).
+ */
+export function arcGeom(a: SkPt, b: SkPt, c: SkPt): { c: SkPt; r: number; a0: number; sweep: number } | null {
+  const circ = circleThrough(a, b, c);
+  if (!circ || dist(a, c) < 1e-9) return null;
+  const ang = (p: SkPt) => Math.atan2(p[1] - circ.c[1], p[0] - circ.c[0]);
+  const TAU = 2 * Math.PI, ccw = (from: number, to: number) => (((to - from) % TAU) + TAU) % TAU;
+  const a0 = ang(a), toB = ccw(a0, ang(b)), toC = ccw(a0, ang(c));
+  // Anticlockwise from a reaches b before c: the arc runs anticlockwise; otherwise clockwise.
+  return { c: circ.c, r: circ.r, a0, sweep: toB < toC ? toC : toC - TAU };
+}
+/**
+ * The 3-point form of an arc given by centre, start and the direction of its end (AutoCAD's
+ * centre-start-end: anticlockwise from the start). Null when the end lies in the start direction.
+ */
+export function arcFromCentre(c: SkPt, start: SkPt, endDir: SkPt): [SkPt, SkPt, SkPt] | null {
+  const r = dist(c, start);
+  if (!(r > 1e-9) || dist(c, endDir) < 1e-9) return null;
+  const a0 = Math.atan2(start[1] - c[1], start[0] - c[0]), a1 = Math.atan2(endDir[1] - c[1], endDir[0] - c[0]);
+  const TAU = 2 * Math.PI, sweep = (((a1 - a0) % TAU) + TAU) % TAU;
+  if (sweep < 1e-9) return null;
+  const at = (a: number): SkPt => [r3(c[0] + r * Math.cos(a)), r3(c[1] + r * Math.sin(a))];
+  return [start, at(a0 + sweep / 2), at(a1)];
+}
+/** Points along an arc, never more than `tol` mm from the true curve. */
+export function arcPoints(a: SkPt, b: SkPt, c: SkPt, tol = 0.01): SkPt[] {
+  const g = arcGeom(a, b, c);
+  if (!g) return [a, c];
+  const n = Math.max(2, Math.ceil((Math.abs(g.sweep) / (2 * Math.PI)) * circleSegments(g.r, tol)));
+  return Array.from({ length: n + 1 }, (_, i) => (i === 0 ? a : i === n ? c : [g.c[0] + g.r * Math.cos(g.a0 + (g.sweep * i) / n), g.c[1] + g.r * Math.sin(g.a0 + (g.sweep * i) / n)] as SkPt));
+}
+
+/** How a shape is drawn on the plan: its lines, each closed or open. */
+export function shapeLines(s: SkShape): { pts: SkPt[]; closed: boolean }[] {
+  if (s.kind === "line") return [{ pts: s.pts.slice(0, 2), closed: false }];
+  if (s.kind === "arc") return s.pts.length === 3 ? [{ pts: arcPoints(s.pts[0], s.pts[1], s.pts[2]), closed: false }] : [];
+  if (s.kind === "poly" && s.open) return [{ pts: s.pts, closed: false }];
+  return shapePolys(s).map((pts) => ({ pts, closed: true }));
+}
+
+/** The plan outline(s) of a shape, as polygons (filled even-odd). Flat shapes (lines, arcs, open polylines) have none. */
 export function shapePolys(s: SkShape): SkPt[][] {
+  if (isFlat(s)) return [];
   switch (s.kind) {
     case "rect": {
       const [[x1, y1], [x2, y2]] = s.pts;
@@ -109,10 +173,13 @@ export function shapePolys(s: SkShape): SkPt[][] {
 
 /** Why a shape cannot be raised yet, or null when it can. */
 export function shapeProblem(s: SkShape): string | null {
-  if (!(s.h > 0)) return "Give it a height above 0 mm.";
+  if (!isFlat(s) && !(s.h > 0)) return "Give it a height above 0 mm.";
   if (s.kind === "rect") { const [[x1, y1], [x2, y2]] = s.pts; if (Math.abs(x2 - x1) < 0.1 || Math.abs(y2 - y1) < 0.1) return "The rectangle has no area."; }
   if (s.kind === "circle" && dist(s.pts[0], s.pts[1]) < 0.05) return "The circle has no size.";
-  if (s.kind === "poly" && (s.pts.length < 3 || Math.abs(polyArea(s.pts)) < 0.01)) return "An outline needs at least 3 points around an area.";
+  if (s.kind === "line" && (s.pts.length !== 2 || dist(s.pts[0], s.pts[1]) < 0.001)) return "The line has no length.";
+  if (s.kind === "arc" && (s.pts.length !== 3 || !arcGeom(s.pts[0], s.pts[1], s.pts[2]))) return "No arc passes through these points (they are in a line, or the start is the end).";
+  if (s.kind === "poly" && s.open && (s.pts.length < 2 || s.pts.slice(1).every((p) => dist(p, s.pts[0]) < 0.001))) return "A polyline needs at least 2 different points.";
+  if (s.kind === "poly" && !s.open && (s.pts.length < 3 || Math.abs(polyArea(s.pts)) < 0.01)) return "An outline needs at least 3 points around an area.";
   if (s.kind === "wall") { if (s.pts.length < 2) return "A wall needs at least 2 points."; if (!((s.thick ?? 0) > 0)) return "Give the wall a thickness."; }
   return null;
 }
@@ -136,7 +203,7 @@ export function circlePoly(c: SkPt, r: number, outside: boolean): SkPt[] {
   return Array.from({ length: n }, (_, i) => { const a = a0 + (2 * Math.PI * i) / n; return [c[0] + R * Math.cos(a), c[1] + R * Math.sin(a)] as SkPt; });
 }
 
-const isArea = (s: SkShape) => s.kind !== "wall";
+const isArea = (s: SkShape) => s.kind !== "wall" && !isFlat(s);
 function inPolys(p: SkPt, polys: SkPt[][]) {
   let inside = false;
   for (const poly of polys) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -214,7 +281,7 @@ export function sketchFeatures(sk: Sketch, opts: SketchBuild = {}): Feature[] {
   const byId = new Map(sk.shapes.map((s) => [s.id, s]));
   const first: SkShape[] = [], later: SkShape[] = [];
   for (const s of sk.shapes) {
-    if (shapeProblem(s)) continue;
+    if (shapeProblem(s) || isFlat(s)) continue;
     (s.op === "auto" && (res.get(s.id)?.depth ?? 0) > 0 ? later : first).push(s);
   }
   later.sort((a, b) => res.get(a.id)!.depth - res.get(b.id)!.depth);
@@ -250,7 +317,7 @@ export function applySketch(part: PartDef, sk: Sketch, opts: SketchBuild = {}): 
 export const hasCompensatedHoles = (part: PartDef) => {
   if (!part.sketch) return false;
   const res = resolveSketch(part.sketch);
-  return part.sketch.shapes.some((s) => s.v === 2 && s.kind !== "wall" && res.get(s.id)?.op === "cut");
+  return part.sketch.shapes.some((s) => s.v === 2 && isArea(s) && res.get(s.id)?.op === "cut");
 };
 /**
  * The part as it should be printed: holes drawn on the board widened by `comp` mm (the part's own
@@ -264,8 +331,9 @@ export function forPrinting(part: PartDef, comp: number): PartDef {
 /** Lengths of every edge of a shape, for the dimensions shown on the plan. */
 export function edgeLengths(s: SkShape): { a: SkPt; b: SkPt; len: number }[] {
   if (s.kind === "circle") return [];
+  if (s.kind === "arc") return [];
   const p = s.kind === "rect" ? shapePolys(s)[0] : s.pts;
-  const closed = s.kind !== "wall" || !!s.closed;
+  const closed = s.kind === "wall" ? !!s.closed : s.kind !== "line" && !s.open;
   const out: { a: SkPt; b: SkPt; len: number }[] = [];
   for (let i = 0; i + (closed ? 0 : 1) < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; out.push({ a, b, len: dist(a, b) }); }
   return out;
@@ -279,13 +347,14 @@ export function cleanSketch(raw: unknown): Sketch | undefined {
   const pt = (v: unknown): SkPt | null => (Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 100000) ? [v[0], v[1]] : null);
   const shapes = d.shapes.slice(0, 300).flatMap((x): SkShape[] => {
     const s = x as Record<string, unknown>;
-    if (!s || typeof s.id !== "string" || !/^[\w-]{1,40}$/.test(s.id) || !["poly", "rect", "circle", "wall"].includes(s.kind as string)) return [];
+    if (!s || typeof s.id !== "string" || !/^[\w-]{1,40}$/.test(s.id) || !["poly", "rect", "circle", "wall", "line", "arc"].includes(s.kind as string)) return [];
     const pts = Array.isArray(s.pts) ? s.pts.slice(0, 1000).map(pt).filter((p): p is SkPt => !!p) : [];
     const kind = s.kind as SkKind;
-    if ((kind === "rect" || kind === "circle") && pts.length !== 2) return [];
+    if ((kind === "rect" || kind === "circle" || kind === "line") && pts.length !== 2) return [];
+    if (kind === "arc" && pts.length !== 3) return [];
     const v2 = s.v === 2;
     return [{ id: s.id, kind, pts, h: num(s.h, 0, 100000, 10), op: s.op === "cut" ? "cut" : s.op === "auto" && v2 ? "auto" : "add", ...(v2 ? { v: 2 as const } : {}),
-      ...(s.closed === true ? { closed: true } : {}), ...(s.z !== undefined ? { z: num(s.z, -100000, 100000, 0) } : {}),
+      ...(s.closed === true ? { closed: true } : {}), ...(kind === "poly" && s.open === true ? { open: true as const } : {}), ...(s.z !== undefined ? { z: num(s.z, -100000, 100000, 0) } : {}),
       ...(kind === "wall" ? { thick: num(s.thick, 0.1, 10000, 4) } : {}), ...(typeof s.name === "string" ? { name: s.name.slice(0, 60) } : {}) }];
   });
   return { shapes, grid: num(d.grid, 0, 1000, 5) };

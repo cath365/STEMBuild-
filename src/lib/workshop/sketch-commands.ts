@@ -1,29 +1,34 @@
 // The drawing board's commands, AutoCAD style, as pure functions (the board only draws and passes
-// clicks and typed text in): type a command (REC, C, PL, WALL) and Enter, then click points or type
+// clicks and typed text in): type a command (L, PL, REC, C, A, WALL) and Enter, then click points or type
 // them. Typed points: "20,10" absolute, "@20,10" relative to the last point, "@50<30" length<angle
 // from the last point, "50<30" length<angle from the origin, or a bare length "50" along the pointer's
 // direction (direct distance entry). Every step returns the new board and, when something is wrong, a
 // plain message; on an error the board is returned unchanged.
 
-import { dist, shapeProblem, type SkKind, type SkPt, type SkShape, type Sketch } from "./sketch";
+import { arcFromCentre, arcGeom, dist, isFlat, shapeProblem, type SkKind, type SkPt, type SkShape, type Sketch } from "./sketch";
 
 export type Tool = "select" | SkKind;
-export type Draft = { kind: SkKind; pts: SkPt[] } | null;
+/** The shape being drawn. `centre`: an arc started from its centre (centre, start, end). */
+export type Draft = { kind: SkKind; pts: SkPt[]; centre?: true } | null;
 export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind };
 export type Defaults = { h: number; wallH: number; thick: number; op: SkShape["op"] };
 export type Msg = { kind: "error" | "info"; text: string };
 export type Step = { board: Board; msg?: Msg; /** The shape this step finished, if any. */ made?: string; /** Undo was asked for (U). */ undo?: true; /** Redo was asked for (REDO). */ redo?: true };
 
 /** Command names and their short forms (as in AutoCAD). */
-export const ALIASES: Record<string, Tool | "line" | "undo" | "redo"> = {
+export const ALIASES: Record<string, Tool | "undo" | "redo"> = {
   REC: "rect", RECT: "rect", RECTANG: "rect", RECTANGLE: "rect",
   C: "circle", CIRCLE: "circle",
   PL: "poly", PLINE: "poly", POLYLINE: "poly", OUTLINE: "poly",
   WA: "wall", WALL: "wall",
   L: "line", LINE: "line",
+  A: "arc", ARC: "arc",
   U: "undo", UNDO: "undo", REDO: "redo",
 };
-export const COMMAND_OF: Record<SkKind, string> = { rect: "REC", circle: "C", poly: "PL", wall: "WALL" };
+export const COMMAND_OF: Record<SkKind, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL" };
+const NAME_OF: Record<SkKind, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall" };
+const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), WALL, U (undo), REDO";
+const NEXT_POINT = "Next point: click, type a length along the pointer, x,y, @dx,dy or @length<angle.";
 const LIMIT = 100000;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const NUM = /^[-+]?(\d+(\.\d*)?|\.\d+)$/;
@@ -35,10 +40,14 @@ const POINT_HELP = "Type a point as x,y (e.g. 20,10), @dx,dy from the last point
 export function prompt(b: Board): string {
   const d = b.draft;
   switch (b.tool) {
-    case "select": return `Type a command (REC, C, PL, WALL) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "select": return `Type a command (L, PL, REC, C, A, WALL) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "line": return !d ? "Line, first point: click, or type x,y (e.g. 0,0)." : `${NEXT_POINT} Enter ends${d.pts.length >= 3 ? "; C closes back to the first point" : ""}.`;
+    case "arc":
+      if (d?.centre) return !d.pts.length ? "Arc centre: click, or type x,y." : d.pts.length === 1 ? "Start point (sets the radius): click, or type x,y, @dx,dy or @length<angle." : "End point: click or type it; the arc runs anticlockwise from the start to this direction.";
+      return !d ? "Arc, start point: click, or type x,y. Or type C to start from the centre." : d.pts.length === 1 ? "Second point on the arc: click, or type x,y or @dx,dy." : "End point of the arc: click, or type x,y or @dx,dy.";
     case "rect": return d ? "Opposite corner: click, or type @width,height (e.g. @60,40) or x,y." : "Rectangle, first corner: click, or type x,y (e.g. 0,0).";
     case "circle": return d ? "Radius: type it (1.5), or d and the diameter (d3), or click a point on the edge." : "Circle, centre: click, or type x,y (e.g. 5,5).";
-    case "poly": return !d ? "Outline, first point: click, or type x,y." : `Next point: click, type a length along the pointer, x,y, @dx,dy or @length<angle.${d.pts.length >= 3 ? " C or Enter closes the outline." : ""}`;
+    case "poly": return !d ? "Polyline, first point: click, or type x,y." : `${NEXT_POINT} Enter ends it open${d.pts.length >= 3 ? "; C (or a click on the first point) closes it into an area" : ""}.`;
     case "wall": return !d ? "Wall, start point (middle of the wall): click, or type x,y." : `Next point: click, type a length, x,y, @dx,dy or @length<angle. Enter ends the wall${d.pts.length >= 3 ? "; C closes the room" : ""}.`;
   }
 }
@@ -92,14 +101,23 @@ export function startTool(b: Board, tool: Tool): Step {
   return { board: { ...b, tool, draft: null } };
 }
 
-function makeShape(b: Board, kind: SkKind, pts: SkPt[], def: Defaults, newId: () => string, closed = false): Step {
+function newShape(kind: SkKind, pts: SkPt[], def: Defaults, newId: () => string, closed = false, open = false): SkShape {
   const s: SkShape = { id: newId(), kind, pts, h: kind === "wall" ? def.wallH : def.h,
     // A wall is never found inside a shape, so "automatic" means solid for it.
     op: kind === "wall" && def.op === "auto" ? "add" : def.op, v: 2,
-    ...(kind === "wall" ? { thick: def.thick, ...(closed ? { closed: true } : {}) } : {}) };
-  const problem = shapeProblem(s);
-  if (problem) return err(b, problem);
-  return { board: { ...b, sk: { ...b.sk, shapes: [...b.sk.shapes, s] }, draft: null, last: kind }, made: s.id };
+    ...(kind === "wall" ? { thick: def.thick, ...(closed ? { closed: true } : {}) } : {}),
+    ...(kind === "poly" && open ? { open: true as const } : {}) };
+  // Lines, arcs and open polylines stay flat: never holes, never solids.
+  if (isFlat(s)) s.op = "add";
+  return s;
+}
+/** Adds the shapes one command made (one undo step), or explains why it cannot. */
+function addShapes(b: Board, kind: SkKind, shapes: SkShape[]): Step {
+  for (const s of shapes) { const problem = shapeProblem(s); if (problem) return err(b, problem); }
+  return { board: { ...b, sk: { ...b.sk, shapes: [...b.sk.shapes, ...shapes] }, draft: null, last: kind }, made: shapes.at(-1)!.id };
+}
+function makeShape(b: Board, kind: SkKind, pts: SkPt[], def: Defaults, newId: () => string, closed = false, open = false): Step {
+  return addShapes(b, kind, [newShape(kind, pts, def, newId, closed, open)]);
 }
 
 /** A point given by a click (already snapped) or by typing. */
@@ -107,6 +125,7 @@ export function pointInput(b: Board, p: SkPt, def: Defaults, newId: () => string
   if (b.tool === "select") return { board: b };
   const d = b.draft;
   if (!d) return { board: { ...b, draft: { kind: b.tool, pts: [p] } } };
+  if (!d.pts.length) return { board: { ...b, draft: { ...d, pts: [p] } } };
   const first = d.pts[0], last = d.pts.at(-1)!;
   if (d.kind === "rect") {
     if (Math.abs(p[0] - first[0]) < 1e-9 || Math.abs(p[1] - first[1]) < 1e-9) return err(b, "The rectangle has no area: the opposite corner must differ in both x and y.");
@@ -116,17 +135,40 @@ export function pointInput(b: Board, p: SkPt, def: Defaults, newId: () => string
     if (dist(p, first) < 1e-9) return err(b, "The circle needs a size above 0.");
     return makeShape(b, "circle", [first, p], def, newId);
   }
+  if (d.kind === "arc") {
+    if (dist(p, last) < 1e-9) return err(b, "That point is the same as the last one.");
+    if (d.pts.length === 1) return { board: { ...b, draft: { ...d, pts: [...d.pts, p] } } };
+    if (d.centre) {
+      const pts = arcFromCentre(first, last, p);
+      if (!pts) return err(b, "The end must be in a different direction from the start.");
+      return makeShape(b, "arc", pts, def, newId);
+    }
+    if (dist(p, first) < 1e-9) return err(b, "The end of an arc cannot be its start: use C (circle) for a full circle.");
+    if (!arcGeom(first, last, p)) return err(b, "The three points are in a line: no arc passes through them.");
+    return makeShape(b, "arc", [first, last, p], def, newId);
+  }
   if (dist(p, last) < 1e-9) return err(b, "That point is the same as the last one.");
   return { board: { ...b, draft: { ...d, pts: [...d.pts, p] } } };
 }
 
-/** Ends an outline or a wall: `close` closes it (an outline always closes). */
+/** Ends a line, polyline or wall: `close` joins the last point back to the first. */
 export function finish(b: Board, close: boolean, def: Defaults, newId: () => string): Step {
   const d = b.draft;
   if (!d) return { board: b };
+  if (d.kind === "line") {
+    if (d.pts.length < 2) return err(b, "A line needs a second point.");
+    if (close && d.pts.length < 3) return err(b, "Closing needs at least 3 points.");
+    const ends = close ? [...d.pts, d.pts[0]] : d.pts;
+    // Every segment is its own line (as in AutoCAD), all made by this one command.
+    return addShapes(b, "line", ends.slice(1).map((q, i) => newShape("line", [ends[i], q], def, newId)));
+  }
   if (d.kind === "poly") {
-    if (d.pts.length < 3) return err(b, "An outline needs at least 3 points.");
-    return makeShape(b, "poly", d.pts, def, newId);
+    if (close) {
+      if (d.pts.length < 3) return err(b, "Closing a polyline needs at least 3 points.");
+      return makeShape(b, "poly", d.pts, def, newId);
+    }
+    if (d.pts.length < 2) return err(b, "A polyline needs at least 2 points.");
+    return makeShape(b, "poly", d.pts, def, newId, false, true);
   }
   if (d.kind === "wall") {
     if (d.pts.length < 2) return err(b, "A wall needs at least 2 points.");
@@ -146,24 +188,25 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
   const t = text.trim();
   const d = b.draft;
   if (!t) {
-    // Enter on its own: end the outline / wall, or repeat the last command.
-    if (d && (d.kind === "poly" || d.kind === "wall")) return finish(b, d.kind === "poly", def, newId);
+    // Enter on its own: end the line / polyline (open) / wall, or repeat the last command.
+    if (d && (d.kind === "line" || d.kind === "poly" || d.kind === "wall")) return finish(b, false, def, newId);
     if (!d && b.tool === "select" && b.last) return startTool(b, b.last);
     return { board: b };
   }
   const word = t.toUpperCase();
   if (/^[A-Z]+$/.test(word)) {
-    if (d && (word === "C" || word === "CLOSE") && (d.kind === "poly" || d.kind === "wall")) return finish(b, true, def, newId);
+    if (d && (word === "C" || word === "CLOSE") && (d.kind === "line" || d.kind === "poly" || d.kind === "wall")) return finish(b, true, def, newId);
+    // ARC, then C: start from the centre (centre, start, end).
+    if (b.tool === "arc" && (!d || !d.pts.length) && ["C", "CE", "CENTER", "CENTRE"].includes(word)) return { board: { ...b, draft: { kind: "arc", pts: [], centre: true } } };
     if (d && d.kind === "circle" && /^[RD]$/.test(word)) return err(b, "Type the number right after it: d3 for a 3 mm diameter, or r1.5.");
     const cmd = ALIASES[word];
-    if (!cmd) return err(b, `Unknown command "${t}". Commands: REC (rectangle), C (circle), PL (outline), WALL, U (undo), REDO.`);
+    if (!cmd) return err(b, `Unknown command "${t}". Commands: ${COMMANDS_HELP}.`);
     if (cmd === "undo") return { board: b, undo: true };
     if (cmd === "redo") return d ? err(b, "Finish or cancel (Esc) the shape you are drawing before REDO.") : { board: b, redo: true };
-    if (d) return err(b, `Finish this ${d.kind === "poly" ? "outline" : d.kind} first (Enter), or press Esc to cancel it.`);
-    if (cmd === "line") return err(b, "LINE arrives in a later step. Use PL for a closed outline, or WALL for walls.");
+    if (d) return err(b, `Finish this ${NAME_OF[d.kind]} first (Enter), or press Esc to cancel it.`);
     return startTool(b, cmd);
   }
-  if (b.tool === "select") return err(b, `"${t}" is not a command. Type REC, C, PL or WALL first.`);
+  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A or WALL first.`);
   // A circle's radius.
   if (d && d.kind === "circle" && !/[,<@]/.test(t)) {
     const r = parseRadius(t);

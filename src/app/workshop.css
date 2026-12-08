@@ -231,11 +231,14 @@
 .ws-sk-shape.add { fill: #3b82f633; stroke: #6cb6ff; }
 .ws-sk-shape.wall { fill: #94a3b855; stroke: #cbd5e1; }
 .ws-sk-shape.cut { fill: #ef444433; stroke: #ff6b6b; stroke-dasharray: 5 3; }
+/* Lines, arcs and open polylines: flat drawing lines, never filled. */
+.ws-sk-shape.flat { fill: none; stroke: #e2e8f0; stroke-linecap: round; stroke-linejoin: round; }
 .ws-sk-shape.sel { stroke: #fbbf24; stroke-width: 2.5; }
 .ws-sk-centre { fill: none; stroke: #cbd5e188; stroke-dasharray: 8 4 2 4; stroke-width: 1; }
 .ws-sk-grip { fill: #fbbf24; stroke: #111; cursor: move; }
 .ws-sk-dim { fill: #e2e8f0; font: 11px system-ui, sans-serif; text-anchor: middle; dominant-baseline: middle; paint-order: stroke; stroke: #0f1724; stroke-width: 3px; pointer-events: none; }
 .ws-sk-draft { fill: #fbbf2422; stroke: #fbbf24; stroke-width: 1.5; }
+.ws-sk-draft.open { fill: none; }
 .ws-sk-rubber { stroke: #fbbf24; stroke-width: 1.5; stroke-dasharray: 6 4; fill: none; }
 .ws-sk-rubber.solid { stroke-dasharray: none; }
 .ws-sk-live { fill: #fde68a; font: 600 12px system-ui, sans-serif; paint-order: stroke; stroke: #0f1724; stroke-width: 3px; pointer-events: none; }

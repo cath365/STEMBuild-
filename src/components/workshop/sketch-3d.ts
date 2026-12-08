@@ -77,15 +77,16 @@ export class SketchPreview {
   }
 
   /** The plan lines on the ground (add shapes blue, cut shapes red) and a grid under them. */
-  setPlan(outlines: { polys: SkPt[][]; cut: boolean }[], grid: number) {
+  /** The plan drawn on the ground: closed outlines, and open lines (`open`); flat drawing lines in grey. */
+  setPlan(outlines: { polys: SkPt[][]; cut: boolean; open?: boolean; flat?: boolean }[], grid: number) {
     if (this.plan) { this.root.remove(this.plan); dispose(this.plan); }
     if (this.grid) { this.root.remove(this.grid); this.grid.geometry.dispose(); (this.grid.material as THREE.Material).dispose(); }
     const plan = new THREE.Group();
     const box = new THREE.Box2();
     for (const o of outlines) for (const p of o.polys) {
       if (p.length < 2) continue;
-      const pts = [...p, p[0]].map(([x, y]) => { box.expandByPoint(new THREE.Vector2(x, y)); return new THREE.Vector3(x, y, 0.05); });
-      plan.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: o.cut ? "#ff6b6b" : "#6cb6ff" })));
+      const pts = (o.open ? p : [...p, p[0]]).map(([x, y]) => { box.expandByPoint(new THREE.Vector2(x, y)); return new THREE.Vector3(x, y, 0.05); });
+      plan.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: o.flat ? "#b8c0cc" : o.cut ? "#ff6b6b" : "#6cb6ff" })));
     }
     this.plan = plan; this.root.add(plan);
     const size = box.isEmpty() ? 200 : Math.max(box.max.x - box.min.x, box.max.y - box.min.y) * 1.6 + 40;
