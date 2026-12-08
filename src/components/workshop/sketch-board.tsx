@@ -15,6 +15,8 @@ import { emptyHistory, record, redo as redoHistory, undo as undoHistory, type Hi
 import { wid } from "@/lib/workshop/project";
 import { angleOf, applySketch, arcFromCentre, arcGeom, arcPoints, dist, edgeLengths, isFlat, resolveSketch, shapeLines, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
 import { cancel, COMMAND_OF, finish, pointInput, prompt, startTool, textInput, type Board, type Draft, type Msg, type Step, type Tool } from "@/lib/workshop/sketch-commands";
+import { findSnap, SNAP_KINDS, SNAP_NAME, snapPoints, type SnapHit, type SnapKind } from "@/lib/workshop/snaps";
+import { useStoredValue } from "@/lib/use-stored-value";
 import { SketchPreview } from "./sketch-3d";
 
 type SnapMode = "free" | "ortho" | "angle";
@@ -54,6 +56,8 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const [mode, setMode] = useState<SnapMode>("angle");
   const [draft, setDraft] = useState<Draft>(null);
   const [cursor, setCursor] = useState<SkPt | null>(null);
+  /** The object snap the pointer is on (its marker is shown), if any. */
+  const [snapHit, setSnapHit] = useState<SnapHit | null>(null);
   const [typed, setTyped] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag>(null);
@@ -135,13 +139,21 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const pickTool = (t: Tool) => { setText(""); run(t === "select" ? cancel(latest().board) : startTool(latest().board, t), t === "select" ? undefined : COMMAND_OF[t as SkKind]); };
 
   // ---- snapping: other corners first (8 px), then the grid / angle steps
-  const corners = useMemo(() => sk.shapes.flatMap((s) => (s.kind === "rect" ? shapePolys(s)[0] : s.kind === "circle" ? [s.pts[0]] : s.kind === "arc" ? [s.pts[0], s.pts[2]] : s.pts)), [sk]);
-  const snapPt = (raw: SkPt, from: SkPt | null): SkPt => {
-    const near = [...corners, ...(draft?.pts ?? [])].find((c) => dist(c, raw) * k < 8);
-    if (near) return near;
+  // Object snaps (endpoint, midpoint, centre, intersection): each switchable, all with F3; remembered.
+  // Stored as the kinds that are on, with "!" in front when snapping is off as a whole.
+  const [osRaw, setOsRaw] = useStoredValue("stembuild-workshop-osnap");
+  const osOn = !osRaw?.startsWith("!");
+  const osKinds = (osRaw === null ? SNAP_KINDS : SNAP_KINDS.filter((x) => osRaw.replace(/^!/, "").split(",").includes(x)));
+  const setOs = (on: boolean, kinds: SnapKind[]) => setOsRaw(`${on ? "" : "!"}${kinds.join(",")}`);
+  const snapPts = useMemo(() => snapPoints(sk), [sk]);
+  /** Where a pointer position lands: on an object snap within 10 px, else on the grid / ortho / angle steps. */
+  const snapAt = (raw: SkPt, from: SkPt | null): { p: SkPt; hit: SnapHit | null } => {
+    const hit = osOn ? findSnap(snapPts, raw, 10 / k, osKinds, draft?.pts ?? []) : null;
+    if (hit) return { p: hit.pt, hit };
     const m: SnapMode = shift ? "ortho" : mode;
-    return snap(raw, sk.grid, draft && multi(draft.kind) ? from : null, m);
+    return { p: snap(raw, sk.grid, draft && multi(draft.kind) ? from : null, m), hit: null };
   };
+  const snapPt = (raw: SkPt, from: SkPt | null): SkPt => snapAt(raw, from).p;
 
   // ---- keyboard, AutoCAD style: everything typed goes to the command line; Enter or Space runs it,
   // Esc cancels, Ctrl+Z undoes, F8 toggles ortho. Number fields in the toolbar keep their own typing.
@@ -160,7 +172,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         if (key === "y" || (key === "z" && e.shiftKey)) { e.preventDefault(); setMsg(redoMsg(redo())); return; }
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // F8: ortho on / off, F3: object snaps on / off; both work in the middle of a command.
       if (e.key === "F8") { e.preventDefault(); setMode((m) => (m === "ortho" ? "angle" : "ortho")); return; }
+      if (e.key === "F3") { e.preventDefault(); setOs(!osOn, osKinds); setSnapHit(null); return; }
       const L = latest();
       if (e.key === "Escape") {
         e.preventDefault();
@@ -222,7 +236,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       setSk({ ...sk, shapes: sk.shapes.map((s) => (s.id === drag.id ? { ...s, pts } : s)) });
       return;
     }
-    setCursor(tool === "select" ? raw : snapPt(raw, draft?.pts.at(-1) ?? null));
+    if (tool === "select") { setCursor(raw); setSnapHit(null); return; }
+    const at = snapAt(raw, draft?.pts.at(-1) ?? null);
+    setCursor(at.p); setSnapHit(at.hit);
   };
   // A drag is one command: recorded once, when the button is let go, and only if something moved.
   const onUp = () => { setPan(null); if (drag && sk !== drag.before) commit(sk, undefined, drag.before); setDrag(null); };
@@ -370,7 +386,11 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
           {TOOLS.map((t) => <button key={t.id} type="button" className={tool === t.id ? "active" : ""} aria-pressed={tool === t.id} onClick={() => pickTool(t.id)} title={t.id === "select" ? "Select (Esc)" : `${t.label}: type ${t.key} and Enter`} data-testid={`sk-tool-${t.id}`}>{t.label} <kbd>{t.key}</kbd></button>)}
         </span>
         <label>Grid <select value={sk.grid} onChange={(e) => setSk({ ...sk, grid: Number(e.target.value) })} aria-label="Grid">{[0, 0.5, 1, 2, 5, 10, 50, 100].map((g) => <option key={g} value={g}>{g ? `${g} mm` : "off"}</option>)}</select></label>
-        <label>Snap <select value={mode} onChange={(e) => setMode(e.target.value as SnapMode)} aria-label="Snap angle" data-testid="sk-snap"><option value="angle">15° steps</option><option value="ortho">Ortho 90° (F8)</option><option value="free">Free</option></select></label>
+        <span className="ws-sk-osnap" role="group" aria-label="Object snaps">
+          <label title="Object snaps on or off (F3)"><input type="checkbox" checked={osOn} onChange={(e) => setOs(e.target.checked, osKinds)} data-testid="sk-osnap" /> Snap to</label>
+          {SNAP_KINDS.map((x) => <label key={x} title={`Snap to ${SNAP_NAME[x].toLowerCase()}s`} className={osOn ? "" : "off"}><input type="checkbox" checked={osKinds.includes(x)} onChange={(e) => setOs(osOn, e.target.checked ? SNAP_KINDS.filter((y) => y === x || osKinds.includes(y)) : osKinds.filter((y) => y !== x))} data-testid={`sk-os-${x}`} /> {SNAP_NAME[x].replace("Intersection", "Cross").replace("point", "")}</label>)}
+        </span>
+        <label>Angle <select value={mode} onChange={(e) => setMode(e.target.value as SnapMode)} aria-label="Snap angle" data-testid="sk-snap"><option value="angle">15° steps</option><option value="ortho">Ortho 90° (F8)</option><option value="free">Free</option></select></label>
         <label title="Height of the next shape">Height <input type="number" min={0.2} step={1} value={next.h} onChange={(e) => setNext({ ...next, h: Math.max(0.2, Number(e.target.value) || 0.2) })} data-testid="sk-next-h" /></label>
         <label title="Height and thickness of the next wall">Wall <input type="number" min={0.2} step={1} value={next.wallH} onChange={(e) => setNext({ ...next, wallH: Math.max(0.2, Number(e.target.value) || 0.2) })} aria-label="Wall height" /> × <input type="number" min={0.4} step={0.5} value={next.thick} onChange={(e) => setNext({ ...next, thick: Math.max(0.4, Number(e.target.value) || 0.4) })} aria-label="Wall thickness" data-testid="sk-next-thick" /></label>
         <select value={next.op} onChange={(e) => setNext({ ...next, op: e.target.value as SkShape["op"] })} aria-label="Next shape: solid or hole" title="Automatic: a shape drawn inside another is a hole through it; a shape inside a hole is solid again" data-testid="sk-next-op"><option value="auto">Auto: inside = hole</option><option value="add">Always solid</option><option value="cut">Always a hole</option></select>
@@ -383,12 +403,21 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       <p className="ws-sk-hint" data-testid="sk-hint"><b>{TOOLS.find((t) => t.id === tool)!.label}:</b> {hint}</p>
       <div className="ws-sk-body">
         <div className="ws-sk-plan">
-          <svg ref={svgRef} width="100%" height="100%" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setCursor(null)} onWheel={onWheel}
+          <svg ref={svgRef} width="100%" height="100%" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { setCursor(null); setSnapHit(null); }} onWheel={onWheel}
             onDoubleClick={() => { const b = latest().board, d = b.draft; if (d && multi(d.kind)) run(finish(b, false, next, newId)); }} onContextMenu={(e) => e.preventDefault()} data-testid="sk-plan" style={{ cursor: tool === "select" ? "default" : "crosshair" }}>
             <g className="ws-sk-grid">{grid}</g>
             {[...sk.shapes].sort((a, b) => Number(b.id === sel) - Number(a.id === sel)).map(shapeEl)}
             {draftEl}
             {cursor && tool !== "select" ? (() => { const [x, y] = toS(cursor); return <g className="ws-sk-cursor"><line x1={x - 10} x2={x + 10} y1={y} y2={y} /><line x1={x} x2={x} y1={y - 10} y2={y + 10} /></g>; })() : null}
+            {snapHit && tool !== "select" ? (() => {
+              // The snap marker, shaped as in AutoCAD: square endpoint, triangle midpoint, circle centre, X intersection.
+              const [x, y] = toS(snapHit.pt), s = 7;
+              const mark = snapHit.kind === "end" ? <rect x={x - s} y={y - s} width={2 * s} height={2 * s} />
+                : snapHit.kind === "mid" ? <polygon points={`${x},${y - s} ${x + s},${y + s * 0.8} ${x - s},${y + s * 0.8}`} />
+                : snapHit.kind === "cen" ? <circle cx={x} cy={y} r={s} />
+                : <><line x1={x - s} y1={y - s} x2={x + s} y2={y + s} /><line x1={x - s} y1={y + s} x2={x + s} y2={y - s} /></>;
+              return <g className="ws-sk-snap" data-testid="sk-snap-marker" data-kind={snapHit.kind}>{mark}<text x={x + 11} y={y + 18}>{SNAP_NAME[snapHit.kind]}</text></g>;
+            })() : null}
           </svg>
           {/* The command line: the last entries, what to give next, what is being typed, and any mistake. */}
           <div className="ws-sk-cmd" data-testid="sk-cmdline" aria-live="polite">
@@ -396,7 +425,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
             {msg ? <div className={msg.kind === "error" ? "ws-sk-cmd-error" : "ws-sk-cmd-info"} role={msg.kind === "error" ? "alert" : undefined} data-testid="sk-msg">{msg.text}</div> : null}
             <div className="ws-sk-cmd-now"><span data-testid="sk-prompt">{prompt(board)}</span> <kbd className="ws-sk-cmd-typed" data-testid="sk-typed">{typed}<i className="ws-sk-caret" /></kbd></div>
           </div>
-          <p className="ws-sk-status">{cursor ? `X ${f1(cursor[0])}  Y ${f1(cursor[1])} mm` : "Move over the plan"} · {shift ? "Ortho (Shift)" : mode === "ortho" ? "Ortho" : mode === "angle" ? "15° steps" : "free"} · grid {sk.grid || "off"} · scroll to zoom, right-drag to pan</p>
+          <p className="ws-sk-status">{cursor ? `X ${f1(cursor[0])}  Y ${f1(cursor[1])} mm` : "Move over the plan"} · <span data-testid="sk-ortho-status">{shift ? "Ortho (Shift)" : mode === "ortho" ? "Ortho on (F8)" : mode === "angle" ? "15° steps" : "free"}</span> · <span data-testid="sk-osnap-status">{osOn && osKinds.length ? `snap: ${osKinds.map((x) => SNAP_NAME[x]).join(", ")} (F3)` : "snap off (F3)"}</span> · grid {sk.grid || "off"} · scroll to zoom, right-drag to pan</p>
           {!sk.shapes.length && !draft ? <div className="ws-sk-welcome" data-testid="sk-welcome">
             <b>New here? Three steps:</b>
             <ol><li>Pick a tool above (Rectangle is a good start) and click two corners on the grid. The sizes show while you draw. Or type: <kbd>REC</kbd> Enter, <kbd>0,0</kbd> Enter, <kbd>@60,40</kbd> Enter.</li>
