@@ -11,13 +11,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { DEFAULT_COLOUR, type EvalResult, type PartDef } from "@/lib/workshop/cad";
 import { buildPart } from "@/lib/workshop/kernel-client";
+import { emptyHistory, record, redo as redoHistory, undo as undoHistory, type History } from "@/lib/workshop/history";
 import { wid } from "@/lib/workshop/project";
 import { angleOf, applySketch, dist, edgeLengths, resolveSketch, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
 import { cancel, COMMAND_OF, finish, pointInput, prompt, startTool, textInput, type Board, type Draft, type Msg, type Step, type Tool } from "@/lib/workshop/sketch-commands";
 import { SketchPreview } from "./sketch-3d";
 
 type SnapMode = "free" | "ortho" | "angle";
-type Drag = { id: string; vertex: number; start: SkPt; orig: SkShape } | null;
+type Drag = { id: string; vertex: number; start: SkPt; orig: SkShape; before: Sketch } | null;
 
 const TOOLS: { id: Tool; key: string; label: string; hint: string }[] = [
   { id: "select", key: "Esc", label: "Select", hint: "Click a shape to choose it. Drag a corner to move that corner, drag inside a shape to move all of it. Delete removes it. Its height and add/cut are in the list on the right." },
@@ -37,7 +38,7 @@ type Props = {
 
 export function SketchBoard({ part, onDone, onClose }: Props) {
   const [sk, setSk] = useState<Sketch>(() => structuredClone(part.sketch ?? { shapes: [], grid: 5 }));
-  const [history, setHistory] = useState<Sketch[]>([]);
+  const [hist, setHistState] = useState<History<Sketch>>(emptyHistory);
   const [tool, setTool] = useState<Tool>(part.sketch?.shapes.length ? "select" : "rect");
   const [mode, setMode] = useState<SnapMode>("angle");
   const [draft, setDraft] = useState<Draft>(null);
@@ -78,22 +79,41 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const board: Board = { sk, tool, draft, last };
   // The latest board and typed text, updated at once by every key and click: keys typed faster than the
   // screen redraws (or sent by a test) must never be lost or read stale. Synced after every render.
-  const live = useRef<{ board: Board; typed: string } | null>(null);
-  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last }, typed }; });
-  const latest = () => (live.current ??= { board, typed });
+  const live = useRef<{ board: Board; typed: string; hist: History<Sketch> } | null>(null);
+  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last }, typed, hist }; });
+  const latest = () => (live.current ??= { board, typed, hist });
+  const setHist = (h: History<Sketch>) => { latest().hist = h; setHistState(h); };
   const setText = (t: string) => { latest().typed = t; setTyped(t); };
-  const commit = (nextSk: Sketch) => { const L = latest(), prev = L.board.sk; L.board = { ...L.board, sk: nextSk }; setHistory((h) => [...h.slice(-49), prev]); setSk(nextSk); };
+  /** One command changed the sketch: one undo step (`group`: keystrokes in one field join one step). */
+  const commit = (nextSk: Sketch, group?: string, before?: Sketch) => {
+    const L = latest(), prev = before ?? L.board.sk;
+    L.board = { ...L.board, sk: nextSk };
+    setHist(record(L.hist, prev, group)); setSk(nextSk);
+  };
+  const restore = (s: Sketch) => { const L = latest(); L.board = { ...L.board, sk: s }; setSk(s); setSel((id) => (id && s.shapes.some((x) => x.id === id) ? id : null)); };
+  /** Undo: while drawing, the last point; otherwise the last command. False when there is nothing to undo. */
   const undo = () => {
     const L = latest(), d = L.board.draft;
-    if (d?.pts.length) { const nd = d.pts.length > 1 ? { ...d, pts: d.pts.slice(0, -1) } : null; L.board = { ...L.board, draft: nd }; setDraft(nd); return; }
-    const h = history.at(-1);
-    if (h) { L.board = { ...L.board, sk: h }; setSk(h); setHistory(history.slice(0, -1)); }
+    if (d?.pts.length) { const nd = d.pts.length > 1 ? { ...d, pts: d.pts.slice(0, -1) } : null; L.board = { ...L.board, draft: nd }; setDraft(nd); return true; }
+    const r = undoHistory(L.hist, L.board.sk);
+    if (!r) return false;
+    setHist(r.history); restore(r.restore); return true;
   };
+  const redo = () => {
+    const L = latest();
+    if (L.board.draft) return false;
+    const r = redoHistory(L.hist, L.board.sk);
+    if (!r) return false;
+    setHist(r.history); restore(r.restore); return true;
+  };
+  const undoMsg = (ok: boolean): Msg => (ok ? { kind: "info", text: "Undone." } : { kind: "error", text: "Nothing to undo." });
+  const redoMsg = (ok: boolean): Msg => (ok ? { kind: "info", text: "Redone." } : { kind: "error", text: "Nothing to redo." });
   const newId = () => wid("s");
   const run = (s: Step, echo?: string) => {
     const L = latest(), prev = L.board;
     if (echo !== undefined) setLog((l) => [...l.slice(-3), `${prev.tool === "select" && !prev.draft ? "Command" : TOOLS.find((t) => t.id === prev.tool)?.label}: ${echo}`]);
-    if (s.undo) { undo(); setMsg({ kind: "info", text: "Undone." }); return; }
+    if (s.undo) { setMsg(undoMsg(undo())); return; }
+    if (s.redo) { setMsg(redoMsg(redo())); return; }
     const b = s.board;
     if (b.sk !== prev.sk) commit(b.sk);
     L.board = b;
@@ -123,7 +143,11 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); el!.blur(); }
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === "z" && !e.shiftKey) { e.preventDefault(); setMsg(undoMsg(undo())); return; }
+        if (key === "y" || (key === "z" && e.shiftKey)) { e.preventDefault(); setMsg(redoMsg(redo())); return; }
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "F8") { e.preventDefault(); setMode((m) => (m === "ortho" ? "angle" : "ortho")); return; }
       const L = latest();
@@ -160,10 +184,10 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     if (tool === "select") {
       const s = sel ? sk.shapes.find((x) => x.id === sel) : undefined;
       const vi = s ? s.pts.findIndex((q) => dist(q, raw) * k < 8) : -1;
-      if (s && vi >= 0) { setHistory((h) => [...h.slice(-49), sk]); setDrag({ id: s.id, vertex: vi, start: raw, orig: s }); return; }
+      if (s && vi >= 0) { setDrag({ id: s.id, vertex: vi, start: raw, orig: s, before: sk }); return; }
       const hit = hitShape(raw);
       setSel(hit?.id ?? null);
-      if (hit) { setHistory((h) => [...h.slice(-49), sk]); setDrag({ id: hit.id, vertex: -1, start: raw, orig: hit }); }
+      if (hit) setDrag({ id: hit.id, vertex: -1, start: raw, orig: hit, before: sk });
       return;
     }
     const p = snapPt(raw, draft?.pts.at(-1) ?? null);
@@ -187,7 +211,8 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     }
     setCursor(tool === "select" ? raw : snapPt(raw, draft?.pts.at(-1) ?? null));
   };
-  const onUp = () => { setPan(null); setDrag(null); };
+  // A drag is one command: recorded once, when the button is let go, and only if something moved.
+  const onUp = () => { setPan(null); if (drag && sk !== drag.before) commit(sk, undefined, drag.before); setDrag(null); };
   const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     const at = toMm(e), f = e.deltaY < 0 ? 1.2 : 1 / 1.2, nk = Math.min(80, Math.max(0.02, k * f));
     setView({ k: nk, cx: at[0] - (at[0] - cx) * (k / nk), cy: at[1] - (at[1] - cy) * (k / nk) });
@@ -231,7 +256,8 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   useEffect(() => { preview.current?.setPlan(sk.shapes.map((s) => ({ polys: shapePolys(s), cut: (resolved.get(s.id)?.op ?? s.op) === "cut" })), sk.grid); }, [sk, resolved]);
 
   const done = () => { onDone(made); };
-  const setShape = (id: string, patch: Partial<SkShape>) => commit({ ...sk, shapes: sk.shapes.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
+  // Typing "12" into a height field is one change, not two.
+  const setShape = (id: string, patch: Partial<SkShape>) => commit({ ...sk, shapes: sk.shapes.map((s) => (s.id === id ? { ...s, ...patch } : s)) }, `${id}:${Object.keys(patch).join(",")}`);
 
   // ---- drawing the plan
   const grid = (() => {
@@ -316,7 +342,8 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         <label title="Height of the next shape">Height <input type="number" min={0.2} step={1} value={next.h} onChange={(e) => setNext({ ...next, h: Math.max(0.2, Number(e.target.value) || 0.2) })} data-testid="sk-next-h" /></label>
         <label title="Height and thickness of the next wall">Wall <input type="number" min={0.2} step={1} value={next.wallH} onChange={(e) => setNext({ ...next, wallH: Math.max(0.2, Number(e.target.value) || 0.2) })} aria-label="Wall height" /> × <input type="number" min={0.4} step={0.5} value={next.thick} onChange={(e) => setNext({ ...next, thick: Math.max(0.4, Number(e.target.value) || 0.4) })} aria-label="Wall thickness" data-testid="sk-next-thick" /></label>
         <select value={next.op} onChange={(e) => setNext({ ...next, op: e.target.value as SkShape["op"] })} aria-label="Next shape: solid or hole" title="Automatic: a shape drawn inside another is a hole through it; a shape inside a hole is solid again" data-testid="sk-next-op"><option value="auto">Auto: inside = hole</option><option value="add">Always solid</option><option value="cut">Always a hole</option></select>
-        <button type="button" onClick={undo} disabled={!history.length && !draft} title="Undo (Ctrl+Z)">Undo</button>
+        <button type="button" onClick={() => setMsg(undoMsg(undo()))} disabled={!hist.past.length && !draft} title="Undo (Ctrl+Z, or type U)" data-testid="sk-undo">Undo</button>
+        <button type="button" onClick={() => setMsg(redoMsg(redo()))} disabled={!hist.future.length || !!draft} title="Redo (Ctrl+Y, or type REDO)" data-testid="sk-redo">Redo</button>
         <button type="button" onClick={fitPlan} title="Show the whole plan">Fit</button>
         <button type="button" className="ws-sk-done" onClick={done} disabled={!valid.length} data-testid="sk-done">Done: make 3D</button>
         <button type="button" onClick={onClose} aria-label="Close without saving" className="ws-bp-close">✕</button>

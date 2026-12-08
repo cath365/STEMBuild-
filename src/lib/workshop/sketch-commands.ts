@@ -12,16 +12,16 @@ export type Draft = { kind: SkKind; pts: SkPt[] } | null;
 export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind };
 export type Defaults = { h: number; wallH: number; thick: number; op: SkShape["op"] };
 export type Msg = { kind: "error" | "info"; text: string };
-export type Step = { board: Board; msg?: Msg; /** The shape this step finished, if any. */ made?: string; /** Undo was asked for (U). */ undo?: true };
+export type Step = { board: Board; msg?: Msg; /** The shape this step finished, if any. */ made?: string; /** Undo was asked for (U). */ undo?: true; /** Redo was asked for (REDO). */ redo?: true };
 
 /** Command names and their short forms (as in AutoCAD). */
-export const ALIASES: Record<string, Tool | "line" | "undo"> = {
+export const ALIASES: Record<string, Tool | "line" | "undo" | "redo"> = {
   REC: "rect", RECT: "rect", RECTANG: "rect", RECTANGLE: "rect",
   C: "circle", CIRCLE: "circle",
   PL: "poly", PLINE: "poly", POLYLINE: "poly", OUTLINE: "poly",
   WA: "wall", WALL: "wall",
   L: "line", LINE: "line",
-  U: "undo", UNDO: "undo",
+  U: "undo", UNDO: "undo", REDO: "redo",
 };
 export const COMMAND_OF: Record<SkKind, string> = { rect: "REC", circle: "C", poly: "PL", wall: "WALL" };
 const LIMIT = 100000;
@@ -156,8 +156,9 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (d && (word === "C" || word === "CLOSE") && (d.kind === "poly" || d.kind === "wall")) return finish(b, true, def, newId);
     if (d && d.kind === "circle" && /^[RD]$/.test(word)) return err(b, "Type the number right after it: d3 for a 3 mm diameter, or r1.5.");
     const cmd = ALIASES[word];
-    if (!cmd) return err(b, `Unknown command "${t}". Commands: REC (rectangle), C (circle), PL (outline), WALL, U (undo).`);
+    if (!cmd) return err(b, `Unknown command "${t}". Commands: REC (rectangle), C (circle), PL (outline), WALL, U (undo), REDO.`);
     if (cmd === "undo") return { board: b, undo: true };
+    if (cmd === "redo") return d ? err(b, "Finish or cancel (Esc) the shape you are drawing before REDO.") : { board: b, redo: true };
     if (d) return err(b, `Finish this ${d.kind === "poly" ? "outline" : d.kind} first (Enter), or press Esc to cancel it.`);
     if (cmd === "line") return err(b, "LINE arrives in a later step. Use PL for a closed outline, or WALL for walls.");
     return startTool(b, cmd);

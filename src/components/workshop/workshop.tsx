@@ -48,6 +48,10 @@ import { EnclosurePanel } from "./enclosure-panel";
 import { GroupTools } from "./group-tools";
 import { MeasureTool } from "./measure-tool";
 import { loadMyParts, saveMyPart, type MyPart } from "./my-parts";
+import { changedPath, emptyHistory, groupKey, record, redo as redoHistory, undo as undoHistory, type History } from "@/lib/workshop/history";
+
+/** One undo step: the project file and the part being designed (null when none is open). */
+type Snap = { raw: string; edit: PartDef | null };
 
 export type Mode = "assemble" | "part" | "print" | "wire" | "code" | "simulate";
 const PROJECT_KEY = "stembuild-workshop-project-v1";
@@ -62,8 +66,9 @@ export function Workshop() {
   const [quality, setQuality] = useState<Quality>(() => (typeof window !== "undefined" && lowPowerGraphics() ? "low" : "high"));
   const printerHost = useRef<HTMLDivElement>(null);
   const project = useMemo(() => (raw ? parseProject(raw) : null), [raw]);
-  const [past, setPast] = useState<string[]>([]);
-  const [future, setFuture] = useState<string[]>([]);
+  // Undo / redo: each step keeps the project and the part being designed (saved or not), so one
+  // Ctrl+Z reverses one command wherever it was made.
+  const [hist, setHist] = useState<History<Snap>>(emptyHistory);
   const [mode, setMode] = useState<Mode>("assemble");
   const [sel, setSel] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
@@ -104,13 +109,36 @@ export function Workshop() {
   const audio = useRef<MachineAudio | null>(null);
 
   const note = (kind: "info" | "warn" | "error", text: string) => setLog((l) => [...l.slice(-199), { at: Date.now(), kind, text }]);
+  /**
+   * A command changed the project: one undo step. `merge`: a stream of small changes (typing the
+   * name, dragging a part, typing code) — changes to the same thing close together are one step.
+   */
   const commit = (next: WorkshopProject, merge = false) => {
     const s = JSON.stringify({ ...next, updatedAt: Date.now() });
-    if (raw && !merge) { setPast((p) => [...p.slice(-60), raw]); setFuture([]); }
+    if (raw) setHist((h) => record(h, { raw, edit: editing }, merge ? `project:${groupKey(changedPath(project, next))}` : undefined));
     setRaw(s);
   };
-  const undo = () => { if (!past.length || !raw) return; setFuture((f) => [raw, ...f]); setRaw(past[past.length - 1]); setPast((p) => p.slice(0, -1)); };
-  const redo = () => { if (!future.length || !raw) return; setPast((p) => [...p, raw]); setRaw(future[0]); setFuture((f) => f.slice(1)); };
+  /** A change to the part being designed (not yet saved): one undo step, typing in one field grouped. */
+  const editPart = (next: PartDef | null, group?: string) => {
+    if (raw) setHist((h) => record(h, { raw, edit: editing }, group));
+    setEditing(next);
+  };
+  const restoreSnap = (s: Snap) => { setRaw(s.raw); setEditing(s.edit); };
+  const undo = () => { if (!raw) return false; const r = undoHistory(hist, { raw, edit: editing }); if (!r) return false; setHist(r.history); restoreSnap(r.restore); return true; };
+  const redo = () => { if (!raw) return false; const r = redoHistory(hist, { raw, edit: editing }); if (!r) return false; setHist(r.history); restoreSnap(r.restore); return true; };
+  // Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes. Text fields keep their own undo; the drawing board has its own.
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || drawNew) return;
+      const el = e.target as HTMLElement | null, tag = el?.tagName;
+      if (tag === "TEXTAREA" || tag === "SELECT" || el?.isContentEditable || (tag === "INPUT" && !["checkbox", "radio", "range", "button"].includes((el as HTMLInputElement).type))) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+      else if (key === "y" || (key === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  });
 
   // Build meshes for custom parts (in the geometry worker) whenever a part's geometry changes.
   useEffect(() => {
@@ -333,7 +361,7 @@ export function Workshop() {
   const toolbar = <>
     <details className="pcb-menu"><summary className="ws-icon-btn">File ▾</summary>
       <div className="pcb-menu-body" role="menu" onClick={(e) => { if ((e.target as HTMLElement).closest("button")) (e.currentTarget.parentElement as HTMLDetailsElement).open = false; }}>
-        <button type="button" role="menuitem" onClick={() => { if (window.confirm("Start a new project? Save this one as a file first if you want to keep it.")) { setRaw(""); setPast([]); setFuture([]); } }}>New project…</button>
+        <button type="button" role="menuitem" onClick={() => { if (window.confirm("Start a new project? Save this one as a file first if you want to keep it.")) { setRaw(""); setHist(emptyHistory()); } }}>New project…</button>
         <button type="button" role="menuitem" onClick={saveFile}>Save project file</button>
         <button type="button" role="menuitem" onClick={() => { const copy = { ...project, id: wid("ws"), name: `${project.name} (copy)` }; commit(copy); note("info", "Working on a copy now."); }}>Save a copy</button>
         <label className="pcb-file-open">Open project file…<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void f.text().then((t) => { const p = parseProject(t); if (p) { commit(p); note("info", `Opened ${p.name}.`); } else note("error", "That file is not a Workshop project."); }); }} /></label>
@@ -342,11 +370,11 @@ export function Workshop() {
     <button type="button" className="ws-icon-btn" onClick={() => setDrawNew({ id: wid("p"), name: "Drawn part", params: [], features: [], mounts: [], material: "PLA", revision: 1 })} data-testid="open-draw" title="Draw a plan in 2D (outlines, rooms, holes) and the part rises from it in 3D">✏ Draw</button>
     <button type="button" className="ws-icon-btn" onClick={() => setBlueprintOpen(true)} disabled={!blueprintSubjects.length} data-testid="open-blueprint" title={blueprintSubjects.length ? "Front, back, side and top views with dimensions (A3)" : "Add or design a part first"}>Blueprint</button>
     <input className="pcb-name" aria-label="Project name" value={project.name} onChange={(e) => commit({ ...project, name: e.target.value.slice(0, 80) }, true)} />
-    <button type="button" className="ws-icon-btn" onClick={undo} disabled={!past.length} aria-label="Undo">↶</button>
-    <button type="button" className="ws-icon-btn" onClick={redo} disabled={!future.length} aria-label="Redo">↷</button>
+    <button type="button" className="ws-icon-btn" onClick={() => { undo(); }} disabled={!hist.past.length} aria-label="Undo" title="Undo (Ctrl+Z)" data-testid="ws-undo">↶</button>
+    <button type="button" className="ws-icon-btn" onClick={() => { redo(); }} disabled={!hist.future.length} aria-label="Redo" title="Redo (Ctrl+Y)" data-testid="ws-redo">↷</button>
     <div className="pcb-seg" role="tablist" aria-label="Workshop mode">
       {([["assemble", "Assemble"], ["part", "Design part"], ["print", "3D print"], ["wire", "Wire"], ["code", "Code"], ["simulate", "Test"]] as [Mode, string][]).map(([m, l]) =>
-        <button key={m} type="button" role="tab" aria-selected={mode === m} className={mode === m ? "active" : ""} onClick={() => { setMode(m); if (m === "part" && !editing) setEditing({ ...PART_TEMPLATES[0].make(), id: wid("p") }); if (m === "print" && !rig) setRig(new PrinterRig(PRINTER_BY_ID["generic-large-300"])); if ((m === "code" || m === "simulate") && !runner) setRunner(new MachineRunner(() => live.current.project, () => live.current.meshes)); }}>{l}</button>)}
+        <button key={m} type="button" role="tab" aria-selected={mode === m} className={mode === m ? "active" : ""} onClick={() => { setMode(m); if (m === "part" && !editing) editPart({ ...PART_TEMPLATES[0].make(), id: wid("p") }); if (m === "print" && !rig) setRig(new PrinterRig(PRINTER_BY_ID["generic-large-300"])); if ((m === "code" || m === "simulate") && !runner) setRunner(new MachineRunner(() => live.current.project, () => live.current.meshes)); }}>{l}</button>)}
     </div>
     {mode === "assemble" ? <>
       <div className="pcb-seg" role="group" aria-label="Move or rotate"><button type="button" className={gizmo === "translate" ? "active" : ""} onClick={() => setGizmo("translate")}>Move</button><button type="button" className={gizmo === "rotate" ? "active" : ""} onClick={() => setGizmo("rotate")}>Rotate</button></div>
@@ -366,12 +394,12 @@ export function Workshop() {
         {m.preview ? <img src={m.preview} alt="" width={48} height={36} /> : null}
         <span><b>{m.def.name}</b><small> rev {m.def.revision}{m.printed ? ` · printed in ${m.printed.material}` : ""}</small></span>
         <button type="button" className="pcb-lib-add" onClick={() => addCustom(m.def)} aria-label={`Add ${m.def.name} to the assembly`}>Add</button>
-        <button type="button" className="kit-clear" onClick={() => { setEditing(structuredClone(m.def)); setMode("part"); }}>Edit</button>
+        <button type="button" className="kit-clear" onClick={() => { editPart(structuredClone(m.def)); setMode("part"); }}>Edit</button>
       </div>) : <p className="pcb-muted">Parts you design and save appear here, for any project.</p>}
     </details>
     <details open><summary>Design a new part</summary>
       {PART_TEMPLATES.map((t) => <div key={t.id} className="pcb-lib-item"><span className="pcb-lib-name" title={t.summary}>{t.title}</span>
-        <button type="button" className="pcb-lib-add" onClick={() => { setEditing({ ...t.make(), id: wid("p") }); setMode("part"); }} aria-label={`Design ${t.title}`}>Design</button></div>)}
+        <button type="button" className="pcb-lib-add" onClick={() => { editPart({ ...t.make(), id: wid("p") }); setMode("part"); }} aria-label={`Design ${t.title}`}>Design</button></div>)}
     </details>
     {(["Microcontrollers", "Computers", "Sensors", "Motors", "Drivers", "Power", "Mechanical", "Test objects"] as const).map((cat) => <details key={cat} open={cat === "Microcontrollers"}><summary>{cat}</summary>
       {STOCK.filter((s) => s.category === cat).map((s) => <div key={s.id} className="pcb-lib-item" draggable title="Drag into the 3D view, or click Add" onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind: "stock", id: s.id })); e.dataTransfer.effectAllowed = "copy"; }}><span className="pcb-lib-name" title={s.source}>{s.name}{s.accuracy === "nominal" ? <small className="pcb-muted"> · nominal</small> : null}</span>
@@ -383,7 +411,7 @@ export function Workshop() {
   </div>;
 
   let right: React.ReactNode = null;
-  if (mode === "part" && editing) right = <PartEditor part={editing} onChange={setEditing} result={editMesh?.result} error={editMesh?.error} onSave={(d) => { const next = { ...d, revision: (project.parts.find((p) => p.id === d.id)?.revision ?? d.revision - 1) + 1 }; setEditing(next); savePart(next); }} onPlace={(d) => addCustom(d)}
+  if (mode === "part" && editing) right = <PartEditor part={editing} onChange={(p) => editPart(p, `part:${groupKey(changedPath(editing, p))}`)} result={editMesh?.result} error={editMesh?.error} onSave={(d) => { const next = { ...d, revision: (project.parts.find((p) => p.id === d.id)?.revision ?? d.revision - 1) + 1 }; setEditing(next); savePart(next); }} onPlace={(d) => addCustom(d)}
     onSplit={(pieces, assemble) => {
       const ids = new Set(pieces.map((p) => p.id));
       const parts = [...project.parts.filter((p) => !ids.has(p.id)), ...pieces];
@@ -434,7 +462,7 @@ export function Workshop() {
   </div>;
 
   return <div className="workshop" data-testid="workshop">
-    {drawNew ? <SketchBoard part={drawNew} onClose={() => setDrawNew(null)} onDone={(p) => { setDrawNew(null); setEditing(p); setMode("part"); note("info", `${p.name}: made from your drawing. Press Save to keep it in the project.`); }} /> : null}
+    {drawNew ? <SketchBoard part={drawNew} onClose={() => setDrawNew(null)} onDone={(p) => { setDrawNew(null); editPart(p); setMode("part"); note("info", `${p.name}: made from your drawing. Press Save to keep it in the project.`); }} /> : null}
     {blueprintOpen && blueprintSubjects.length ? <BlueprintViewer subjects={blueprintSubjects} projectName={project.name} onClose={() => setBlueprintOpen(false)}
       onMade={(msg, title) => { commit({ ...project, revisions: [...project.revisions, { at: Date.now(), note: `${DRAWING_NOTE} ${title} (blueprint)` }] }); note("info", msg); }} /> : null}
     {/* 3D printing has its own remembered layout: only the project files on the left, a slim console, the most room for the printer. */}
@@ -457,7 +485,7 @@ export function Workshop() {
       {mode === "print" ? <div ref={printerHost} className="ws-viewport ws-printer-stage" data-printer-stage data-testid="printer-stage" /> : null}
       {mode === "print" && rig ? <MachineControls rig={rig} parts={project.parts}
         onChoose={(def) => { if (!project.parts.some((p) => p.id === def.id)) { commit({ ...project, parts: [...project.parts, def] }); note("info", `${def.name} added to this project for printing.`); } void rig.prepare(def); }}
-        onDesign={() => { setEditing({ ...PART_TEMPLATES[0].make(), id: wid("p") }); setMode("part"); }} /> : null}
+        onDesign={() => { editPart({ ...PART_TEMPLATES[0].make(), id: wid("p") }); setMode("part"); }} /> : null}
     </WorkspaceShell>
   </div>;
 }
