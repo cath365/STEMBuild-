@@ -7,15 +7,18 @@
 
 import { arcFromCentre, arcGeom, dist, isFlat, shapeProblem, type SkKind, type SkPt, type SkShape, type Sketch } from "./sketch";
 import { findPart, footprintShapes, PART_LIST, placeNote, type Mount } from "./footprints";
+import { canOffset, offsetShape } from "./offset";
 
-/** "insert": place a real component's footprint (I / INSERT). */
-export type Tool = "select" | SkKind | "insert";
+/** Commands that are not a shape: "insert" places a real component's footprint (I), "offset" copies a shape at a distance (O). */
+export type Special = "insert" | "offset";
+export type Tool = "select" | SkKind | Special;
 /**
  * The shape being drawn. `centre`: an arc started from its centre (centre, start, end).
  * Insert: `part` is the component being placed and `rot` its turn (0/90/180/270°); it has no points.
+ * Offset: `dist` once typed, then `target` (the shape picked); it has no points.
  */
-export type Draft = { kind: SkKind | "insert"; pts: SkPt[]; centre?: true; part?: string; rot?: number } | null;
-export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | "insert" };
+export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string } | null;
+export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number };
 /** `mount`: how placed components are fixed, which sizes their holes (default: screw + nut). */
 export type Defaults = { h: number; wallH: number; thick: number; op: SkShape["op"]; mount?: Mount };
 /** A message on the command line: a mistake (nothing changed), a warning (done, but check this), or information. */
@@ -31,11 +34,12 @@ export const ALIASES: Record<string, Tool | "undo" | "redo"> = {
   L: "line", LINE: "line",
   A: "arc", ARC: "arc",
   I: "insert", INSERT: "insert", PART: "insert",
+  O: "offset", OFFSET: "offset",
   U: "undo", UNDO: "undo", REDO: "redo",
 };
-export const COMMAND_OF: Record<SkKind | "insert", string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I" };
-const NAME_OF: Record<SkKind | "insert", string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part" };
-const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), WALL, I (insert a part), U (undo), REDO";
+export const COMMAND_OF: Record<SkKind | Special, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I", offset: "O" };
+const NAME_OF: Record<SkKind | Special, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part", offset: "offset" };
+const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), WALL, I (insert a part), O (offset), U (undo), REDO";
 const PARTS_HELP = PART_LIST.map((p) => p.typed).join(", ");
 const NEXT_POINT = "Next point: click, type a length along the pointer, x,y, @dx,dy or @length<angle.";
 const LIMIT = 100000;
@@ -49,7 +53,10 @@ const POINT_HELP = "Type a point as x,y (e.g. 20,10), @dx,dy from the last point
 export function prompt(b: Board): string {
   const d = b.draft;
   switch (b.tool) {
-    case "select": return `Type a command (L, PL, REC, C, A, WALL, I) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "select": return `Type a command (L, PL, REC, C, A, WALL, I, O) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "offset":
+      if (!d?.dist) return `Offset distance: type it (e.g. 5) and Enter${b.offsetD ? `; Enter on its own keeps ${b.offsetD}` : ""}.`;
+      return !d.target ? `Offset ${d.dist} mm. Click the shape to offset (or type a new distance). Esc ends.` : "Side to offset to: click a point on that side, or type x,y.";
     case "insert": return !d?.part ? `Insert a part: type its name (${PARTS_HELP}) and Enter, or pick it in the Part list.` : `Place the ${findPart(d.part)?.name ?? d.part}: click, or type x,y for its lower-left corner (as placed, turned or not). R turns it 90° (now ${d.rot ?? 0}°).`;
     case "line": return !d ? "Line, first point: click, or type x,y (e.g. 0,0)." : `${NEXT_POINT} Enter ends${d.pts.length >= 3 ? "; C closes back to the first point" : ""}.`;
     case "arc":
@@ -107,11 +114,45 @@ export function parseRadius(text: string): { r: number } | { error: string } {
   return { r: r3(r) };
 }
 
-/** Is a shape half drawn? (Placing parts is not: each one is placed whole, so undo, redo and Delete work between them.) */
-export const drawing = (d: Draft) => !!d && d.kind !== "insert";
+/** Is a shape half drawn? (Placing parts and offsetting are not: each copy is made whole, so undo, redo and Delete work between them.) */
+export const drawing = (d: Draft) => !!d && d.kind !== "insert" && d.kind !== "offset";
 
 export function startTool(b: Board, tool: Tool): Step {
-  return { board: { ...b, tool, draft: null } };
+  return { board: { ...b, tool, draft: tool === "offset" ? { kind: "offset", pts: [] } : null } };
+}
+
+/** Offset: the shape clicked (`id`, from the board's picking; undefined when the click hit nothing). */
+export function pickShape(b: Board, id: string | undefined): Step {
+  const d = b.draft;
+  if (b.tool !== "offset" || d?.kind !== "offset") return { board: b };
+  if (!d.dist) return err(b, "Type the offset distance first (e.g. 5) and Enter.");
+  const s = id ? b.sk.shapes.find((x) => x.id === id) : undefined;
+  if (!s) return err(b, "Nothing there: click on the shape to offset.");
+  if (!canOffset(s)) return err(b, "Walls cannot be offset: draw a line or polyline along the wall and offset that.");
+  return { board: { ...b, draft: { ...d, target: s.id } } };
+}
+/** Offset: the copy of the picked shape on the side of p (one undo step); then the next shape can be picked. */
+function offsetTo(b: Board, d: NonNullable<Draft>, p: SkPt, newId: () => string): Step {
+  const s = b.sk.shapes.find((x) => x.id === d.target);
+  if (!s || !d.dist) return err(b, "Click the shape to offset first.");
+  const r = offsetShape(s, d.dist, p, newId);
+  if ("error" in r) return err(b, r.error);
+  const problem = shapeProblem(r.shape);
+  if (problem) return err(b, problem);
+  return { board: { ...b, sk: { ...b.sk, shapes: [...b.sk.shapes, r.shape] }, draft: { ...d, target: undefined }, last: "offset", offsetD: d.dist }, made: r.shape.id };
+}
+/** Offset: a typed distance, or (once a shape is picked) a typed side point. */
+function offsetText(b: Board, d: NonNullable<Draft>, t: string, cursor: SkPt | null, newId: () => string): Step {
+  if (!d.target) {
+    const v = num(t);
+    if (v === null) return err(b, d.dist ? "Click the shape to offset, or type a new distance." : "Type the offset distance as a number (e.g. 5).");
+    if (!(v > 0)) return err(b, "The offset distance must be above 0.");
+    if (v > LIMIT) return err(b, `The offset must be smaller than ${LIMIT} mm.`);
+    return { board: { ...b, draft: { ...d, dist: r3(v) } } };
+  }
+  const res = parsePoint(t, null, cursor);
+  if ("error" in res) return err(b, res.error.startsWith("Type x,y") ? "Type the side point as x,y, or click on that side." : res.error);
+  return offsetTo(b, d, res.pt, newId);
 }
 /** Starts placing a component (from the Part list, or typed after I). */
 export function startInsert(b: Board, part: string): Step {
@@ -153,6 +194,12 @@ function makeShape(b: Board, kind: SkKind, pts: SkPt[], def: Defaults, newId: ()
 export function pointInput(b: Board, p: SkPt, def: Defaults, newId: () => string): Step {
   if (b.tool === "select") return { board: b };
   if (b.tool === "insert") return placePart(b, p, def, newId);
+  if (b.tool === "offset") {
+    const o = b.draft;
+    if (o?.kind !== "offset" || !o.dist) return err(b, "Type the offset distance first (e.g. 5) and Enter.");
+    if (!o.target) return err(b, "Click the shape to offset first.");
+    return offsetTo(b, o, p, newId);
+  }
   const d = b.draft;
   if (!d) return { board: { ...b, draft: { kind: b.tool, pts: [p] } } };
   if (!d.pts.length) return { board: { ...b, draft: { ...d, pts: [p] } } };
@@ -220,6 +267,8 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
   if (!t) {
     // Enter on its own: end the line / polyline (open) / wall, or repeat the last command.
     if (d && (d.kind === "line" || d.kind === "poly" || d.kind === "wall")) return finish(b, false, def, newId);
+    // Offset: Enter keeps the last distance; once there is one, Enter ends the command.
+    if (d?.kind === "offset") return !d.dist && b.offsetD ? { board: { ...b, draft: { ...d, dist: b.offsetD } } } : cancel(b);
     if (!d && b.tool === "select" && b.last) return startTool(b, b.last);
     return { board: b };
   }
@@ -237,11 +286,12 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (!cmd) return err(b, b.tool === "insert" ? `No part called "${t}". Parts: ${PARTS_HELP}. Or type a command (${COMMANDS_HELP}).` : `Unknown command "${t}". Commands: ${COMMANDS_HELP}.`);
     if (cmd === "undo") return { board: b, undo: true };
     if (cmd === "redo") return drawing(d) ? err(b, "Finish or cancel (Esc) the shape you are drawing before REDO.") : { board: b, redo: true };
-    if (d && d.kind !== "insert") return err(b, `Finish this ${NAME_OF[d.kind]} first (Enter), or press Esc to cancel it.`);
+    if (drawing(d)) return err(b, `Finish this ${NAME_OF[d!.kind]} first (Enter), or press Esc to cancel it.`);
     return startTool(b, cmd);
   }
-  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A, WALL or I first.`);
+  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A, WALL, I or O first.`);
   if (b.tool === "insert" && !d?.part) return err(b, `No part called "${t}". Parts: ${PARTS_HELP}.`);
+  if (d?.kind === "offset") return offsetText(b, d, t, cursor, newId);
   // A circle's radius.
   if (d && d.kind === "circle" && !/[,<@]/.test(t)) {
     const r = parseRadius(t);

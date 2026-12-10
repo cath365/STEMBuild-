@@ -294,13 +294,13 @@ export type SketchBuild = {
   holeComp?: number;
 };
 
+/** Is a component's mounting hole on a plate (inside a solid shape), so that it goes through it? */
+export const holeHasPlate = (res: Map<string, Resolved>, id: string) => { const p = res.get(id)?.parent; return !!p && res.get(p)?.op === "add"; };
+
 /**
  * The part features for a sketch. Shapes are built in drawing order (a cut takes away from what is
  * above it), except holes and islands found automatically, which follow, inner ones last.
  */
-/** Is a component's mounting hole on a plate (inside a solid shape), so that it goes through it? */
-export const holeHasPlate = (res: Map<string, Resolved>, id: string) => { const p = res.get(id)?.parent; return !!p && res.get(p)?.op === "add"; };
-
 export function sketchFeatures(sk: Sketch, opts: SketchBuild = {}): Feature[] {
   const res = resolveSketch(sk);
   const byId = new Map(sk.shapes.map((s) => [s.id, s]));

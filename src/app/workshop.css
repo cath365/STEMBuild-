@@ -241,6 +241,8 @@
 .ws-sk-guide-name { fill: #86efac; font: 10px system-ui, sans-serif; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: #0f1724; stroke-width: 3px; }
 .ws-sk-ghost polygon { fill: none; stroke: #4ade80aa; stroke-dasharray: 4 3; stroke-width: 1.2; pointer-events: none; }
 .ws-sk-ghost polygon.hole { stroke: #ff6b6baa; }
+.ws-sk-ghost polyline { fill: none; stroke: #4ade80aa; stroke-dasharray: 4 3; stroke-width: 1.2; pointer-events: none; }
+.ws-sk-ghost .picked { stroke: #fbbf24; stroke-dasharray: none; stroke-width: 2.5; }
 .ws-sk-cmd-warn { color: #fcd34d; }
 .ws-sk-shape.sel { stroke: #fbbf24; stroke-width: 2.5; }
 .ws-sk-centre { fill: none; stroke: #cbd5e188; stroke-dasharray: 8 4 2 4; stroke-width: 1; }
