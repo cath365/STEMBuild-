@@ -1,0 +1,100 @@
+// FILLET, as in AutoCAD: round a corner with an exact arc of the radius typed.
+// - A corner of a rectangle or polyline: the corner gets that radius (the rectangle becomes a
+//   polyline with the same four corners). Radius 0 makes a corner sharp again.
+// - Every corner of a shape at once (the P option).
+// - Two lines: both are trimmed (or extended) to where the arc meets them, and the arc is added; the
+//   part of each line on the side clicked is kept. Radius 0 joins them in a sharp corner.
+// A radius that does not fit (the edges are too short for it) is refused with a message.
+
+import { corners, dist, outlinePolys, type SkPt, type SkShape } from "./sketch";
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000 + 0;
+const r9 = (n: number) => Math.round(n * 1e9) / 1e9 + 0;
+type Out = { shape: SkShape } | { error: string };
+
+/** Can a corner of this shape be rounded? (Rectangles and polylines; not a component's guides.) */
+export const canRound = (s: SkShape) => (s.kind === "rect" || s.kind === "poly") && !s.guide && !s.comp;
+/** The corners a user can click on a shape (in the order its radii are kept). */
+export function cornerPoints(s: SkShape): SkPt[] {
+  if (s.kind === "rect") return outlinePolys(s)[0] ?? [];
+  if (s.kind === "poly") return s.open ? s.pts.slice(1, -1) : s.pts;
+  return [];
+}
+
+function asPoly(s: SkShape): SkShape {
+  if (s.kind !== "rect") return s;
+  // Same four corners, as a polyline (rounded corners live on polylines).
+  return { ...s, kind: "poly", pts: outlinePolys(s)[0].map((p): SkPt => [p[0], p[1]]) };
+}
+function withRadii(s: SkShape, radii: number[], r: number): Out {
+  const closed = !s.open;
+  if (!corners(s.pts, radii, closed)) return { error: `A radius of ${r} mm is too big for this corner: its edges are too short. Use a smaller radius.` };
+  const { radii: _old, ...rest } = s;
+  void _old;
+  return { shape: radii.some((x) => x > 0) ? { ...rest, radii } : rest };
+}
+
+/** Rounds corner `vertex` (an index into `cornerPoints(s)`) with radius r (0: sharp). */
+export function filletCorner(src: SkShape, vertex: number, r: number): Out {
+  if (!canRound(src)) return { error: "Only corners of rectangles and polylines can be rounded (or two lines)." };
+  if (!(r >= 0)) return { error: "The radius cannot be negative." };
+  const s = asPoly(src), n = s.pts.length;
+  const i = s.open ? vertex + 1 : vertex;
+  if (!(i >= 0 && i < n) || (s.open && (i === 0 || i === n - 1))) return { error: "The ends of an open polyline have no corner to round." };
+  const radii = s.radii?.length === n ? s.radii.slice() : new Array<number>(n).fill(0);
+  radii[i] = r3(r);
+  return withRadii(s, radii, r);
+}
+/** Rounds every corner of a rectangle or polyline with radius r (0: all sharp). */
+export function filletAll(src: SkShape, r: number): Out {
+  if (!canRound(src)) return { error: "Only rectangles and polylines can have all their corners rounded." };
+  if (!(r >= 0)) return { error: "The radius cannot be negative." };
+  const s = asPoly(src), n = s.pts.length;
+  const radii = s.pts.map((_, i) => (s.open && (i === 0 || i === n - 1) ? 0 : r3(r)));
+  return withRadii(s, radii, r);
+}
+
+/**
+ * Two lines joined by an arc of radius r (0: a sharp corner where they meet). `at1` / `at2` are
+ * where each line was clicked: that part of the line is kept. Returns the two changed lines (a line
+ * used up entirely is left out) and the arc.
+ */
+export function filletLines(l1: SkShape, at1: SkPt, l2: SkShape, at2: SkPt, r: number, newId: () => string): { lines: SkShape[]; arc?: SkShape; removed: string[] } | { error: string } {
+  if (l1.kind !== "line" || l2.kind !== "line") return { error: "Pick two lines (or a corner of a rectangle or polyline)." };
+  if (l1.id === l2.id) return { error: "Pick a second, different line." };
+  if (!(r >= 0)) return { error: "The radius cannot be negative." };
+  const [a1, b1] = l1.pts, [a2, b2] = l2.pts;
+  const d1: SkPt = [b1[0] - a1[0], b1[1] - a1[1]], d2: SkPt = [b2[0] - a2[0], b2[1] - a2[1]];
+  const den = d1[0] * d2[1] - d1[1] * d2[0];
+  if (Math.abs(den) < 1e-12 * dist(a1, b1) * dist(a2, b2)) return { error: "The lines are parallel: they never meet, so there is no corner to round." };
+  const s = ((a2[0] - a1[0]) * d2[1] - (a2[1] - a1[1]) * d2[0]) / den;
+  const P: SkPt = [a1[0] + s * d1[0], a1[1] + s * d1[1]];   // where the lines (extended) meet
+  // For each line: the direction from P to the part that is kept, and that part's far end.
+  const keep = (a: SkPt, b: SkPt, at: SkPt) => {
+    const l = dist(a, b), u: SkPt = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    const side = (at[0] - P[0]) * u[0] + (at[1] - P[1]) * u[1] >= 0 ? 1 : -1, w: SkPt = [u[0] * side, u[1] * side];
+    const ta = (a[0] - P[0]) * w[0] + (a[1] - P[1]) * w[1], tb = (b[0] - P[0]) * w[0] + (b[1] - P[1]) * w[1];
+    return { w, far: ta >= tb ? a : b, reach: Math.max(ta, tb), farIsA: ta >= tb };
+  };
+  const k1 = keep(a1, b1, at1), k2 = keep(a2, b2, at2);
+  if (k1.reach <= 1e-9 || k2.reach <= 1e-9) return { error: "Click each line on the part to keep, away from where they meet." };
+  const cos = Math.max(-1, Math.min(1, k1.w[0] * k2.w[0] + k1.w[1] * k2.w[1])), th = Math.acos(cos);
+  if (th > Math.PI - 1e-9) return { error: "The lines run straight on into each other: there is no corner to round." };
+  const t = r > 0 ? r / Math.tan(th / 2) : 0;
+  if (t > k1.reach + 1e-9 || t > k2.reach + 1e-9) return { error: `A radius of ${r} mm is too big for these lines: they are too short for it. Use a smaller radius.` };
+  // Kept to a billionth of a mm (not 0.001): the arc must meet both lines and keep its exact centre
+  // and radius; this only clears floating-point noise (5.000000000000001 → 5).
+  const T1: SkPt = [r9(P[0] + k1.w[0] * t), r9(P[1] + k1.w[1] * t)], T2: SkPt = [r9(P[0] + k2.w[0] * t), r9(P[1] + k2.w[1] * t)];
+  const lines: SkShape[] = [], removed: string[] = [];
+  for (const [l, k, T] of [[l1, k1, T1], [l2, k2, T2]] as const) {
+    if (dist(k.far, T) < 1e-6) { removed.push(l.id); continue; }   // the arc takes the whole line
+    lines.push({ ...l, pts: k.farIsA ? [l.pts[0], T] : [T, l.pts[1]] });
+  }
+  if (!(r > 0)) return { lines, removed };
+  // The arc's middle faces the corner it replaces.
+  const bl = Math.hypot(k1.w[0] + k2.w[0], k1.w[1] + k2.w[1]), bis: SkPt = [(k1.w[0] + k2.w[0]) / bl, (k1.w[1] + k2.w[1]) / bl];
+  const cd = r / Math.sin(th / 2), C: SkPt = [P[0] + bis[0] * cd, P[1] + bis[1] * cd];
+  const M: SkPt = [r9(C[0] - bis[0] * r), r9(C[1] - bis[1] * r)];
+  const arc: SkShape = { id: newId(), kind: "arc", pts: [T1, M, T2], h: l1.h, op: "add", v: 2 };
+  return { lines, arc, removed };
+}

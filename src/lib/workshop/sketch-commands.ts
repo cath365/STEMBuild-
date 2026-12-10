@@ -8,17 +8,20 @@
 import { arcFromCentre, arcGeom, dist, isFlat, shapeProblem, type SkKind, type SkPt, type SkShape, type Sketch } from "./sketch";
 import { findPart, footprintShapes, PART_LIST, placeNote, type Mount } from "./footprints";
 import { canOffset, offsetShape } from "./offset";
+import { canRound, filletAll, filletCorner, filletLines } from "./fillet";
 
-/** Commands that are not a shape: "insert" places a real component's footprint (I), "offset" copies a shape at a distance (O). */
-export type Special = "insert" | "offset";
+/** Commands that are not a shape: "insert" places a real component's footprint (I), "offset" copies a shape at a distance (O), "fillet" rounds corners (F). */
+export type Special = "insert" | "offset" | "fillet";
 export type Tool = "select" | SkKind | Special;
 /**
  * The shape being drawn. `centre`: an arc started from its centre (centre, start, end).
  * Insert: `part` is the component being placed and `rot` its turn (0/90/180/270°); it has no points.
  * Offset: `dist` once typed, then `target` (the shape picked); it has no points.
+ * Fillet: `radius` once typed; `all` with the P option; between two lines, `target` is the first
+ * line and `pts` holds where it was clicked.
  */
-export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string } | null;
-export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number };
+export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string; radius?: number; all?: true } | null;
+export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number; /** The last fillet radius (offered again). */ filletR?: number };
 /** `mount`: how placed components are fixed, which sizes their holes (default: screw + nut). */
 export type Defaults = { h: number; wallH: number; thick: number; op: SkShape["op"]; mount?: Mount };
 /** A message on the command line: a mistake (nothing changed), a warning (done, but check this), or information. */
@@ -35,11 +38,12 @@ export const ALIASES: Record<string, Tool | "undo" | "redo"> = {
   A: "arc", ARC: "arc",
   I: "insert", INSERT: "insert", PART: "insert",
   O: "offset", OFFSET: "offset",
+  F: "fillet", FILLET: "fillet",
   U: "undo", UNDO: "undo", REDO: "redo",
 };
-export const COMMAND_OF: Record<SkKind | Special, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I", offset: "O" };
-const NAME_OF: Record<SkKind | Special, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part", offset: "offset" };
-const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), WALL, I (insert a part), O (offset), U (undo), REDO";
+export const COMMAND_OF: Record<SkKind | Special, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I", offset: "O", fillet: "F" };
+const NAME_OF: Record<SkKind | Special, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part", offset: "offset", fillet: "fillet" };
+const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), WALL, I (insert a part), O (offset), F (fillet), U (undo), REDO";
 const PARTS_HELP = PART_LIST.map((p) => p.typed).join(", ");
 const NEXT_POINT = "Next point: click, type a length along the pointer, x,y, @dx,dy or @length<angle.";
 const LIMIT = 100000;
@@ -53,7 +57,11 @@ const POINT_HELP = "Type a point as x,y (e.g. 20,10), @dx,dy from the last point
 export function prompt(b: Board): string {
   const d = b.draft;
   switch (b.tool) {
-    case "select": return `Type a command (L, PL, REC, C, A, WALL, I, O) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "select": return `Type a command (L, PL, REC, C, A, WALL, I, O, F) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "fillet":
+      if (d?.radius === undefined) return `Fillet radius: type it (e.g. 3) and Enter${b.filletR !== undefined ? `; Enter on its own keeps ${b.filletR}` : ""}.`;
+      if (d.target) return `Second line: click it on the part to keep (radius ${d.radius} mm).`;
+      return d.all ? `Radius ${d.radius} mm on every corner: click a rectangle or polyline. Esc ends.` : `Radius ${d.radius} mm: click a corner of a rectangle or polyline, or the first of two lines. P: every corner of a shape. A number changes the radius.`;
     case "offset":
       if (!d?.dist) return `Offset distance: type it (e.g. 5) and Enter${b.offsetD ? `; Enter on its own keeps ${b.offsetD}` : ""}.`;
       return !d.target ? `Offset ${d.dist} mm. Click the shape to offset (or type a new distance). Esc ends.` : "Side to offset to: click a point on that side, or type x,y.";
@@ -115,10 +123,43 @@ export function parseRadius(text: string): { r: number } | { error: string } {
 }
 
 /** Is a shape half drawn? (Placing parts and offsetting are not: each copy is made whole, so undo, redo and Delete work between them.) */
-export const drawing = (d: Draft) => !!d && d.kind !== "insert" && d.kind !== "offset";
+export const drawing = (d: Draft) => !!d && d.kind !== "insert" && d.kind !== "offset" && d.kind !== "fillet";
 
 export function startTool(b: Board, tool: Tool): Step {
-  return { board: { ...b, tool, draft: tool === "offset" ? { kind: "offset", pts: [] } : null } };
+  return { board: { ...b, tool, draft: tool === "offset" || tool === "fillet" ? { kind: tool, pts: [] } : null } };
+}
+
+/**
+ * Fillet: what was clicked (from the board's picking): a corner (`vertex`, an index into
+ * fillet.cornerPoints of the shape) or a shape (`id`) at point `at`; nothing when the click hit nothing.
+ */
+export function filletPick(b: Board, pick: { id?: string; vertex?: number; at: SkPt }, newId: () => string): Step {
+  const d = b.draft;
+  if (b.tool !== "fillet" || d?.kind !== "fillet") return { board: b };
+  if (d.radius === undefined) return err(b, "Type the fillet radius first (e.g. 3) and Enter.");
+  const r = d.radius, s = pick.id ? b.sk.shapes.find((x) => x.id === pick.id) : undefined;
+  if (!s) return err(b, d.target ? "Nothing there: click the second line." : "Nothing there: click a corner, or a line.");
+  const done = (shapes: SkShape[], made?: string): Step => ({ board: { ...b, sk: { ...b.sk, shapes }, draft: { kind: "fillet", pts: [], radius: r, ...(d.all ? { all: true as const } : {}) }, last: "fillet", filletR: r }, ...(made ? { made } : {}) });
+  // The second of two lines.
+  if (d.target) {
+    const first = b.sk.shapes.find((x) => x.id === d.target);
+    if (!first || !d.pts[0]) return err(b, "Click the first line again.");
+    const res = filletLines(first, d.pts[0], s, pick.at, r, newId);
+    if ("error" in res) return err(b, res.error);
+    const changed = new Map(res.lines.map((l) => [l.id, l]));
+    const shapes = b.sk.shapes.filter((x) => !res.removed.includes(x.id)).map((x) => changed.get(x.id) ?? x);
+    return done(res.arc ? [...shapes, res.arc] : shapes, res.arc?.id);
+  }
+  // A corner, or (P) every corner of a shape.
+  if (d.all || pick.vertex !== undefined) {
+    if (s.kind === "line") return err(b, d.all ? "P rounds every corner of a rectangle or polyline: click one of those." : "Click the first line away from its ends, or a corner of a rectangle or polyline.");
+    const res = d.all ? filletAll(s, r) : filletCorner(s, pick.vertex!, r);
+    if ("error" in res) return err(b, res.error);
+    return done(b.sk.shapes.map((x) => (x.id === s.id ? res.shape : x)), s.id);
+  }
+  // The first of two lines.
+  if (s.kind === "line") return { board: { ...b, draft: { ...d, target: s.id, pts: [pick.at] } } };
+  return err(b, canRound(s) ? "Click right on a corner to round it (or type P, then click the shape, for every corner)." : "Fillet works on corners of rectangles and polylines, and between two lines.");
 }
 
 /** Offset: the shape clicked (`id`, from the board's picking; undefined when the click hit nothing). */
@@ -194,6 +235,7 @@ function makeShape(b: Board, kind: SkKind, pts: SkPt[], def: Defaults, newId: ()
 export function pointInput(b: Board, p: SkPt, def: Defaults, newId: () => string): Step {
   if (b.tool === "select") return { board: b };
   if (b.tool === "insert") return placePart(b, p, def, newId);
+  if (b.tool === "fillet") return err(b, "Click a corner of a rectangle or polyline, or a line.");
   if (b.tool === "offset") {
     const o = b.draft;
     if (o?.kind !== "offset" || !o.dist) return err(b, "Type the offset distance first (e.g. 5) and Enter.");
@@ -269,6 +311,8 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (d && (d.kind === "line" || d.kind === "poly" || d.kind === "wall")) return finish(b, false, def, newId);
     // Offset: Enter keeps the last distance; once there is one, Enter ends the command.
     if (d?.kind === "offset") return !d.dist && b.offsetD ? { board: { ...b, draft: { ...d, dist: b.offsetD } } } : cancel(b);
+    // Fillet: the same; Enter after the first of two lines drops it.
+    if (d?.kind === "fillet") return d.target ? { board: { ...b, draft: { ...d, target: undefined, pts: [] } } } : d.radius === undefined && b.filletR !== undefined ? { board: { ...b, draft: { ...d, radius: b.filletR } } } : cancel(b);
     if (!d && b.tool === "select" && b.last) return startTool(b, b.last);
     return { board: b };
   }
@@ -280,6 +324,11 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     // ARC, then C: start from the centre (centre, start, end).
     if (b.tool === "arc" && (!d || !d.pts.length) && ["C", "CE", "CENTER", "CENTRE"].includes(word)) return { board: { ...b, draft: { kind: "arc", pts: [], centre: true } } };
     if (d && d.kind === "circle" && /^[RD]$/.test(word)) return err(b, "Type the number right after it: d3 for a 3 mm diameter, or r1.5.");
+    // Fillet: P (or ALL) rounds every corner of the next shape clicked.
+    if (d?.kind === "fillet" && (word === "P" || word === "ALL")) {
+      if (d.radius === undefined) return err(b, "Type the radius first (e.g. 3), then P.");
+      return { board: { ...b, draft: { ...d, all: true, target: undefined, pts: [] } } };
+    }
     // Placing a part: R turns it; a part name picks (or changes) the part.
     if (b.tool === "insert" && (word === "R" || word === "ROTATE") && d?.part) return { board: { ...b, draft: { ...d, rot: ((d.rot ?? 0) + 90) % 360 } } };
     const cmd = ALIASES[word];
@@ -289,9 +338,17 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (drawing(d)) return err(b, `Finish this ${NAME_OF[d!.kind]} first (Enter), or press Esc to cancel it.`);
     return startTool(b, cmd);
   }
-  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A, WALL, I or O first.`);
+  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A, WALL, I, O or F first.`);
   if (b.tool === "insert" && !d?.part) return err(b, `No part called "${t}". Parts: ${PARTS_HELP}.`);
   if (d?.kind === "offset") return offsetText(b, d, t, cursor, newId);
+  if (d?.kind === "fillet") {
+    // A number: the radius (0 makes corners sharp). Corners and lines are picked by clicking.
+    const v = num(t);
+    if (v === null) return err(b, d.radius === undefined ? "Type the fillet radius as a number (e.g. 3)." : "Click a corner or a line, or type a new radius.");
+    if (v < 0) return err(b, "The radius cannot be negative (0 makes a sharp corner).");
+    if (v > LIMIT) return err(b, `The radius must be smaller than ${LIMIT} mm.`);
+    return { board: { ...b, draft: { ...d, radius: r3(v) } } };
+  }
   // A circle's radius.
   if (d && d.kind === "circle" && !/[,<@]/.test(t)) {
     const r = parseRadius(t);

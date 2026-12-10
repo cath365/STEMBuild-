@@ -14,6 +14,7 @@
 
 import type { Feature, PartDef } from "./cad";
 import { ensureCCW, offsetPolygon } from "@/lib/design/geometry";
+import { offsetPath } from "./path-offset";
 
 export type SkPt = [number, number];
 export type SkKind = "poly" | "rect" | "circle" | "wall" | "line" | "arc";
@@ -26,6 +27,11 @@ export type SkShape = {
   pts: SkPt[];
   /** Polylines only: an open polyline (no area: it stays a flat drawing line). Closed when absent. */
   open?: true;
+  /**
+   * Polylines only: rounded corners (FILLET), the radius at each point (0 or missing: sharp). The
+   * points stay where the sharp corners would be; the arcs are exact (see `corners`).
+   */
+  radii?: number[];
   /** Walls only: a closed wall goes round back to its first point. Polys are always closed. */
   closed?: boolean;
   /** Raised this high (mm), starting at `z` (mm, default 0). An automatic hole goes through the shape around it instead. */
@@ -161,11 +167,74 @@ export function arcPoints(a: SkPt, b: SkPt, c: SkPt, tol = 0.01): SkPt[] {
   return Array.from({ length: n + 1 }, (_, i) => (i === 0 ? a : i === n ? c : [g.c[0] + g.r * Math.cos(g.a0 + (g.sweep * i) / n), g.c[1] + g.r * Math.sin(g.a0 + (g.sweep * i) / n)] as SkPt));
 }
 
+/** A rounded corner: at point `at`, the arc of radius r round centre c from t1 (on the edge before) to t2 (on the edge after). */
+export type Corner = { at: number; c: SkPt; r: number; t1: SkPt; t2: SkPt; a0: number; sweep: number };
+const hasRadii = (s: SkShape) => s.kind === "poly" && !!s.radii?.some((r) => r > 0);
+/**
+ * The rounded corners of a path with a radius per point, exact. Null when a radius does not fit:
+ * the arcs at the two ends of an edge must not need more than the edge's length. A radius on a
+ * straight-through point, or on the ends of an open path, is ignored.
+ */
+export function corners(pts: SkPt[], radii: number[] | undefined, closed: boolean): Corner[] | null {
+  const n = pts.length, out: Corner[] = [], tan = new Array<number>(n).fill(0);
+  if (!radii) return out;
+  for (let i = 0; i < n; i++) {
+    const r = radii[i] ?? 0;
+    if (!(r > 0) || (!closed && (i === 0 || i === n - 1))) continue;
+    const P = pts[i], A = pts[(i - 1 + n) % n], B = pts[(i + 1) % n], la = dist(P, A), lb = dist(P, B);
+    if (la < 1e-9 || lb < 1e-9) return null;
+    const u1: SkPt = [(A[0] - P[0]) / la, (A[1] - P[1]) / la], u2: SkPt = [(B[0] - P[0]) / lb, (B[1] - P[1]) / lb];
+    const th = Math.acos(Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1])));   // the angle between the two edges
+    if (th > Math.PI - 1e-9) continue;   // straight on: no corner to round
+    if (th < 1e-9) return null;          // the path turns right back: no arc fits
+    const t = r / Math.tan(th / 2), cd = r / Math.sin(th / 2);
+    const bl = Math.hypot(u1[0] + u2[0], u1[1] + u2[1]), bis: SkPt = [(u1[0] + u2[0]) / bl, (u1[1] + u2[1]) / bl];
+    const c: SkPt = [P[0] + bis[0] * cd, P[1] + bis[1] * cd];
+    const t1: SkPt = [P[0] + u1[0] * t, P[1] + u1[1] * t], t2: SkPt = [P[0] + u2[0] * t, P[1] + u2[1] * t];
+    const a0 = Math.atan2(t1[1] - c[1], t1[0] - c[0]);
+    let sweep = Math.atan2(t2[1] - c[1], t2[0] - c[0]) - a0;
+    while (sweep > Math.PI) sweep -= 2 * Math.PI;
+    while (sweep <= -Math.PI) sweep += 2 * Math.PI;
+    tan[i] = t;
+    out.push({ at: i, c, r, t1, t2, a0, sweep });
+  }
+  for (let i = 0; i < (closed ? n : n - 1); i++) if (tan[i] + tan[(i + 1) % n] > dist(pts[i], pts[(i + 1) % n]) + 1e-9) return null;
+  return out;
+}
+/**
+ * A path with its corners rounded, as points. `bigger`: each arc is drawn so the enclosed area is
+ * never smaller than the true one (holes); otherwise never bigger (solids); within `tol` mm.
+ */
+export function roundedPath(pts: SkPt[], radii: number[] | undefined, closed: boolean, bigger = false, tol = CIRCLE_TOL): SkPt[] {
+  const cs = corners(pts, radii, closed);
+  if (!cs || !cs.length) return pts;
+  const by = new Map(cs.map((c) => [c.at, c])), ccw = polyArea(pts) > 0, out: SkPt[] = [];
+  pts.forEach((p, i) => {
+    const c = by.get(i);
+    if (!c) { out.push(p); return; }
+    const m = Math.max(1, Math.ceil((Math.abs(c.sweep) / (2 * Math.PI)) * circleSegments(c.r, tol))), step = c.sweep / m;
+    // The enclosed area is on the centre's side of a convex corner, away from it at an inside corner.
+    const convex = closed && (c.sweep > 0) === ccw;
+    const outer = closed ? convex === bigger : false;
+    out.push(c.t1);
+    if (outer) {
+      // Corners outside the arc: every side touches it (tangent at both ends).
+      const R = c.r / Math.cos(step / 2);
+      for (let k = 0; k < m; k++) { const a = c.a0 + step * (k + 0.5); out.push([c.c[0] + R * Math.cos(a), c.c[1] + R * Math.sin(a)]); }
+    } else for (let k = 1; k < m; k++) { const a = c.a0 + step * k; out.push([c.c[0] + c.r * Math.cos(a), c.c[1] + c.r * Math.sin(a)]); }
+    out.push(c.t2);
+  });
+  // Arcs that use a whole edge meet: one point there, not two.
+  const clean = out.filter((q, i) => i === 0 || dist(q, out[i - 1]) > 1e-9);
+  if (closed && clean.length > 1 && dist(clean[0], clean[clean.length - 1]) < 1e-9) clean.pop();
+  return clean;
+}
+
 /** How a shape is drawn on the plan: its lines, each closed or open. */
 export function shapeLines(s: SkShape): { pts: SkPt[]; closed: boolean }[] {
   if (s.kind === "line") return [{ pts: s.pts.slice(0, 2), closed: false }];
   if (s.kind === "arc") return s.pts.length === 3 ? [{ pts: arcPoints(s.pts[0], s.pts[1], s.pts[2]), closed: false }] : [];
-  if (s.kind === "poly" && s.open) return [{ pts: s.pts, closed: false }];
+  if (s.kind === "poly" && s.open) return [{ pts: hasRadii(s) ? roundedPath(s.pts, s.radii, false, false, 0.01) : s.pts, closed: false }];
   return outlinePolys(s).map((pts) => ({ pts, closed: true }));
 }
 
@@ -186,7 +255,7 @@ export function outlinePolys(s: SkShape): SkPt[][] {
       return [Array.from({ length: 48 }, (_, i) => [r3(cx + r * Math.cos((i / 48) * Math.PI * 2)), r3(cy + r * Math.sin((i / 48) * Math.PI * 2))] as SkPt)];
     }
     case "wall": return wallPolys(s.pts, s.thick ?? 4, !!s.closed);
-    default: return s.pts.length >= 3 ? [s.pts] : [];
+    default: return s.pts.length >= 3 ? [hasRadii(s) ? roundedPath(s.pts, s.radii, true, false, 0.01) : s.pts] : [];
   }
 }
 
@@ -199,6 +268,7 @@ export function shapeProblem(s: SkShape): string | null {
   if (s.kind === "arc" && (s.pts.length !== 3 || !arcGeom(s.pts[0], s.pts[1], s.pts[2]))) return "No arc passes through these points (they are in a line, or the start is the end).";
   if (s.kind === "poly" && s.open && (s.pts.length < 2 || s.pts.slice(1).every((p) => dist(p, s.pts[0]) < 0.001))) return "A polyline needs at least 2 different points.";
   if (s.kind === "poly" && !s.open && (s.pts.length < 3 || Math.abs(polyArea(s.pts)) < 0.01)) return "An outline needs at least 3 points around an area.";
+  if (hasRadii(s) && !corners(s.pts, s.radii, !s.open)) return "A rounded corner is too big for its edges: use a smaller radius.";
   if (s.kind === "wall") { if (s.pts.length < 2) return "A wall needs at least 2 points."; if (!((s.thick ?? 0) > 0)) return "Give the wall a thickness."; }
   return null;
 }
@@ -280,6 +350,13 @@ export function resolveSketch(sk: Sketch): Map<string, Resolved> {
 /** A v: 2 shape's outline, holes grown by `grow` mm on every side (FDM hole compensation). */
 function exactPolys(s: SkShape, hole: boolean, grow: number): SkPt[][] {
   if (s.kind === "circle") return [circlePoly(s.pts[0], dist(s.pts[0], s.pts[1]) + grow, hole)];
+  if (hasRadii(s) && !s.open) {
+    // Rounded corners, exact: a hole never smaller than drawn, a solid never bigger; widened for printing.
+    const p = roundedPath(s.pts, s.radii, true, hole);
+    if (!grow) return [p];
+    const wide = offsetPath(p, polyArea(p) > 0 ? -grow : grow, true);
+    return [wide ?? p];
+  }
   if (!grow) return shapePolys(s);
   if (s.kind === "rect") {
     const [[x1, y1], [x2, y2]] = s.pts, lx = Math.min(x1, x2) - grow, hx = Math.max(x1, x2) + grow, ly = Math.min(y1, y2) - grow, hy = Math.max(y1, y2) + grow;
@@ -394,7 +471,10 @@ export function cleanSketch(raw: unknown): Sketch | undefined {
     return [{ id: s.id, kind, pts, h: num(s.h, 0, 100000, 10), op: s.op === "cut" ? "cut" : s.op === "auto" && v2 ? "auto" : "add", ...(v2 ? { v: 2 as const } : {}),
       ...(s.closed === true ? { closed: true } : {}), ...(kind === "poly" && s.open === true ? { open: true as const } : {}), ...(s.z !== undefined ? { z: num(s.z, -100000, 100000, 0) } : {}),
       ...(kind === "wall" ? { thick: num(s.thick, 0.1, 10000, 4) } : {}), ...(typeof s.name === "string" ? { name: s.name.slice(0, 60) } : {}),
-      ...(s.guide === true ? { guide: true as const } : {}), ...(cleanComp(s.comp) ?? {}) }];
+      ...(s.guide === true ? { guide: true as const } : {}), ...(cleanComp(s.comp) ?? {}),
+      // Rounded corners: one radius per point, each a number from 0 up; anything else is dropped.
+      ...(kind === "poly" && Array.isArray(s.radii) && s.radii.length === pts.length && s.radii.every((r) => typeof r === "number" && Number.isFinite(r) && r >= 0 && r <= 100000) && (s.radii as number[]).some((r) => r > 0)
+        ? { radii: (s.radii as number[]).slice() } : {}) }];
   });
   return { shapes, grid: num(d.grid, 0, 1000, 5) };
 }

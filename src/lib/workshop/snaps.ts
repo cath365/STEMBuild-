@@ -4,7 +4,7 @@
 // switched on or off. All geometry here is exact (no display approximation): arcs and circles are
 // handled as true curves.
 
-import { arcGeom, dist, outlinePolys, type SkPt, type SkShape, type Sketch } from "./sketch";
+import { arcGeom, corners, dist, outlinePolys, type SkPt, type SkShape, type Sketch } from "./sketch";
 
 export type SnapKind = "end" | "mid" | "cen" | "int";
 export const SNAP_KINDS: SnapKind[] = ["end", "mid", "cen", "int"];
@@ -49,7 +49,23 @@ function pieces(sk: Sketch): { segs: Seg[]; curves: Curve[]; ends: SkPt[]; mids:
         return;
       }
       case "line": if (s.pts.length === 2) addPath(s.pts, false, s.id); return;
-      case "poly": addPath(s.pts, !s.open, s.id); return;
+      case "poly": {
+        const cs = s.radii?.some((r) => r > 0) ? corners(s.pts, s.radii, !s.open) : null;
+        if (!cs?.length) { addPath(s.pts, !s.open, s.id); return; }
+        // Rounded corners: the straight parts run between the arcs' ends; each arc has its centre and middle.
+        const n = s.pts.length, closed = !s.open, by = new Map(cs.map((c) => [c.at, c]));
+        for (let i = 0; i < (closed ? n : n - 1); i++) {
+          const a = by.get(i)?.t2 ?? s.pts[i], b = by.get((i + 1) % n)?.t1 ?? s.pts[(i + 1) % n];
+          ends.push(a, b);
+          if (dist(a, b) > 1e-9) { segs.push({ a, b, owner: s.id }); mids.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); }
+        }
+        for (const c of cs) {
+          const m = c.a0 + c.sweep / 2;
+          cens.push(c.c); mids.push([c.c[0] + c.r * Math.cos(m), c.c[1] + c.r * Math.sin(m)]);
+          curves.push({ c: c.c, r: c.r, a0: c.a0, sweep: c.sweep, owner: s.id });
+        }
+        return;
+      }
       case "rect": for (const p of outlinePolys(s)) addPath(p, true, s.id); return;
       case "wall":
         // The centre line (as drawn) and both faces of the wall.
