@@ -6,13 +6,20 @@
 // plain message; on an error the board is returned unchanged.
 
 import { arcFromCentre, arcGeom, dist, isFlat, shapeProblem, type SkKind, type SkPt, type SkShape, type Sketch } from "./sketch";
+import { findPart, footprintShapes, PART_LIST, placeNote, type Mount } from "./footprints";
 
-export type Tool = "select" | SkKind;
-/** The shape being drawn. `centre`: an arc started from its centre (centre, start, end). */
-export type Draft = { kind: SkKind; pts: SkPt[]; centre?: true } | null;
-export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind };
-export type Defaults = { h: number; wallH: number; thick: number; op: SkShape["op"] };
-export type Msg = { kind: "error" | "info"; text: string };
+/** "insert": place a real component's footprint (I / INSERT). */
+export type Tool = "select" | SkKind | "insert";
+/**
+ * The shape being drawn. `centre`: an arc started from its centre (centre, start, end).
+ * Insert: `part` is the component being placed and `rot` its turn (0/90/180/270°); it has no points.
+ */
+export type Draft = { kind: SkKind | "insert"; pts: SkPt[]; centre?: true; part?: string; rot?: number } | null;
+export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | "insert" };
+/** `mount`: how placed components are fixed, which sizes their holes (default: screw + nut). */
+export type Defaults = { h: number; wallH: number; thick: number; op: SkShape["op"]; mount?: Mount };
+/** A message on the command line: a mistake (nothing changed), a warning (done, but check this), or information. */
+export type Msg = { kind: "error" | "warn" | "info"; text: string };
 export type Step = { board: Board; msg?: Msg; /** The shape this step finished, if any. */ made?: string; /** Undo was asked for (U). */ undo?: true; /** Redo was asked for (REDO). */ redo?: true };
 
 /** Command names and their short forms (as in AutoCAD). */
@@ -23,11 +30,13 @@ export const ALIASES: Record<string, Tool | "undo" | "redo"> = {
   WA: "wall", WALL: "wall",
   L: "line", LINE: "line",
   A: "arc", ARC: "arc",
+  I: "insert", INSERT: "insert", PART: "insert",
   U: "undo", UNDO: "undo", REDO: "redo",
 };
-export const COMMAND_OF: Record<SkKind, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL" };
-const NAME_OF: Record<SkKind, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall" };
-const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), WALL, U (undo), REDO";
+export const COMMAND_OF: Record<SkKind | "insert", string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I" };
+const NAME_OF: Record<SkKind | "insert", string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part" };
+const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), WALL, I (insert a part), U (undo), REDO";
+const PARTS_HELP = PART_LIST.map((p) => p.typed).join(", ");
 const NEXT_POINT = "Next point: click, type a length along the pointer, x,y, @dx,dy or @length<angle.";
 const LIMIT = 100000;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -40,7 +49,8 @@ const POINT_HELP = "Type a point as x,y (e.g. 20,10), @dx,dy from the last point
 export function prompt(b: Board): string {
   const d = b.draft;
   switch (b.tool) {
-    case "select": return `Type a command (L, PL, REC, C, A, WALL) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "select": return `Type a command (L, PL, REC, C, A, WALL, I) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "insert": return !d?.part ? `Insert a part: type its name (${PARTS_HELP}) and Enter, or pick it in the Part list.` : `Place the ${findPart(d.part)?.name ?? d.part}: click, or type x,y for its lower-left corner (as placed, turned or not). R turns it 90° (now ${d.rot ?? 0}°).`;
     case "line": return !d ? "Line, first point: click, or type x,y (e.g. 0,0)." : `${NEXT_POINT} Enter ends${d.pts.length >= 3 ? "; C closes back to the first point" : ""}.`;
     case "arc":
       if (d?.centre) return !d.pts.length ? "Arc centre: click, or type x,y." : d.pts.length === 1 ? "Start point (sets the radius): click, or type x,y, @dx,dy or @length<angle." : "End point: click or type it; the arc runs anticlockwise from the start to this direction.";
@@ -97,8 +107,27 @@ export function parseRadius(text: string): { r: number } | { error: string } {
   return { r: r3(r) };
 }
 
+/** Is a shape half drawn? (Placing parts is not: each one is placed whole, so undo, redo and Delete work between them.) */
+export const drawing = (d: Draft) => !!d && d.kind !== "insert";
+
 export function startTool(b: Board, tool: Tool): Step {
   return { board: { ...b, tool, draft: null } };
+}
+/** Starts placing a component (from the Part list, or typed after I). */
+export function startInsert(b: Board, part: string): Step {
+  const d = findPart(part);
+  if (!d) return err(b, `No part called "${part}". Parts: ${PARTS_HELP}.`);
+  return { board: { ...b, tool: "insert", draft: { kind: "insert", pts: [], part: d.id, rot: 0 } } };
+}
+/** Places the component being inserted with its lower-left corner at p: one undo step. */
+function placePart(b: Board, p: SkPt, def: Defaults, newId: () => string): Step {
+  const d = findPart(b.draft?.part ?? "");
+  if (!d) return err(b, `Type which part first (${PARTS_HELP}).`);
+  const mount = def.mount ?? "clear";
+  const shapes = footprintShapes(d, p, b.draft?.rot ?? 0, mount, def.h, newId, newId());
+  const note = placeNote(d, mount);
+  // The tool stays on with the same part, so several can be placed; Esc ends it.
+  return { board: { ...b, sk: { ...b.sk, shapes: [...b.sk.shapes, ...shapes] }, draft: { ...b.draft!, pts: [] }, last: "insert" }, made: shapes[0].id, msg: { kind: note.warn ? "warn" : "info", text: note.text } };
 }
 
 function newShape(kind: SkKind, pts: SkPt[], def: Defaults, newId: () => string, closed = false, open = false): SkShape {
@@ -123,6 +152,7 @@ function makeShape(b: Board, kind: SkKind, pts: SkPt[], def: Defaults, newId: ()
 /** A point given by a click (already snapped) or by typing. */
 export function pointInput(b: Board, p: SkPt, def: Defaults, newId: () => string): Step {
   if (b.tool === "select") return { board: b };
+  if (b.tool === "insert") return placePart(b, p, def, newId);
   const d = b.draft;
   if (!d) return { board: { ...b, draft: { kind: b.tool, pts: [p] } } };
   if (!d.pts.length) return { board: { ...b, draft: { ...d, pts: [p] } } };
@@ -193,20 +223,25 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (!d && b.tool === "select" && b.last) return startTool(b, b.last);
     return { board: b };
   }
+  // Placing a part: its name (some have digits: PI4, 28BYJ48) picks or changes the part.
+  if (b.tool === "insert" && findPart(t)) return startInsert(b, t);
   const word = t.toUpperCase();
   if (/^[A-Z]+$/.test(word)) {
     if (d && (word === "C" || word === "CLOSE") && (d.kind === "line" || d.kind === "poly" || d.kind === "wall")) return finish(b, true, def, newId);
     // ARC, then C: start from the centre (centre, start, end).
     if (b.tool === "arc" && (!d || !d.pts.length) && ["C", "CE", "CENTER", "CENTRE"].includes(word)) return { board: { ...b, draft: { kind: "arc", pts: [], centre: true } } };
     if (d && d.kind === "circle" && /^[RD]$/.test(word)) return err(b, "Type the number right after it: d3 for a 3 mm diameter, or r1.5.");
+    // Placing a part: R turns it; a part name picks (or changes) the part.
+    if (b.tool === "insert" && (word === "R" || word === "ROTATE") && d?.part) return { board: { ...b, draft: { ...d, rot: ((d.rot ?? 0) + 90) % 360 } } };
     const cmd = ALIASES[word];
-    if (!cmd) return err(b, `Unknown command "${t}". Commands: ${COMMANDS_HELP}.`);
+    if (!cmd) return err(b, b.tool === "insert" ? `No part called "${t}". Parts: ${PARTS_HELP}. Or type a command (${COMMANDS_HELP}).` : `Unknown command "${t}". Commands: ${COMMANDS_HELP}.`);
     if (cmd === "undo") return { board: b, undo: true };
-    if (cmd === "redo") return d ? err(b, "Finish or cancel (Esc) the shape you are drawing before REDO.") : { board: b, redo: true };
-    if (d) return err(b, `Finish this ${NAME_OF[d.kind]} first (Enter), or press Esc to cancel it.`);
+    if (cmd === "redo") return drawing(d) ? err(b, "Finish or cancel (Esc) the shape you are drawing before REDO.") : { board: b, redo: true };
+    if (d && d.kind !== "insert") return err(b, `Finish this ${NAME_OF[d.kind]} first (Enter), or press Esc to cancel it.`);
     return startTool(b, cmd);
   }
-  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A or WALL first.`);
+  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A, WALL or I first.`);
+  if (b.tool === "insert" && !d?.part) return err(b, `No part called "${t}". Parts: ${PARTS_HELP}.`);
   // A circle's radius.
   if (d && d.kind === "circle" && !/[,<@]/.test(t)) {
     const r = parseRadius(t);

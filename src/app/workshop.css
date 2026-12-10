@@ -233,6 +233,15 @@
 .ws-sk-shape.cut { fill: #ef444433; stroke: #ff6b6b; stroke-dasharray: 5 3; }
 /* Lines, arcs and open polylines: flat drawing lines, never filled. */
 .ws-sk-shape.flat { fill: none; stroke: #e2e8f0; stroke-linecap: round; stroke-linejoin: round; }
+/* A placed component: its board outline, port zones and keep-outs are guides (never solid); its holes are real. */
+.ws-sk-shape.guide { fill: none; stroke: #4ade80; stroke-dasharray: 6 3; stroke-width: 1.2; }
+.ws-sk-shape.guide.outline { fill: #22c55e14; }
+.ws-sk-shape.guide.port { stroke: #c084fc; fill: #a855f714; }
+.ws-sk-shape.guide.keepout { stroke: #f59e0b; fill: #f59e0b10; stroke-dasharray: 2 3; }
+.ws-sk-guide-name { fill: #86efac; font: 10px system-ui, sans-serif; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: #0f1724; stroke-width: 3px; }
+.ws-sk-ghost polygon { fill: none; stroke: #4ade80aa; stroke-dasharray: 4 3; stroke-width: 1.2; pointer-events: none; }
+.ws-sk-ghost polygon.hole { stroke: #ff6b6baa; }
+.ws-sk-cmd-warn { color: #fcd34d; }
 .ws-sk-shape.sel { stroke: #fbbf24; stroke-width: 2.5; }
 .ws-sk-centre { fill: none; stroke: #cbd5e188; stroke-dasharray: 8 4 2 4; stroke-width: 1; }
 .ws-sk-grip { fill: #fbbf24; stroke: #111; cursor: move; }

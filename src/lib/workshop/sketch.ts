@@ -37,6 +37,21 @@ export type SkShape = {
   name?: string;
   /** 2 = drawn with exact circles and automatic holes. */
   v?: 2;
+  /** A guide: reference geometry shown on the drawing (a component's outline, a port zone), never solid. */
+  guide?: true;
+  /** Placed from a real component's data (lib/workshop/footprints): which part, which placement, what this piece is. */
+  comp?: CompRef;
+};
+export type CompRef = {
+  /** The component's data id (data/components/*.json). */
+  id: string;
+  /** All pieces of one placed component share this. */
+  group: string;
+  role: "outline" | "hole" | "keepout" | "port";
+  /** Holes: the hole in the real board (mm), from the data; the plate hole is sized from it. */
+  boardD?: number;
+  /** Holes: how the part is fixed (see footprints.ts MOUNTS). */
+  mount?: "clear" | "tap" | "insert";
 };
 export type Sketch = { shapes: SkShape[]; grid: number };
 
@@ -100,7 +115,7 @@ export function wallPolys(pts: SkPt[], t: number, closed: boolean): SkPt[][] {
  * Lines, arcs and open polylines have no area: they stay flat on the drawing (construction and
  * outline geometry, like AutoCAD's), are never raised into the solid and never make holes.
  */
-export const isFlat = (s: SkShape) => s.kind === "line" || s.kind === "arc" || (s.kind === "poly" && !!s.open);
+export const isFlat = (s: SkShape) => !!s.guide || s.kind === "line" || s.kind === "arc" || (s.kind === "poly" && !!s.open);
 
 /** The circle through three points (centre, radius), or null when they are in a line. */
 export function circleThrough(a: SkPt, b: SkPt, c: SkPt): { c: SkPt; r: number } | null {
@@ -151,12 +166,16 @@ export function shapeLines(s: SkShape): { pts: SkPt[]; closed: boolean }[] {
   if (s.kind === "line") return [{ pts: s.pts.slice(0, 2), closed: false }];
   if (s.kind === "arc") return s.pts.length === 3 ? [{ pts: arcPoints(s.pts[0], s.pts[1], s.pts[2]), closed: false }] : [];
   if (s.kind === "poly" && s.open) return [{ pts: s.pts, closed: false }];
-  return shapePolys(s).map((pts) => ({ pts, closed: true }));
+  return outlinePolys(s).map((pts) => ({ pts, closed: true }));
 }
 
-/** The plan outline(s) of a shape, as polygons (filled even-odd). Flat shapes (lines, arcs, open polylines) have none. */
+/** The plan outline(s) of a shape, as polygons (filled even-odd). Flat shapes (lines, arcs, open polylines, guides) have none. */
 export function shapePolys(s: SkShape): SkPt[][] {
-  if (isFlat(s)) return [];
+  return isFlat(s) ? [] : outlinePolys(s);
+}
+/** The closed outline(s) a shape is drawn with, even when it is a guide (a component outline). */
+export function outlinePolys(s: SkShape): SkPt[][] {
+  if (s.kind === "line" || s.kind === "arc" || (s.kind === "poly" && s.open)) return [];
   switch (s.kind) {
     case "rect": {
       const [[x1, y1], [x2, y2]] = s.pts;
@@ -237,7 +256,9 @@ export function resolveSketch(sk: Sketch): Map<string, Resolved> {
     let best: (typeof areas)[number] | null = null;
     // Only a shape it shares height with: a block standing on top of a plate is not inside it.
     const bz = b.s.z ?? 0, over = (a: (typeof areas)[number]) => { const az = a.s.z ?? 0; return bz < az + a.s.h - 1e-9 && bz + b.s.h > az + 1e-9; };
-    for (const a of areas) if (a !== b && a.area > b.area + 1e-9 && over(a) && insideOf(b.polys, a.polys) && (!best || a.area < best.area)) best = a;
+    // A component's mounting hole goes through whatever plate it is on, at any height.
+    const anyZ = b.s.comp?.role === "hole";
+    for (const a of areas) if (a !== b && a.area > b.area + 1e-9 && (anyZ || over(a)) && insideOf(b.polys, a.polys) && (!best || a.area < best.area)) best = a;
     if (best) parent.set(b.s.id, best.s.id);
   }
   const byId = new Map(sk.shapes.map((s) => [s.id, s]));
@@ -246,7 +267,8 @@ export function resolveSketch(sk: Sketch): Map<string, Resolved> {
     const done = out.get(id); if (done) return done;
     const s = byId.get(id)!, p = parent.get(id);
     const up = p && guard < 400 ? resolve(p, guard + 1) : null;
-    const op = s.op !== "auto" ? s.op : !up ? "add" : up.op === "add" ? "cut" : "add";
+    // A component's mounting hole is always a hole, never a post (with nothing round it, it makes nothing).
+    const op = s.op !== "auto" ? s.op : s.comp?.role === "hole" ? "cut" : !up ? "add" : up.op === "add" ? "cut" : "add";
     const r: Resolved = { op, auto: s.op === "auto", ...(p ? { parent: p } : {}), depth: up ? up.depth + 1 : 0 };
     out.set(id, r);
     return r;
@@ -276,6 +298,9 @@ export type SketchBuild = {
  * The part features for a sketch. Shapes are built in drawing order (a cut takes away from what is
  * above it), except holes and islands found automatically, which follow, inner ones last.
  */
+/** Is a component's mounting hole on a plate (inside a solid shape), so that it goes through it? */
+export const holeHasPlate = (res: Map<string, Resolved>, id: string) => { const p = res.get(id)?.parent; return !!p && res.get(p)?.op === "add"; };
+
 export function sketchFeatures(sk: Sketch, opts: SketchBuild = {}): Feature[] {
   const res = resolveSketch(sk);
   const byId = new Map(sk.shapes.map((s) => [s.id, s]));
@@ -296,10 +321,13 @@ export function sketchFeatures(sk: Sketch, opts: SketchBuild = {}): Feature[] {
       continue;
     }
     const hole = op === "cut";
+    // A component's mounting hole with no plate round it (or in a hole already) makes nothing.
+    if (s.comp?.role === "hole" && !holeHasPlate(res, s.id)) continue;
     // An automatic hole goes right through the shape it is in.
     const host = s.op === "auto" && hole && r.parent ? byId.get(r.parent) : undefined;
     const z = host ? (host.z ?? 0) : (s.z ?? 0), h = host ? host.h : s.h;
-    const grow = hole && s.kind !== "wall" ? Math.max(0, opts.holeComp ?? 0) / 2 : 0;
+    // Component holes are drawn at their preset sizes, which already allow for printing.
+    const grow = hole && s.kind !== "wall" && !s.comp ? Math.max(0, opts.holeComp ?? 0) / 2 : 0;
     out.push({ id, type: "outline", name: s.name ?? (s.kind === "wall" ? "Wall" : hole ? "Hole" : "Sketch"), polys: exactPolys(s, hole, grow), h, at: [0, 0, z], op });
   }
   return out;
@@ -317,7 +345,7 @@ export function applySketch(part: PartDef, sk: Sketch, opts: SketchBuild = {}): 
 export const hasCompensatedHoles = (part: PartDef) => {
   if (!part.sketch) return false;
   const res = resolveSketch(part.sketch);
-  return part.sketch.shapes.some((s) => s.v === 2 && isArea(s) && res.get(s.id)?.op === "cut");
+  return part.sketch.shapes.some((s) => s.v === 2 && isArea(s) && !s.comp && res.get(s.id)?.op === "cut");
 };
 /**
  * The part as it should be printed: holes drawn on the board widened by `comp` mm (the part's own
@@ -332,11 +360,21 @@ export function forPrinting(part: PartDef, comp: number): PartDef {
 export function edgeLengths(s: SkShape): { a: SkPt; b: SkPt; len: number }[] {
   if (s.kind === "circle") return [];
   if (s.kind === "arc") return [];
-  const p = s.kind === "rect" ? shapePolys(s)[0] : s.pts;
+  const p = s.kind === "rect" ? outlinePolys(s)[0] : s.pts;
   const closed = s.kind === "wall" ? !!s.closed : s.kind !== "line" && !s.open;
   const out: { a: SkPt; b: SkPt; len: number }[] = [];
   for (let i = 0; i + (closed ? 0 : 1) < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; out.push({ a, b, len: dist(a, b) }); }
   return out;
+}
+
+/** A shape's component reference read from a file, checked; undefined when there is none or it is broken. */
+function cleanComp(raw: unknown): { comp: CompRef } | undefined {
+  const c = raw as Record<string, unknown> | undefined;
+  if (!c || typeof c.id !== "string" || !/^[\w-]{1,60}$/.test(c.id) || typeof c.group !== "string" || !/^[\w-]{1,40}$/.test(c.group)) return undefined;
+  if (!["outline", "hole", "keepout", "port"].includes(c.role as string)) return undefined;
+  const boardD = typeof c.boardD === "number" && c.boardD > 0 && c.boardD < 100 ? c.boardD : undefined;
+  const mount = ["clear", "tap", "insert"].includes(c.mount as string) ? (c.mount as CompRef["mount"]) : undefined;
+  return { comp: { id: c.id, group: c.group, role: c.role as CompRef["role"], ...(boardD ? { boardD } : {}), ...(mount ? { mount } : {}) } };
 }
 
 /** A sketch read from a saved project or a share link: checked and limited, or undefined. */
@@ -355,7 +393,8 @@ export function cleanSketch(raw: unknown): Sketch | undefined {
     const v2 = s.v === 2;
     return [{ id: s.id, kind, pts, h: num(s.h, 0, 100000, 10), op: s.op === "cut" ? "cut" : s.op === "auto" && v2 ? "auto" : "add", ...(v2 ? { v: 2 as const } : {}),
       ...(s.closed === true ? { closed: true } : {}), ...(kind === "poly" && s.open === true ? { open: true as const } : {}), ...(s.z !== undefined ? { z: num(s.z, -100000, 100000, 0) } : {}),
-      ...(kind === "wall" ? { thick: num(s.thick, 0.1, 10000, 4) } : {}), ...(typeof s.name === "string" ? { name: s.name.slice(0, 60) } : {}) }];
+      ...(kind === "wall" ? { thick: num(s.thick, 0.1, 10000, 4) } : {}), ...(typeof s.name === "string" ? { name: s.name.slice(0, 60) } : {}),
+      ...(s.guide === true ? { guide: true as const } : {}), ...(cleanComp(s.comp) ?? {}) }];
   });
   return { shapes, grid: num(d.grid, 0, 1000, 5) };
 }

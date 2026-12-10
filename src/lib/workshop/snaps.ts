@@ -4,7 +4,7 @@
 // switched on or off. All geometry here is exact (no display approximation): arcs and circles are
 // handled as true curves.
 
-import { arcGeom, dist, shapePolys, type SkPt, type SkShape, type Sketch } from "./sketch";
+import { arcGeom, dist, outlinePolys, type SkPt, type SkShape, type Sketch } from "./sketch";
 
 export type SnapKind = "end" | "mid" | "cen" | "int";
 export const SNAP_KINDS: SnapKind[] = ["end", "mid", "cen", "int"];
@@ -50,11 +50,11 @@ function pieces(sk: Sketch): { segs: Seg[]; curves: Curve[]; ends: SkPt[]; mids:
       }
       case "line": if (s.pts.length === 2) addPath(s.pts, false, s.id); return;
       case "poly": addPath(s.pts, !s.open, s.id); return;
-      case "rect": for (const p of shapePolys(s)) addPath(p, true, s.id); return;
+      case "rect": for (const p of outlinePolys(s)) addPath(p, true, s.id); return;
       case "wall":
         // The centre line (as drawn) and both faces of the wall.
         addPath(s.pts, !!s.closed, s.id);
-        for (const p of shapePolys(s)) addPath(p, true, `${s.id}:face`);
+        for (const p of outlinePolys(s)) addPath(p, true, `${s.id}:face`);
         return;
     }
   }
