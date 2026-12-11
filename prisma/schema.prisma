@@ -217,6 +217,7 @@ model User {
   studioProjects          StudioProject[]
   hardwareAssemblies      HardwareAssembly[]
   robotBuilds             RobotBuild[]
+  engineeringProjects     EngineeringProject[]
 
   @@index([schoolId, role])
 }
@@ -249,6 +250,25 @@ model RobotBuild {
   owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 
   @@unique([ownerId, robotId])
+}
+
+/// An engineering project saved to an account. One shared table for every lab: `kind` says which
+/// lab's document `doc` holds ("workshop" first), so projects share one identity, owner and revision.
+/// `docId` is the document's own id (the Workshop project id), so one browser project maps to one row.
+model EngineeringProject {
+  id        String   @id @default(cuid())
+  ownerId   String
+  kind      String
+  docId     String
+  name      String
+  doc       Json
+  revision  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, kind, docId])
+  @@index([ownerId, kind, updatedAt])
 }
 
 model StudioProject {

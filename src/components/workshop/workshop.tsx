@@ -48,6 +48,7 @@ import { EnclosurePanel } from "./enclosure-panel";
 import { GroupTools } from "./group-tools";
 import { MeasureTool } from "./measure-tool";
 import { loadMyParts, saveMyPart, type MyPart } from "./my-parts";
+import { AccountOpen, AccountSave } from "./account-save";
 import { changedPath, emptyHistory, groupKey, record, redo as redoHistory, undo as undoHistory, type History } from "@/lib/workshop/history";
 
 /** One undo step: the project file and the part being designed (null when none is open). */
@@ -280,6 +281,7 @@ export function Workshop() {
       <div className="inline"><button type="button" className="btn btn-primary" data-testid="create-project" onClick={() => { setRaw(JSON.stringify(newProject(newName))); }}>Create empty project</button>
         <button type="button" className="btn" data-testid="open-house" onClick={() => { void import("@/lib/workshop/sample-house").then(({ houseProject }) => setRaw(JSON.stringify(houseProject()))); }}>Open the ready-made house</button>
         <label className="btn">Open a project file<input type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then((t) => { const p = parseProject(t); if (p) setRaw(JSON.stringify(p)); }); }} /></label></div>
+      <AccountOpen note={note} onOpen={(p) => { setRaw(JSON.stringify(p)); setHist(emptyHistory()); }} />
     </div>;
   }
 
@@ -367,6 +369,7 @@ export function Workshop() {
         <label className="pcb-file-open">Open project file…<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void f.text().then((t) => { const p = parseProject(t); if (p) { commit(p); note("info", `Opened ${p.name}.`); } else note("error", "That file is not a Workshop project."); }); }} /></label>
       </div>
     </details>
+    <AccountSave project={project} raw={raw ?? ""} note={note} onOpen={(p) => { setRaw(JSON.stringify(p)); setHist(emptyHistory()); setEditing(null); setSel(null); }} />
     <button type="button" className="ws-icon-btn" onClick={() => setDrawNew({ id: wid("p"), name: "Drawn part", params: [], features: [], mounts: [], material: "PLA", revision: 1 })} data-testid="open-draw" title="Draw a plan in 2D (outlines, rooms, holes) and the part rises from it in 3D">✏ Draw</button>
     <button type="button" className="ws-icon-btn" onClick={() => setBlueprintOpen(true)} disabled={!blueprintSubjects.length} data-testid="open-blueprint" title={blueprintSubjects.length ? "Front, back, side and top views with dimensions (A3)" : "Add or design a part first"}>Blueprint</button>
     <input className="pcb-name" aria-label="Project name" value={project.name} onChange={(e) => commit({ ...project, name: e.target.value.slice(0, 80) }, true)} />

@@ -242,6 +242,8 @@
 .ws-sk-ghost polygon { fill: none; stroke: #4ade80aa; stroke-dasharray: 4 3; stroke-width: 1.2; pointer-events: none; }
 .ws-sk-ghost polygon.hole { stroke: #ff6b6baa; }
 .ws-sk-ghost polyline { fill: none; stroke: #4ade80aa; stroke-dasharray: 4 3; stroke-width: 1.2; pointer-events: none; }
+.ws-sk-ghost path { fill: #4ade8014; stroke: #4ade80aa; stroke-dasharray: 4 3; stroke-width: 1.2; pointer-events: none; }
+.ws-sk-ghost path.warn { fill: #fbbf2414; stroke: #fbbf24; }
 .ws-sk-ghost .picked { stroke: #fbbf24; stroke-dasharray: none; stroke-width: 2.5; }
 .ws-sk-cmd-warn { color: #fcd34d; }
 .ws-sk-shape.sel { stroke: #fbbf24; stroke-width: 2.5; }
@@ -293,5 +295,9 @@
 .ws-guide-step p { margin: 4px 0; }
 .ws-guide-step ul { margin: 4px 0; padding-left: 18px; font-size: 12px; }
 .ws-guide-n { display: inline-block; min-width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 11px; background: #3b82f6; color: #fff; margin-right: 6px; font-size: 12px; }
-.ws-sk-ghost path { fill: #4ade8014; stroke: #4ade80aa; stroke-dasharray: 4 3; stroke-width: 1.2; pointer-events: none; }
-.ws-sk-ghost path.warn { fill: #fbbf2414; stroke: #fbbf24; }
+
+/* Workshop projects saved to the account (account-save.tsx). */
+.ws-account-menu { min-width: 300px; max-width: min(460px, 92vw); }
+.ws-account-open { margin-top: 0.75rem; }
+.ws-account-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.4rem; max-height: 320px; overflow: auto; }
+.ws-account-list li { display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 0.35rem 0; border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.25)); }
