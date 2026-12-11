@@ -14,10 +14,13 @@ import { buildPart } from "@/lib/workshop/kernel-client";
 import { emptyHistory, record, redo as redoHistory, undo as undoHistory, type History } from "@/lib/workshop/history";
 import { wid } from "@/lib/workshop/project";
 import { angleOf, applySketch, arcFromCentre, arcGeom, arcPoints, dist, edgeLengths, holeHasPlate, isFlat, outlinePolys, polyArea, resolveSketch, shapeLines, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
-import { cancel, COMMAND_OF, drawing, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, textInput, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
+import { cancel, COMMAND_OF, dimPick, drawing, editPick, EDITS, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, textInput, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
 import { offsetShape } from "@/lib/workshop/offset";
 import { canRound, cornerPoints } from "@/lib/workshop/fillet";
 import { plateAround } from "@/lib/workshop/plate";
+import { dimEntities, planDxf, planSvg } from "@/lib/workshop/plan-export";
+import { dimGeom, driveDim, liveDims, offsetThrough, pickDimTarget, pruneDims, type SkDim } from "@/lib/workshop/dims";
+import { regularPolygon, rotateShapes, withGroups } from "@/lib/workshop/transform";
 import { COMPONENT_DATA, unverified } from "@/lib/workshop/component-data";
 import { footprintShapes, MOUNTS, PART_LIST, partData, plateHole, setGroupMount, type Mount } from "@/lib/workshop/footprints";
 import { findSnap, SNAP_KINDS, SNAP_NAME, snapPoints, type SnapHit, type SnapKind } from "@/lib/workshop/snaps";
@@ -35,10 +38,17 @@ const TOOLS: { id: Tool; key: string; label: string; hint: string }[] = [
   { id: "rect", key: COMMAND_OF.rect, label: "Rectangle", hint: "Click one corner, then the opposite one. Typed: 0,0 Enter, then @60,40 Enter for a 60 × 40 rectangle." },
   { id: "circle", key: COMMAND_OF.circle, label: "Circle", hint: "Click the centre, then a point on the edge. Typed: 5,5 Enter, then 1.5 Enter (radius) or d3 Enter (diameter)." },
   { id: "arc", key: COMMAND_OF.arc, label: "Arc", hint: "Three points: start, a point on the arc, end. Or type C first for centre, start, end (anticlockwise). Arcs stay flat." },
+  { id: "polygon", key: COMMAND_OF.polygon, label: "Polygon", hint: "A regular polygon: type the number of sides (6 for a hexagon) and Enter, click or type the centre, then type the radius to the corners. Type F first to give the radius to the middle of a side instead: 2.75 makes a 5.5 mm nut pocket. Typed sizes put a flat side at the bottom." },
   { id: "wall", key: COMMAND_OF.wall, label: "Wall", hint: "Draw walls like a floor plan along the middle of the wall. Type lengths for exact walls (@4000<0). C or a click on the first point closes the room; Enter ends an open wall." },
   { id: "insert", key: COMMAND_OF.insert, label: "Part", hint: "Place a real component: pick it in the Part list or type its name (UNO, ESP32, PI4…) and Enter. Then click, or type x,y for its lower-left corner; R turns it 90°. Its mounting holes come from its data file, sized for the fixing you choose, and go right through a plate drawn round it." },
   { id: "offset", key: COMMAND_OF.offset, label: "Offset", hint: "A copy of a shape at an exact distance: type the distance and Enter, click the shape, then click the side. Keeps going until Esc. Offset a part's outline outwards to draw a plate round it; offset a plate inwards for a wall or a lip." },
   { id: "fillet", key: COMMAND_OF.fillet, label: "Fillet", hint: "Round corners with an exact arc: type the radius and Enter, then click a corner of a rectangle or polyline. P then a click rounds every corner of a shape. Or click two lines to join them with an arc. Radius 0 makes a corner sharp again." },
+  { id: "dim", key: COMMAND_OF.dim, label: "Dimension", hint: "Click an edge, a circle or an arc, then click where the dimension goes (H, V or A: horizontal, vertical or along the edge; D or R for a circle). Then type a new value and Enter to change the shape to it: the left (or bottom) end stays put and the shape stretches from the other end. Dimensions move with their shape, show in the SVG, and go in the DXF when you tick Dims. Change any of them later in the Dimensions list." },
+  { id: "move", key: COMMAND_OF.move, label: "Move", hint: "Click the shapes to move (or choose one first), Enter, then a base point and the point it goes to. Typed: @20,0 moves 20 mm right of the base point." },
+  { id: "copy", key: COMMAND_OF.copy, label: "Copy", hint: "Like Move, but the shapes stay and copies are made: every click (or typed @dx,dy) makes another copy from the same base point. Enter ends." },
+  { id: "rotate", key: COMMAND_OF.rotate, label: "Rotate", hint: "Click the shapes, Enter, then the point to turn round and the angle (90, -45…), or click to show it. A placed part turns in 90° steps." },
+  { id: "scale", key: COMMAND_OF.scale, label: "Scale", hint: "Click the shapes, Enter, then the point that stays put and the factor (2 doubles). R: type a length you measured and the length it should be. Heights stay; placed parts keep their real size." },
+  { id: "erase", key: COMMAND_OF.erase, label: "Erase", hint: "Click the shapes to erase, then Enter (or choose one and press Delete)." },
   { id: "plate", key: COMMAND_OF.plate, label: "Plate", hint: "A plate under your placed parts in one step: type the margin beyond their boards (Enter keeps the last one, 5 mm at first), then Enter for all parts, or click the parts first. Their mounting holes go through it. It warns when a hole is closer than 1.2 mm to the edge. Round the corners afterwards with F, then P." },
 ];
 const KIND_NAME: Record<SkKind, string> = { poly: "Outline", rect: "Rectangle", circle: "Circle", wall: "Wall", line: "Line", arc: "Arc" };
@@ -81,6 +91,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const [offsetD, setOffsetD] = useState<number | undefined>(undefined);
   const [filletR, setFilletR] = useState<number | undefined>(undefined);
   const [plateM, setPlateM] = useState<number | undefined>(undefined);
+  const [polyN, setPolyN] = useState<number | undefined>(undefined);
+  /** Put the dimensions in the DXF too (off: a cutting file, so a laser cutter never cuts them). */
+  const [dxfDims, setDxfDims] = useState(false);
   const [msg, setMsg] = useState<Msg | null>(null);
   const [log, setLog] = useState<string[]>([]);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -106,16 +119,18 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   }, []);
 
   // ---- commands (lib/workshop/sketch-commands): every click, typed entry, Enter and Esc goes through run()
-  const board: Board = { sk, tool, draft, last, offsetD, filletR, plateM };
+  const board: Board = { sk, tool, draft, last, offsetD, filletR, plateM, polyN, sel };
   // The latest board and typed text, updated at once by every key and click: keys typed faster than the
   // screen redraws (or sent by a test) must never be lost or read stale. Synced after every render.
   const live = useRef<{ board: Board; typed: string; hist: History<Sketch> } | null>(null);
-  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last, offsetD, filletR, plateM }, typed, hist }; });
+  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last, offsetD, filletR, plateM, polyN, sel }, typed, hist }; });
   const latest = () => (live.current ??= { board, typed, hist });
   const setHist = (h: History<Sketch>) => { latest().hist = h; setHistState(h); };
   const setText = (t: string) => { latest().typed = t; setTyped(t); };
   /** One command changed the sketch: one undo step (`group`: keystrokes in one field join one step). */
-  const commit = (nextSk: Sketch, group?: string, before?: Sketch) => {
+  const commit = (nextSk0: Sketch, group?: string, before?: Sketch) => {
+    // Dimensions of a shape that is gone go with it.
+    const nextSk = pruneDims(nextSk0);
     const L = latest(), prev = before ?? L.board.sk;
     L.board = { ...L.board, sk: nextSk };
     setHist(record(L.hist, prev, group)); setSk(nextSk);
@@ -144,11 +159,12 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     if (echo !== undefined) setLog((l) => [...l.slice(-3), `${prev.tool === "select" && !prev.draft ? "Command" : TOOLS.find((t) => t.id === prev.tool)?.label}: ${echo}`]);
     if (s.undo) { setMsg(undoMsg(undo())); return; }
     if (s.redo) { setMsg(redoMsg(redo())); return; }
-    const b = s.board;
+    const b = s.board.sk !== prev.sk ? { ...s.board, sk: pruneDims(s.board.sk) } : s.board;
     if (b.sk !== prev.sk) commit(b.sk);
     L.board = b;
-    setTool(b.tool); setDraft(b.draft); setLast(b.last); setOffsetD(b.offsetD); setFilletR(b.filletR); setPlateM(b.plateM);
+    setTool(b.tool); setDraft(b.draft); setLast(b.last); setOffsetD(b.offsetD); setFilletR(b.filletR); setPlateM(b.plateM); setPolyN(b.polyN);
     if (s.made) setSel(s.made);
+    else if (b.sel === null || !b.sk.shapes.some((x) => x.id === b.sel)) setSel(null);
     setMsg(s.msg ?? null);
   };
   const pickTool = (t: Tool) => { setText(""); run(t === "select" ? cancel(latest().board) : startTool(latest().board, t), t === "select" ? undefined : COMMAND_OF[t]); };
@@ -281,6 +297,10 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     }
     // Plate: a click picks the part under the pointer (or leaves it out again).
     if (d?.kind === "plate") { run(platePick(b, hitShape(raw)?.id)); return; }
+    // Dimension: a click on an edge, circle or arc picks it (exactly where clicked); then a click places the line.
+    if (d?.kind === "dim") { run(d.dimT ? pointInput(b, raw, next, newId) : dimPick(b, pickDimTarget(b.sk, raw, 10 / k))); return; }
+    // Edits: while picking, a click picks the shape under the pointer (or leaves it out again).
+    if (d && EDITS.includes(d.kind as never) && !d.chosen) { run(editPick(b, hitShape(raw)?.id)); return; }
     run(pointInput(b, p, next, newId));
   };
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -304,6 +324,15 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     const at = toMm(e), f = e.deltaY < 0 ? 1.2 : 1 / 1.2, nk = Math.min(80, Math.max(0.02, k * f));
     setView({ k: nk, cx: at[0] - (at[0] - cx) * (k / nk), cy: at[1] - (at[1] - cy) * (k / nk) });
+  };
+  const exportPlan = (kind: "dxf" | "svg") => {
+    const text = kind === "dxf" ? planDxf(sk, { dims: dxfDims }) : planSvg(sk, { title: part.name });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: kind === "dxf" ? "application/dxf" : "image/svg+xml" }));
+    a.download = `${(part.name || "plan").replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "") || "plan"}-plan.${kind}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    setMsg({ kind: "info", text: `Saved ${a.download}: 1:1 in millimetres, holes exactly as drawn.` });
   };
   const fitPlan = () => {
     const pts = sk.shapes.flatMap((s) => shapeLines(s).flatMap((l) => l.pts));
@@ -379,8 +408,16 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     placed.push([mx, my]);
     return <text key={key} x={mx} y={my} transform={`rotate(${ang.toFixed(1)} ${mx.toFixed(1)} ${my.toFixed(1)})`} className="ws-sk-dim">{text}</text>;
   };
+  /** The shapes an edit command has picked (a placed part's pieces together). */
+  const picked = useMemo(() => (draft?.ids?.length ? withGroups(sk.shapes, draft.ids) : new Set<string>()), [draft, sk.shapes]);
+  /** The dimensions of a sketch on the plan: lines and arrows to scale, text at a readable size. */
+  const dimsEl = (s: Sketch) => dimEntities(s).map((e, i) => {
+    if (e.type === "line") { const [ax, ay] = toS(e.a), [bx, by] = toS(e.b); return <line key={i} x1={ax} y1={ay} x2={bx} y2={by} className="ws-sk-dimline" />; }
+    if (e.type === "text") { const [x, y] = toS(e.at); return <text key={i} x={x} y={y} transform={e.angle ? `rotate(${(-e.angle).toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})` : undefined} className="ws-sk-dimtext">{e.text}</text>; }
+    return null;
+  });
   const shapeEl = (s: SkShape) => {
-    const isSel = s.id === sel || (!!selGroup && s.comp?.group === selGroup) || (draft?.kind === "plate" && !!s.comp && !!draft.parts?.includes(s.comp.group));
+    const isSel = s.id === sel || (!!selGroup && s.comp?.group === selGroup) || (draft?.kind === "plate" && !!s.comp && !!draft.parts?.includes(s.comp.group)) || picked.has(s.id);
     const flat = isFlat(s);
     const cls = `ws-sk-shape ${s.guide ? `guide ${s.comp?.role ?? ""}` : flat ? "flat" : isHole(s) ? "cut" : s.kind === "wall" ? "wall" : "add"}${s.comp ? " comp" : ""}${isSel ? " sel" : ""}`;
     const arc = s.kind === "arc" ? arcGeom(s.pts[0], s.pts[1], s.pts[2]) : null;
@@ -431,6 +468,35 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         {line(src, "picked")}
         {"shape" in r ? line(r.shape, "") : null}
         <text x={sx + 12} y={sy + 18} className="ws-sk-live">{"shape" in r ? `offset ${f1(draft.dist)} mm` : r.error}</text>
+      </g>;
+    }
+    if (draft && (draft.kind === "move" || draft.kind === "copy" || draft.kind === "rotate") && draft.chosen && draft.pts.length && cursor) {
+      // The picked shapes where they would go for the pointer.
+      const base = draft.pts[0], [sx, sy] = toS(cursor);
+      const ang = Math.round(((Math.atan2(cursor[1] - base[1], cursor[0] - base[0]) * 180) / Math.PI) * 10) / 10;
+      const moved = draft.kind === "rotate"
+        ? (() => { const r = rotateShapes(sk.shapes, draft.ids ?? [], base, ang); return "shapes" in r ? r.shapes.filter((x) => picked.has(x.id)) : []; })()
+        : sk.shapes.filter((x) => picked.has(x.id)).map((x) => ({ ...x, pts: x.pts.map((q) => [q[0] + cursor[0] - base[0], q[1] + cursor[1] - base[1]] as SkPt) }));
+      return <g className="ws-sk-ghost" data-testid="sk-edit-ghost">
+        {moved.flatMap((x, i) => shapeLines(x).map((l, j) => { const P = l.closed ? "polygon" : "polyline"; return <P key={`${i}.${j}`} points={l.pts.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} />; }))}
+        <line x1={toS(base)[0]} y1={toS(base)[1]} x2={sx} y2={sy} className="ws-sk-rubber" />
+        <text x={sx + 12} y={sy + 18} className="ws-sk-live">{draft.kind === "rotate" ? `${ang}°` : `${f1(cursor[0] - base[0])}, ${f1(cursor[1] - base[1])} mm`}</text>
+      </g>;
+    }
+    if (draft?.kind === "dim" && draft.dimT && cursor) {
+      // The dimension where it would go for the pointer.
+      const t = draft.dimT, probe: SkDim = { id: "ghost", shape: t.shape, kind: t.kind, ...(t.edge !== undefined ? { edge: t.edge } : {}), ...(t.ang !== undefined ? { ang: t.ang } : {}) };
+      const sk0 = { ...sk, dims: [probe] }, g0 = dimGeom(sk0, probe);
+      if (!g0) return null;
+      if (g0.kind === "radial") probe.ang = (Math.atan2(cursor[1] - g0.c[1], cursor[0] - g0.c[0]) * 180) / Math.PI;
+      else probe.off = offsetThrough(sk0, probe, cursor);
+      return <g className="ws-sk-ghost" data-testid="sk-dim-ghost">{dimsEl(sk0)}</g>;
+    }
+    if (draft?.kind === "polygon" && draft.sides && draft.pts.length && cursor && dist(cursor, draft.pts[0]) > 1e-6) {
+      const pts = regularPolygon(draft.pts[0], draft.sides, dist(cursor, draft.pts[0]), !!draft.flats, cursor), [sx, sy] = toS(cursor);
+      return <g className="ws-sk-ghost" data-testid="sk-polygon-ghost">
+        <polygon points={pts.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} />
+        <text x={sx + 12} y={sy + 18} className="ws-sk-live">{draft.flats ? "flats" : "corners"} R {f1(dist(cursor, draft.pts[0]))} mm</text>
       </g>;
     }
     if (draft?.kind === "insert") {
@@ -527,7 +593,10 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         <select value={next.op} onChange={(e) => setNext({ ...next, op: e.target.value as SkShape["op"] })} aria-label="Next shape: solid or hole" title="Automatic: a shape drawn inside another is a hole through it; a shape inside a hole is solid again" data-testid="sk-next-op"><option value="auto">Auto: inside = hole</option><option value="add">Always solid</option><option value="cut">Always a hole</option></select>
         <button type="button" onClick={() => setMsg(undoMsg(undo()))} disabled={!hist.past.length && !draft} title="Undo (Ctrl+Z, or type U)" data-testid="sk-undo">Undo</button>
         <button type="button" onClick={() => setMsg(redoMsg(redo()))} disabled={!hist.future.length || drawing(draft)} title="Redo (Ctrl+Y, or type REDO)" data-testid="sk-redo">Redo</button>
-        <button type="button" onClick={fitPlan} title="Show the whole plan">Fit</button>
+        <button type="button" onClick={fitPlan} title="Show the whole plan" data-testid="sk-fit">Fit</button>
+        <button type="button" onClick={() => exportPlan("dxf")} disabled={!sk.shapes.length} title="Download the plan as DXF (millimetres, 1:1) for a laser cutter, CNC router or other CAD. Holes are exactly as drawn (no print compensation); placed parts' outlines are left out." data-testid="sk-export-dxf">DXF</button>
+        <label title="Put the dimensions in the DXF (on their own DIMS layer). Leave off for a laser cutter or CNC, so they are not cut."><input type="checkbox" checked={dxfDims} onChange={(e) => setDxfDims(e.target.checked)} data-testid="sk-dxf-dims" /> Dims</label>
+        <button type="button" onClick={() => exportPlan("svg")} disabled={!sk.shapes.length} title="Download the plan as SVG at 1:1 in millimetres" data-testid="sk-export-svg">SVG</button>
         <button type="button" className="ws-sk-done" onClick={done} disabled={!solids.length} title={solids.length ? undefined : "Draw a closed shape (rectangle, circle, closed polyline or wall) to make a solid"} data-testid="sk-done">Done: make 3D</button>
         <button type="button" onClick={onClose} aria-label="Close without saving" className="ws-bp-close">✕</button>
       </div>
@@ -538,6 +607,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
             onDoubleClick={() => { const b = latest().board, d = b.draft; if (d && multi(d.kind)) run(finish(b, false, next, newId)); }} onContextMenu={(e) => e.preventDefault()} data-testid="sk-plan" style={{ cursor: tool === "select" ? "default" : "crosshair" }}>
             <g className="ws-sk-grid">{grid}</g>
             {[...sk.shapes].sort((a, b) => Number(b.id === sel) - Number(a.id === sel)).map(shapeEl)}
+            <g data-testid="sk-dims">{dimsEl(sk)}</g>
             {draftEl}
             {cursor && tool !== "select" ? (() => { const [x, y] = toS(cursor); return <g className="ws-sk-cursor"><line x1={x - 10} x2={x + 10} y1={y} y2={y} /><line x1={x} x2={x} y1={y - 10} y2={y + 10} /></g>; })() : null}
             {snapHit && tool !== "select" ? (() => {
@@ -584,6 +654,19 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
               {prob ? <small className="pcb-warn">{prob}</small> : null}
             </li>; })}
           </ul>
+          {liveDims(sk).length ? <ul className="ws-sk-list ws-sk-dims" aria-label="Dimensions" data-testid="sk-dim-list">
+            {liveDims(sk).map((d, i) => {
+              const g = dimGeom(sk, d)!, si = sk.shapes.findIndex((x) => x.id === d.shape), shp = sk.shapes[si];
+              const what = d.kind === "diameter" ? "diameter" : d.kind === "radius" ? "radius" : d.kind === "h" ? "width" : d.kind === "v" ? "height" : `edge ${(d.edge ?? 0) + 1}`;
+              return <li key={d.id} onClick={() => setSel(d.shape)}>
+                <span className="ws-sk-name">{si + 1}. {shapeName(shp)}: {what}</span>
+                <label>{d.kind === "diameter" ? "Ø" : d.kind === "radius" ? "R" : ""}<input key={`${d.id}:${g.value}`} type="number" min={0.01} step={0.1} defaultValue={Math.round(g.value * 100) / 100} disabled={!!shp.comp} title={shp.comp ? "A placed part keeps its real size" : "Type a new value and press Enter: the shape changes to it"}
+                  onBlur={(e) => { const v = Number(e.target.value); if (!(Math.abs(v - g.value) > 0.001)) return; const r = driveDim(sk, d, v); if ("error" in r) { setMsg({ kind: "error", text: r.error }); e.target.value = String(Math.round(g.value * 100) / 100); return; } commit(r.sketch); setMsg({ kind: "info", text: `${shapeName(shp)}: ${what} now ${dimGeom(r.sketch, d)!.text} mm.` }); }}
+                  aria-label={`Dimension ${i + 1} value`} data-testid={`sk-dim-${i}`} /> mm</label>
+                <button type="button" className="kit-clear" onClick={(e) => { e.stopPropagation(); commit({ ...sk, dims: (sk.dims ?? []).filter((x) => x.id !== d.id) }); }} aria-label={`Remove dimension ${i + 1}`}>✕</button>
+              </li>;
+            })}
+          </ul> : null}
           <p className="pcb-muted ws-sk-note">Shapes are built in list order: a <i>hole</i> takes away from the shapes above it. An <i>auto</i> shape inside another is a hole right through it; one inside a hole is solid again. Holes, fillets and other features added in the part editor stay after you change the sketch.</p>
         </div>
       </div>

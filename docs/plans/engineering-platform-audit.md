@@ -195,3 +195,15 @@ Do this in small, separately tested steps.
 **Acceptance test:** a student creates a Workshop project and a PCB project, edits them offline, reconnects, finds both in one list on another device, and restores an earlier version. Their teacher can open them read-only; another student cannot.
 
 Phases 2 to 7 should follow the plan's order, each starting from this audit's gaps rather than a fresh build.
+
+## 7. Phase 2: CAD Studio (2026-12-11)
+
+Most of the plan's 3D list already exists in the Workshop and is kept as it is: primitive solids, parametric dimensions (expressions), extrusion, booleans, transforms, camera controls, inspection (volume, watertight, measure tool) and STL / 3MF export. The gaps are on the 2D side, so Phase 2 works on the Workshop drawing board, in small steps:
+
+1. **DXF and SVG export of the plan.** *Done.* `src/lib/workshop/plan-export.ts`. R12 DXF in millimetres, exact (true circles and arcs, fillets as bulges), with layers OUTLINE, HOLES, LINES (and GUIDES only when asked). Holes are exactly as drawn: FDM compensation is a print setting, not part of a cutting file. Checked with ezdxf (0 audit errors), the unit tests and `tests/e2e/workshop-plan-export.spec.ts`.
+2. **Regular polygons and typed edits.** *Done.* `src/lib/workshop/transform.ts` and the board commands. `POL` (sides, centre, radius to the corners, or with F to the middle of a side, as a nut is measured; typed sizes sit on a flat side); `M` move, `CO` copy (repeats), `RO` rotate, `SC` scale (factor, or R: a measured length and the length it should be), `E` erase. Pick by clicking, or choose a shape first. Each edit is one undo step. A placed part acts as a whole, turns only in 90° steps and never scales. Checked by `tests/unit/workshop-sketch-edits.test.ts` and `tests/e2e/workshop-board-edits.spec.ts`.
+3. **Dimensions.** *Done.* `src/lib/workshop/dims.ts`. `DIM`: click an edge (aligned, or H / V for horizontal / vertical), a circle (diameter, or R for radius) or an arc (radius), then click where the line goes. The value is always measured from the geometry, and the dimension moves with its shape. Driving: type a new value right after placing, or later in the Dimensions list, and the shape stretches to it (the left or bottom end stays put; points beyond the other end move, so an L-bracket's leg gets longer). A placed part's size cannot be driven. Dimensions save with the sketch, show in the SVG, and go in the DXF on a DIMS layer only when *Dims* is ticked, so a laser cutter never cuts them. Checked by `tests/unit/workshop-dims.test.ts`, ezdxf (0 errors) and `tests/e2e/workshop-dims.spec.ts`.
+4. **Layers.** Each shape on a named layer; show, hide and lock; layers carried into DXF.
+5. **STEP.** Needs an exact-solid kernel (OpenCascade, a large WebAssembly download). A decision for the owner before any work starts; manifold-3d stays the kernel for printing.
+
+**Acceptance test:** a student draws a dimensioned bracket on the board, makes it 3D, and exports both an STL that passes the printability check and a DXF that opens in other CAD with the same dimensions.

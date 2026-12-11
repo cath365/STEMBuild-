@@ -59,7 +59,22 @@ export type CompRef = {
   /** Holes: how the part is fixed (see footprints.ts MOUNTS). */
   mount?: "clear" | "tap" | "insert";
 };
-export type Sketch = { shapes: SkShape[]; grid: number };
+/** Dimensions (lib/workshop/dims): measurements attached to shapes, drawn and exported with the plan. */
+export type DimKind = "aligned" | "h" | "v" | "radius" | "diameter";
+export type SkDim = {
+  id: string;
+  /** The shape measured. */
+  shape: string;
+  kind: DimKind;
+  /** Lengths: which edge (from point `edge` to the next one, as in dimEdges). */
+  edge?: number;
+  /** Lengths: how far the dimension line stands off the edge (mm, signed: + to the left of the edge as measured). */
+  off?: number;
+  /** Radius / diameter: the direction the leader points (degrees). */
+  ang?: number;
+};
+
+export type Sketch = { shapes: SkShape[]; grid: number; dims?: SkDim[] };
 
 export const SKETCH_PREFIX = "sk-";
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -476,5 +491,22 @@ export function cleanSketch(raw: unknown): Sketch | undefined {
       ...(kind === "poly" && Array.isArray(s.radii) && s.radii.length === pts.length && s.radii.every((r) => typeof r === "number" && Number.isFinite(r) && r >= 0 && r <= 100000) && (s.radii as number[]).some((r) => r > 0)
         ? { radii: (s.radii as number[]).slice() } : {}) }];
   });
-  return { shapes, grid: num(d.grid, 0, 1000, 5) };
+  const dims = cleanDims(d.dims, shapes);
+  return { shapes, grid: num(d.grid, 0, 1000, 5), ...(dims ? { dims } : {}) };
 }
+
+/** Dimensions read from a saved file, checked. */
+export function cleanDims(raw: unknown, shapes: SkShape[]): SkDim[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const ids = new Set(shapes.map((s) => s.id));
+  const out = raw.slice(0, 300).flatMap((x): SkDim[] => {
+    const d = x as Record<string, unknown>;
+    if (!d || typeof d.id !== "string" || !/^[\w-]{1,40}$/.test(d.id) || typeof d.shape !== "string" || !ids.has(d.shape)) return [];
+    if (!["aligned", "h", "v", "radius", "diameter"].includes(d.kind as string)) return [];
+    const n = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
+    const edge = n(d.edge, 0, 1000), off = n(d.off, -100000, 100000), ang = n(d.ang, -360, 360);
+    return [{ id: d.id, shape: d.shape, kind: d.kind as DimKind, ...(edge !== undefined ? { edge: Math.round(edge) } : {}), ...(off !== undefined ? { off } : {}), ...(ang !== undefined ? { ang } : {}) }];
+  });
+  return out.length ? out : undefined;
+}
+

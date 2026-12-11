@@ -304,3 +304,9 @@
 
 /* Teacher review of a student's project (read-only, nothing saved). */
 .ws-review-banner { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.6rem; border-radius: 4px; font-size: 13px; background: rgba(251, 191, 36, 0.15); border: 1px solid rgba(251, 191, 36, 0.6); white-space: nowrap; }
+
+/* Dimensions on the drawing board (DIM) */
+.ws-sk-dimline { stroke: #60a5fa; stroke-width: 1; pointer-events: none; }
+.ws-sk-dimtext { fill: #93c5fd; font: 12px system-ui, sans-serif; text-anchor: middle; paint-order: stroke; stroke: #0f1724; stroke-width: 3px; pointer-events: none; }
+.ws-sk-ghost .ws-sk-dimline { stroke-dasharray: 4 3; }
+.ws-sk-dims input { width: 5.5em; }
