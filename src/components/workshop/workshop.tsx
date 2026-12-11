@@ -48,7 +48,9 @@ import { EnclosurePanel } from "./enclosure-panel";
 import { GroupTools } from "./group-tools";
 import { MeasureTool } from "./measure-tool";
 import { loadMyParts, saveMyPart, type MyPart } from "./my-parts";
-import { AccountOpen, AccountSave } from "./account-save";
+import { AccountOpen, AccountSave, openFromAccount } from "@/components/workspace/account-save";
+import { summarizeWorkshopDoc } from "@/lib/workshop/account-save";
+import { loadWorkshopProjectForReview } from "@/lib/engineering-project-actions";
 import { changedPath, emptyHistory, groupKey, record, redo as redoHistory, undo as undoHistory, type History } from "@/lib/workshop/history";
 
 /** One undo step: the project file and the part being designed (null when none is open). */
@@ -61,7 +63,14 @@ const NAMES = ["My First Robot Car", "Automatic Smart Dustbin", "Smart Irrigatio
 const partKey = (p: PartDef) => JSON.stringify([p.params, p.mounts, p.scale ?? 1, p.colour ?? ""]) + featureKey(p.features);
 
 export function Workshop() {
-  const [raw, setRaw] = useStoredValue(PROJECT_KEY);
+  // Teacher review (/workshop?review=<id>): a student's project is held in memory only, so the
+  // teacher's own browser project is untouched and nothing is saved anywhere.
+  const [reviewId] = useState(() => new URL(window.location.href).searchParams.get("review"));
+  const [review, setReview] = useState<{ student: string; updatedAt: string } | { error: string } | null>(null);
+  const [storedRaw, setStoredRaw] = useStoredValue(PROJECT_KEY);
+  const [reviewRaw, setReviewRaw] = useState<string | null>(null);
+  const raw = reviewId ? reviewRaw : storedRaw;
+  const setRaw = reviewId ? setReviewRaw : setStoredRaw;
   // The virtual printer: created the first time the 3D print mode opens, kept while the page is open.
   const [rig, setRig] = useState<PrinterRig | null>(null);
   const [quality, setQuality] = useState<Quality>(() => (typeof window !== "undefined" && lowPowerGraphics() ? "low" : "high"));
@@ -163,6 +172,32 @@ export function Workshop() {
     return () => { v.dispose(); view.current = null; audio.current?.dispose(); audio.current = null; };
   }, [project !== null]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const v = view.current; if (!v) return; v.onSelect = (id) => setSel(id); }, [project]);
+  // Opened from "My engineering projects" (/workshop?open=<id>): load that account project once, then
+  // drop the parameter so a reload does not open it again over later work.
+  useEffect(() => {
+    if (!reviewId) return;
+    void loadWorkshopProjectForReview(reviewId).then((r) => {
+      if (r.ok) { setReviewRaw(JSON.stringify(r.doc)); setReview({ student: r.student, updatedAt: r.updatedAt }); }
+      else setReview({ error: r.message });
+    }, () => setReview({ error: "Could not reach the server. Check your connection and try again." }));
+  }, [reviewId]);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("open");
+    if (!id || reviewId) return;
+    url.searchParams.delete("open");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    void openFromAccount("workshop", id).then((r) => {
+      if (!r.ok) { note("error", r.message); return; }
+      const opened = r.doc as WorkshopProject;
+      const current = live.current.project;
+      if (current && current.id !== opened.id && !window.confirm(`Open “${opened.name}” from your account? The project open now (“${current.name}”) will be replaced: use File → Save project file first if it is not saved to your account.`)) return;
+      setRaw(JSON.stringify(opened)); setHist(emptyHistory()); setEditing(null); setSel(null);
+      note("info", `Opened ${opened.name} from your account.`);
+    });
+    // Runs once, when the Workshop first opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => { view.current?.setGizmoMode(gizmo); }, [gizmo]);
   const getView = useCallback(() => view.current, []);
   useEffect(() => { audio.current?.setVolume(volume); }, [volume]);
@@ -272,8 +307,16 @@ export function Workshop() {
     return () => { live = false; window.clearTimeout(t); };
   }, [editing, meshes]);
 
+  if (reviewId && !project) {
+    return <div className="ws-empty-start" data-testid="workshop-review-status" role={review && "error" in review ? "alert" : "status"}>
+      {review && "error" in review ? <><h2>Cannot open this project</h2><p>{review.error}</p></> : <p>Loading the student’s project…</p>}
+      <a className="btn" href="/dashboard/engineering">Back to engineering projects</a>
+    </div>;
+  }
   if (!project) {
     return <div className="ws-empty-start" data-testid="workshop-start">
+      {/* The start screen has no message console: show the latest error here (e.g. a link that cannot be opened). */}
+      {log.filter((l) => l.kind === "error").slice(-1).map((l) => <p key={l.at} className="ws-log error" role="alert">{l.text}</p>)}
       <h2>Start a new engineering project</h2>
       <p>Begin with an empty project, then design parts, print them virtually and assemble your machine. Or open the ready-made model house to see how building parts fit together.</p>
       <label className="field"><span>Project name</span><input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} list="ws-project-names" data-testid="new-project-name" /></label>
@@ -281,7 +324,7 @@ export function Workshop() {
       <div className="inline"><button type="button" className="btn btn-primary" data-testid="create-project" onClick={() => { setRaw(JSON.stringify(newProject(newName))); }}>Create empty project</button>
         <button type="button" className="btn" data-testid="open-house" onClick={() => { void import("@/lib/workshop/sample-house").then(({ houseProject }) => setRaw(JSON.stringify(houseProject()))); }}>Open the ready-made house</button>
         <label className="btn">Open a project file<input type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then((t) => { const p = parseProject(t); if (p) setRaw(JSON.stringify(p)); }); }} /></label></div>
-      <AccountOpen note={note} onOpen={(p) => { setRaw(JSON.stringify(p)); setHist(emptyHistory()); }} />
+      <AccountOpen kind="workshop" label="Workshop" note={note} onOpen={(p) => { setRaw(JSON.stringify(p)); setHist(emptyHistory()); }} />
     </div>;
   }
 
@@ -369,7 +412,9 @@ export function Workshop() {
         <label className="pcb-file-open">Open project file…<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void f.text().then((t) => { const p = parseProject(t); if (p) { commit(p); note("info", `Opened ${p.name}.`); } else note("error", "That file is not a Workshop project."); }); }} /></label>
       </div>
     </details>
-    <AccountSave project={project} raw={raw ?? ""} note={note} onOpen={(p) => { setRaw(JSON.stringify(p)); setHist(emptyHistory()); setEditing(null); setSel(null); }} />
+    {reviewId ? <span className="ws-review-banner" data-testid="review-banner" title="Changes you make while reviewing are not saved anywhere">
+      Read-only: {review && "student" in review ? `${review.student}’s project, saved ${new Date(review.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "student project"} · <a href="/dashboard/engineering">Back</a>
+    </span> : <AccountSave kind="workshop" label="Workshop" docId={project.id} name={project.name} raw={raw ?? ""} summary={summarizeWorkshopDoc(project)} note={note} onOpen={(p) => { setRaw(JSON.stringify(p)); setHist(emptyHistory()); setEditing(null); setSel(null); }} />}
     <button type="button" className="ws-icon-btn" onClick={() => setDrawNew({ id: wid("p"), name: "Drawn part", params: [], features: [], mounts: [], material: "PLA", revision: 1 })} data-testid="open-draw" title="Draw a plan in 2D (outlines, rooms, holes) and the part rises from it in 3D">✏ Draw</button>
     <button type="button" className="ws-icon-btn" onClick={() => setBlueprintOpen(true)} disabled={!blueprintSubjects.length} data-testid="open-blueprint" title={blueprintSubjects.length ? "Front, back, side and top views with dimensions (A3)" : "Add or design a part first"}>Blueprint</button>
     <input className="pcb-name" aria-label="Project name" value={project.name} onChange={(e) => commit({ ...project, name: e.target.value.slice(0, 80) }, true)} />

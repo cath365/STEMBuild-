@@ -266,9 +266,25 @@ model EngineeringProject {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  versions  EngineeringProjectVersion[]
 
   @@unique([ownerId, kind, docId])
   @@index([ownerId, kind, updatedAt])
+}
+
+/// A saved snapshot of an engineering project: taken on a manual save, on the first save, and before a
+/// restore (never on autosave). Only the latest few per project are kept.
+model EngineeringProjectVersion {
+  id        String             @id @default(cuid())
+  projectId String
+  revision  Int
+  name      String
+  doc       Json
+  note      String
+  createdAt DateTime           @default(now())
+  project   EngineeringProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
 }
 
 model StudioProject {

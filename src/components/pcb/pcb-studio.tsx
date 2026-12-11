@@ -5,8 +5,10 @@
 // project file. Nothing is sent to a server.
 
 import dynamic from "next/dynamic";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { WorkspaceShell } from "@/components/workspace/workspace-shell";
+import { AccountSave, openFromAccount } from "@/components/workspace/account-save";
+import { summarizePcbDoc } from "@/lib/workshop/account-save";
 import { ipc2221Width } from "@/lib/equipment/pcb";
 import { connectivity, ratsnest } from "@/lib/pcb/copper";
 import { runDrc, type DrcIssue } from "@/lib/pcb/drc";
@@ -26,8 +28,10 @@ const STORE = "stembuild-pcb-studio-v1";
 type Mode = "sch" | "pcb" | "split" | "3d";
 type Hist = { past: PcbDoc[]; doc: PcbDoc; future: PcbDoc[] };
 
+/** Every board has its own id (one board is one account project); boards from before ids existed get one. */
+const withId = (d: PcbDoc): PcbDoc => (d.id ? d : { ...d, id: uid("board") });
 function loadDoc(): PcbDoc {
-  try { const raw = localStorage.getItem(STORE); if (raw) { const d = parseDoc(JSON.parse(raw)); if (d) return d; } } catch { /* ignore */ }
+  try { const raw = localStorage.getItem(STORE); if (raw) { const d = parseDoc(JSON.parse(raw)); if (d) return withId(d); } } catch { /* ignore */ }
   return blankDoc();
 }
 function download(name: string, data: BlobPart, type: string) {
@@ -76,7 +80,24 @@ export function PcbStudio() {
     try { localStorage.setItem(STORE, JSON.stringify(next)); } catch { /* storage full: the file save still works */ }
     return { past: opts?.merge ? h.past : [...h.past.slice(-99), h.doc], doc: next, future: [] };
   });
-  const replaceDoc = (d: PcbDoc, msg: string) => { apply(() => d); setSel(null); setNet(null); setDrc(null); setStatus(msg); };
+  const docJson = useMemo(() => JSON.stringify(doc), [doc]);
+  const replaceDoc = (d: PcbDoc, msg: string) => { apply(() => withId(d)); setSel(null); setNet(null); setDrc(null); setStatus(msg); };
+  // Opened from "My engineering projects" (/pcb-studio?open=<id>): load that account board once, then
+  // drop the parameter so a reload does not open it again over later work.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("open");
+    if (!id) return;
+    url.searchParams.delete("open");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    void openFromAccount("pcb", id).then((r) => {
+      const p = r.ok ? parseDoc(r.doc) : null;
+      if (!p) { setStatus(r.ok ? "That board could not be read." : r.message); return; }
+      replaceDoc(p, `Opened ${p.name} from your account.`);
+    });
+    // Runs once, when the studio first opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const undo = () => setHist((h) => (h.past.length ? { past: h.past.slice(0, -1), doc: h.past[h.past.length - 1], future: [h.doc, ...h.future] } : h));
   const redo = () => setHist((h) => (h.future.length ? { past: [...h.past, h.doc], doc: h.future[0], future: h.future.slice(1) } : h));
 
@@ -351,6 +372,8 @@ export function PcbStudio() {
         <label className="pcb-file-open">Open project…<input type="file" accept=".json,application/json" data-testid="open-project" onChange={(e) => { const f = e.target.files?.[0]; if (f) void openFile(f); e.target.value = ""; }} /></label>
       </div>
     </details>
+    <AccountSave kind="pcb" label="PCB Studio" docId={doc.id ?? ""} name={doc.name} raw={docJson} summary={summarizePcbDoc(doc)}
+      note={(_, text) => setStatus(text)} onOpen={(d) => { const p = parseDoc(d); if (p) replaceDoc(p, `Opened ${p.name} from your account.`); }} />
     <input className="pcb-name" aria-label="Board name" value={doc.name} onChange={(e) => apply((d) => ({ ...d, name: e.target.value.slice(0, 80) }))} />
     <button type="button" className="ws-icon-btn" onClick={undo} disabled={!hist.past.length} aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
     <button type="button" className="ws-icon-btn" onClick={redo} disabled={!hist.future.length} aria-label="Redo" title="Redo (Ctrl+Y)">↷</button>

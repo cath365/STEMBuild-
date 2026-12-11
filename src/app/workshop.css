@@ -301,3 +301,6 @@
 .ws-account-open { margin-top: 0.75rem; }
 .ws-account-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.4rem; max-height: 320px; overflow: auto; }
 .ws-account-list li { display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 0.35rem 0; border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.25)); }
+
+/* Teacher review of a student's project (read-only, nothing saved). */
+.ws-review-banner { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.6rem; border-radius: 4px; font-size: 13px; background: rgba(251, 191, 36, 0.15); border: 1px solid rgba(251, 191, 36, 0.6); white-space: nowrap; }

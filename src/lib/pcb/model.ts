@@ -38,6 +38,8 @@ export type Rules = {
 
 export type PcbDoc = {
   version: 1;
+  /** The board's own id: one board is one account project. Boards saved before ids existed get one when opened. */
+  id?: string;
   name: string;
   board: { outline: Vertex[]; cutouts: Vertex[][]; thickness: number; maskColour: MaskColour; finish: "HASL" | "ENIG" };
   parts: Part[];
@@ -214,7 +216,7 @@ export function nextRef(doc: Pick<PcbDoc, "parts">, prefix: string) {
 }
 export function blankDoc(name = "Untitled board"): PcbDoc {
   return {
-    version: 1, name,
+    version: 1, id: uid("board"), name,
     board: { outline: roundedRect(50, 40, 2), cutouts: [], thickness: 1.6, maskColour: "green", finish: "HASL" },
     parts: [], wires: [], labels: [], netlist: {}, tracks: [], vias: [], zones: [], holes: [], texts: [],
     rules: { ...RULE_PRESETS[0] },
@@ -261,6 +263,7 @@ export function parseDoc(data: unknown): PcbDoc | null {
   for (const k of Object.keys(base) as (keyof Rules)[]) if (k !== "name") (rules[k] as number) = isNum(r[k], 0, 20) ? (r[k] as number) : (base[k] as number);
   return {
     version: 1,
+    ...(typeof d.id === "string" && /^[\w-]{1,48}$/.test(d.id) ? { id: d.id } : {}),
     name: str(d.name, 80) || "Untitled board",
     board: { outline, cutouts: (Array.isArray(b.cutouts) ? b.cutouts.slice(0, DOC_LIMITS.cutouts) : []).map((c) => verts(c, DOC_LIMITS.outline)).filter((c) => c.length >= 3), thickness: isNum(b.thickness, 0.4, 3.2) ? b.thickness : 1.6, maskColour: mask, finish: b.finish === "ENIG" ? "ENIG" : "HASL" },
     parts,
