@@ -9,9 +9,10 @@ import { arcFromCentre, arcGeom, dist, isFlat, shapeProblem, type SkKind, type S
 import { findPart, footprintShapes, PART_LIST, placeNote, type Mount } from "./footprints";
 import { canOffset, offsetShape } from "./offset";
 import { canRound, filletAll, filletCorner, filletLines } from "./fillet";
+import { groupOfShape, placedGroups, plateAround } from "./plate";
 
-/** Commands that are not a shape: "insert" places a real component's footprint (I), "offset" copies a shape at a distance (O), "fillet" rounds corners (F). */
-export type Special = "insert" | "offset" | "fillet";
+/** Commands that are not a shape: "insert" places a real component's footprint (I), "offset" copies a shape at a distance (O), "fillet" rounds corners (F), "plate" draws a plate round placed parts (PLATE). */
+export type Special = "insert" | "offset" | "fillet" | "plate";
 export type Tool = "select" | SkKind | Special;
 /**
  * The shape being drawn. `centre`: an arc started from its centre (centre, start, end).
@@ -19,9 +20,10 @@ export type Tool = "select" | SkKind | Special;
  * Offset: `dist` once typed, then `target` (the shape picked); it has no points.
  * Fillet: `radius` once typed; `all` with the P option; between two lines, `target` is the first
  * line and `pts` holds where it was clicked.
+ * Plate: `dist` is the margin once typed; `parts` the components picked (none picked: all of them).
  */
-export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string; radius?: number; all?: true } | null;
-export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number; /** The last fillet radius (offered again). */ filletR?: number };
+export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string; radius?: number; all?: true; parts?: string[] } | null;
+export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number; /** The last fillet radius (offered again). */ filletR?: number; /** The last plate margin (offered again). */ plateM?: number };
 /** `mount`: how placed components are fixed, which sizes their holes (default: screw + nut). */
 export type Defaults = { h: number; wallH: number; thick: number; op: SkShape["op"]; mount?: Mount };
 /** A message on the command line: a mistake (nothing changed), a warning (done, but check this), or information. */
@@ -39,14 +41,17 @@ export const ALIASES: Record<string, Tool | "undo" | "redo"> = {
   I: "insert", INSERT: "insert", PART: "insert",
   O: "offset", OFFSET: "offset",
   F: "fillet", FILLET: "fillet",
+  PLATE: "plate",
   U: "undo", UNDO: "undo", REDO: "redo",
 };
-export const COMMAND_OF: Record<SkKind | Special, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I", offset: "O", fillet: "F" };
-const NAME_OF: Record<SkKind | Special, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part", offset: "offset", fillet: "fillet" };
-const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), WALL, I (insert a part), O (offset), F (fillet), U (undo), REDO";
+export const COMMAND_OF: Record<SkKind | Special, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I", offset: "O", fillet: "F", plate: "PLATE" };
+const NAME_OF: Record<SkKind | Special, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part", offset: "offset", fillet: "fillet", plate: "plate" };
+const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), WALL, I (insert a part), O (offset), F (fillet), PLATE (a plate round placed parts), U (undo), REDO";
 const PARTS_HELP = PART_LIST.map((p) => p.typed).join(", ");
 const NEXT_POINT = "Next point: click, type a length along the pointer, x,y, @dx,dy or @length<angle.";
 const LIMIT = 100000;
+/** The plate margin offered before one was typed (mm). */
+export const PLATE_MARGIN = 5;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const NUM = /^[-+]?(\d+(\.\d*)?|\.\d+)$/;
 const num = (s: string): number | null => (NUM.test(s.trim()) ? Number(s.trim()) : null);
@@ -57,11 +62,16 @@ const POINT_HELP = "Type a point as x,y (e.g. 20,10), @dx,dy from the last point
 export function prompt(b: Board): string {
   const d = b.draft;
   switch (b.tool) {
-    case "select": return `Type a command (L, PL, REC, C, A, WALL, I, O, F) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "select": return `Type a command (L, PL, REC, C, A, WALL, I, O, F, PLATE) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
     case "fillet":
       if (d?.radius === undefined) return `Fillet radius: type it (e.g. 3) and Enter${b.filletR !== undefined ? `; Enter on its own keeps ${b.filletR}` : ""}.`;
       if (d.target) return `Second line: click it on the part to keep (radius ${d.radius} mm).`;
       return d.all ? `Radius ${d.radius} mm on every corner: click a rectangle or polyline. Esc ends.` : `Radius ${d.radius} mm: click a corner of a rectangle or polyline, or the first of two lines. P: every corner of a shape. A number changes the radius.`;
+    case "plate": {
+      const n = placedGroups(b.sk.shapes).length, picked = d?.parts?.length ?? 0;
+      if (d?.dist === undefined) return `Plate round the parts: type the margin beyond their boards in mm (e.g. 5) and Enter; Enter on its own uses ${b.plateM ?? PLATE_MARGIN}.`;
+      return picked ? `Margin ${d.dist} mm, ${picked} of ${n} part${n === 1 ? "" : "s"} picked. Click more (a click again leaves one out), then Enter to make the plate.` : `Margin ${d.dist} mm. Enter: a plate under all ${n} part${n === 1 ? "" : "s"}; or click the parts it is for first. A number changes the margin.`;
+    }
     case "offset":
       if (!d?.dist) return `Offset distance: type it (e.g. 5) and Enter${b.offsetD ? `; Enter on its own keeps ${b.offsetD}` : ""}.`;
       return !d.target ? `Offset ${d.dist} mm. Click the shape to offset (or type a new distance). Esc ends.` : "Side to offset to: click a point on that side, or type x,y.";
@@ -123,10 +133,10 @@ export function parseRadius(text: string): { r: number } | { error: string } {
 }
 
 /** Is a shape half drawn? (Placing parts and offsetting are not: each copy is made whole, so undo, redo and Delete work between them.) */
-export const drawing = (d: Draft) => !!d && d.kind !== "insert" && d.kind !== "offset" && d.kind !== "fillet";
+export const drawing = (d: Draft) => !!d && d.kind !== "insert" && d.kind !== "offset" && d.kind !== "fillet" && d.kind !== "plate";
 
 export function startTool(b: Board, tool: Tool): Step {
-  return { board: { ...b, tool, draft: tool === "offset" || tool === "fillet" ? { kind: tool, pts: [] } : null } };
+  return { board: { ...b, tool, draft: tool === "offset" || tool === "fillet" || tool === "plate" ? { kind: tool, pts: [] } : null } };
 }
 
 /**
@@ -160,6 +170,28 @@ export function filletPick(b: Board, pick: { id?: string; vertex?: number; at: S
   // The first of two lines.
   if (s.kind === "line") return { board: { ...b, draft: { ...d, target: s.id, pts: [pick.at] } } };
   return err(b, canRound(s) ? "Click right on a corner to round it (or type P, then click the shape, for every corner)." : "Fillet works on corners of rectangles and polylines, and between two lines.");
+}
+
+/** Plate: a click on a placed part (`id`, from the board's picking) adds it to the plate, or leaves it out again. */
+export function platePick(b: Board, id: string | undefined): Step {
+  const d = b.draft;
+  if (b.tool !== "plate" || d?.kind !== "plate") return { board: b };
+  if (d.dist === undefined) return err(b, `Type the margin first (e.g. 5) and Enter, or Enter for ${b.plateM ?? PLATE_MARGIN} mm.`);
+  const g = groupOfShape(b.sk.shapes, id);
+  if (!g) return err(b, "That is not a part: click on a placed component's board, or Enter for a plate under all of them.");
+  const parts = d.parts ?? [];
+  return { board: { ...b, draft: { ...d, parts: parts.includes(g) ? parts.filter((x) => x !== g) : [...parts, g] } } };
+}
+/** Plate: makes it (one undo step) and ends the command. */
+function makePlate(b: Board, d: NonNullable<Draft>, def: Defaults, newId: () => string): Step {
+  const m = d.dist ?? b.plateM ?? PLATE_MARGIN;
+  const res = plateAround(b.sk.shapes, d.parts ?? [], m, def.h, newId);
+  if ("error" in res) return err(b, res.error);
+  const problem = shapeProblem(res.shape);
+  if (problem) return err(b, problem);
+  const [[x0, y0], [x1, y1]] = res.shape.pts, n = d.parts?.length || placedGroups(b.sk.shapes).length;
+  const text = res.warn ?? `Plate ${r3(x1 - x0)} × ${r3(y1 - y0)} mm under ${n} part${n === 1 ? "" : "s"}, ${m} mm margin: their mounting holes go through it. Round its corners with F, then P.`;
+  return { board: { ...b, sk: { ...b.sk, shapes: [...b.sk.shapes, res.shape] }, tool: "select", draft: null, last: "plate", plateM: m }, made: res.shape.id, msg: { kind: res.warn ? "warn" : "info", text } };
 }
 
 /** Offset: the shape clicked (`id`, from the board's picking; undefined when the click hit nothing). */
@@ -236,6 +268,7 @@ export function pointInput(b: Board, p: SkPt, def: Defaults, newId: () => string
   if (b.tool === "select") return { board: b };
   if (b.tool === "insert") return placePart(b, p, def, newId);
   if (b.tool === "fillet") return err(b, "Click a corner of a rectangle or polyline, or a line.");
+  if (b.tool === "plate") return err(b, "Click a placed part, or Enter.");
   if (b.tool === "offset") {
     const o = b.draft;
     if (o?.kind !== "offset" || !o.dist) return err(b, "Type the offset distance first (e.g. 5) and Enter.");
@@ -312,6 +345,8 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     // Offset: Enter keeps the last distance; once there is one, Enter ends the command.
     if (d?.kind === "offset") return !d.dist && b.offsetD ? { board: { ...b, draft: { ...d, dist: b.offsetD } } } : cancel(b);
     // Fillet: the same; Enter after the first of two lines drops it.
+    // Plate: Enter takes the last margin, then makes the plate.
+    if (d?.kind === "plate") return d.dist === undefined ? { board: { ...b, draft: { ...d, dist: b.plateM ?? PLATE_MARGIN } } } : makePlate(b, d, def, newId);
     if (d?.kind === "fillet") return d.target ? { board: { ...b, draft: { ...d, target: undefined, pts: [] } } } : d.radius === undefined && b.filletR !== undefined ? { board: { ...b, draft: { ...d, radius: b.filletR } } } : cancel(b);
     if (!d && b.tool === "select" && b.last) return startTool(b, b.last);
     return { board: b };
@@ -338,9 +373,16 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (drawing(d)) return err(b, `Finish this ${NAME_OF[d!.kind]} first (Enter), or press Esc to cancel it.`);
     return startTool(b, cmd);
   }
-  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A, WALL, I, O or F first.`);
+  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A, WALL, I, O, F or PLATE first.`);
   if (b.tool === "insert" && !d?.part) return err(b, `No part called "${t}". Parts: ${PARTS_HELP}.`);
   if (d?.kind === "offset") return offsetText(b, d, t, cursor, newId);
+  if (d?.kind === "plate") {
+    const v = num(t);
+    if (v === null) return err(b, "Type the margin as a number of mm (e.g. 5), click parts, or Enter.");
+    if (v < 0) return err(b, "The margin cannot be negative (0 puts the plate edge on the board edge).");
+    if (v > 1000) return err(b, "The margin must be under 1000 mm.");
+    return { board: { ...b, draft: { ...d, dist: r3(v) } } };
+  }
   if (d?.kind === "fillet") {
     // A number: the radius (0 makes corners sharp). Corners and lines are picked by clicking.
     const v = num(t);

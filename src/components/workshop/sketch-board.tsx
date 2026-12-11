@@ -14,9 +14,10 @@ import { buildPart } from "@/lib/workshop/kernel-client";
 import { emptyHistory, record, redo as redoHistory, undo as undoHistory, type History } from "@/lib/workshop/history";
 import { wid } from "@/lib/workshop/project";
 import { angleOf, applySketch, arcFromCentre, arcGeom, arcPoints, dist, edgeLengths, holeHasPlate, isFlat, outlinePolys, polyArea, resolveSketch, shapeLines, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
-import { cancel, COMMAND_OF, drawing, filletPick, finish, pickShape, pointInput, prompt, startInsert, startTool, textInput, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
+import { cancel, COMMAND_OF, drawing, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, textInput, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
 import { offsetShape } from "@/lib/workshop/offset";
 import { canRound, cornerPoints } from "@/lib/workshop/fillet";
+import { plateAround } from "@/lib/workshop/plate";
 import { COMPONENT_DATA, unverified } from "@/lib/workshop/component-data";
 import { footprintShapes, MOUNTS, PART_LIST, partData, plateHole, setGroupMount, type Mount } from "@/lib/workshop/footprints";
 import { findSnap, SNAP_KINDS, SNAP_NAME, snapPoints, type SnapHit, type SnapKind } from "@/lib/workshop/snaps";
@@ -38,6 +39,7 @@ const TOOLS: { id: Tool; key: string; label: string; hint: string }[] = [
   { id: "insert", key: COMMAND_OF.insert, label: "Part", hint: "Place a real component: pick it in the Part list or type its name (UNO, ESP32, PI4…) and Enter. Then click, or type x,y for its lower-left corner; R turns it 90°. Its mounting holes come from its data file, sized for the fixing you choose, and go right through a plate drawn round it." },
   { id: "offset", key: COMMAND_OF.offset, label: "Offset", hint: "A copy of a shape at an exact distance: type the distance and Enter, click the shape, then click the side. Keeps going until Esc. Offset a part's outline outwards to draw a plate round it; offset a plate inwards for a wall or a lip." },
   { id: "fillet", key: COMMAND_OF.fillet, label: "Fillet", hint: "Round corners with an exact arc: type the radius and Enter, then click a corner of a rectangle or polyline. P then a click rounds every corner of a shape. Or click two lines to join them with an arc. Radius 0 makes a corner sharp again." },
+  { id: "plate", key: COMMAND_OF.plate, label: "Plate", hint: "A plate under your placed parts in one step: type the margin beyond their boards (Enter keeps the last one, 5 mm at first), then Enter for all parts, or click the parts first. Their mounting holes go through it. It warns when a hole is closer than 1.2 mm to the edge. Round the corners afterwards with F, then P." },
 ];
 const KIND_NAME: Record<SkKind, string> = { poly: "Outline", rect: "Rectangle", circle: "Circle", wall: "Wall", line: "Line", arc: "Arc" };
 const shapeName = (s: SkShape) => s.name ?? (s.kind === "poly" && s.open ? "Polyline" : KIND_NAME[s.kind]);
@@ -78,12 +80,15 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const [last, setLast] = useState<SkKind | Special | undefined>(undefined);
   const [offsetD, setOffsetD] = useState<number | undefined>(undefined);
   const [filletR, setFilletR] = useState<number | undefined>(undefined);
+  const [plateM, setPlateM] = useState<number | undefined>(undefined);
   const [msg, setMsg] = useState<Msg | null>(null);
   const [log, setLog] = useState<string[]>([]);
   const svgRef = useRef<SVGSVGElement>(null);
   const host3d = useRef<HTMLDivElement>(null);
   const preview = useRef<SketchPreview | null>(null);
   const grown = useRef(0);
+  /** Where and when the last part was placed by a click (to ignore the second half of a double-click). */
+  const lastPlace = useRef<{ x: number; y: number; t: number } | null>(null);
 
   // ---- the plan view: millimetres (Y up) ↔ screen pixels
   const k = view?.k ?? Math.min(size.w / 260, size.h / 200);
@@ -101,11 +106,11 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   }, []);
 
   // ---- commands (lib/workshop/sketch-commands): every click, typed entry, Enter and Esc goes through run()
-  const board: Board = { sk, tool, draft, last, offsetD, filletR };
+  const board: Board = { sk, tool, draft, last, offsetD, filletR, plateM };
   // The latest board and typed text, updated at once by every key and click: keys typed faster than the
   // screen redraws (or sent by a test) must never be lost or read stale. Synced after every render.
   const live = useRef<{ board: Board; typed: string; hist: History<Sketch> } | null>(null);
-  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last, offsetD, filletR }, typed, hist }; });
+  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last, offsetD, filletR, plateM }, typed, hist }; });
   const latest = () => (live.current ??= { board, typed, hist });
   const setHist = (h: History<Sketch>) => { latest().hist = h; setHistState(h); };
   const setText = (t: string) => { latest().typed = t; setTyped(t); };
@@ -142,7 +147,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     const b = s.board;
     if (b.sk !== prev.sk) commit(b.sk);
     L.board = b;
-    setTool(b.tool); setDraft(b.draft); setLast(b.last); setOffsetD(b.offsetD); setFilletR(b.filletR);
+    setTool(b.tool); setDraft(b.draft); setLast(b.last); setOffsetD(b.offsetD); setFilletR(b.filletR); setPlateM(b.plateM);
     if (s.made) setSel(s.made);
     setMsg(s.msg ?? null);
   };
@@ -212,9 +217,10 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   // The smallest shape under the pointer is picked (a hole before its plate, a part before the plate
   // round it, a vent drawn on a part before the part); a flat line near the pointer before any area;
   // between equals, the one drawn last. A placed component is picked anywhere inside its outline.
-  const hitShape = (p: SkPt): SkShape | undefined => {
+  const hitShape = (p: SkPt, only?: (s: SkShape) => boolean): SkShape | undefined => {
     let best: SkShape | undefined, bestA = Infinity;
     for (const s of [...sk.shapes].reverse()) {
+      if (only && !only(s)) continue;
       let a: number | null = null;
       if (s.kind === "circle") { const r = dist(s.pts[0], s.pts[1]); if (dist(p, s.pts[0]) <= r) a = Math.PI * r * r; }
       else if (isFlat(s) && !s.comp) { if (shapeLines(s).some((l) => l.pts.slice(1).some((q, i) => segDist(p, l.pts[i], q) * k < 6))) a = 0; }
@@ -251,7 +257,12 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     if (d && multi(d.kind) && d.pts.length >= 3 && dist(p, d.pts[0]) * k < 10) { run(finish(b, true, next, newId)); return; }
     // A second click on the same point (half of a double-click) adds nothing and says nothing.
     if (d && d.pts.length && dist(p, d.pts.at(-1)!) < 1e-6 && multi(d.kind)) return;
-    // The same: a second click placing the same part on the very spot of one just placed (a double-click).
+    // The same: a second click placing a part where one was just placed (a double-click). Judged on the
+    // screen, not on the snapped point: the part just placed brings new snap points under the pointer.
+    const lp = lastPlace.current;
+    if (d?.kind === "insert" && lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) < 5 && e.timeStamp - lp.t < 500) return;
+    if (d?.kind === "insert") lastPlace.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+    // And a click on the very spot of the same part placed earlier.
     if (d?.kind === "insert" && b.sk.shapes.some((s) => s.comp?.role === "outline" && s.comp.id === d.part && dist([Math.min(s.pts[0][0], s.pts[1][0]), Math.min(s.pts[0][1], s.pts[1][1])], p) < 1e-6)) return;
     // Offset: a click first picks the shape (exactly where it is, not snapped), then shows the side.
     if (d?.kind === "offset" && d.dist && !d.target) { run(pickShape(b, hitShape(raw)?.id)); return; }
@@ -264,9 +275,12 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         const cs = cornerPoints(s);
         for (let vertex = 0; vertex < cs.length; vertex++) { const e = dist(cs[vertex], raw); if (e < bd) { bd = e; best = { id: s.id, vertex }; } }
       }
-      run(filletPick(b, best ? { ...best, at: raw } : { id: hitShape(raw)?.id, at: raw }, newId));
+      // A placed part's pieces are never rounded: a click on one goes to the plate (or line) under it.
+      run(filletPick(b, best ? { ...best, at: raw } : { id: hitShape(raw, (s) => !s.comp)?.id, at: raw }, newId));
       return;
     }
+    // Plate: a click picks the part under the pointer (or leaves it out again).
+    if (d?.kind === "plate") { run(platePick(b, hitShape(raw)?.id)); return; }
     run(pointInput(b, p, next, newId));
   };
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -366,7 +380,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     return <text key={key} x={mx} y={my} transform={`rotate(${ang.toFixed(1)} ${mx.toFixed(1)} ${my.toFixed(1)})`} className="ws-sk-dim">{text}</text>;
   };
   const shapeEl = (s: SkShape) => {
-    const isSel = s.id === sel || (!!selGroup && s.comp?.group === selGroup);
+    const isSel = s.id === sel || (!!selGroup && s.comp?.group === selGroup) || (draft?.kind === "plate" && !!s.comp && !!draft.parts?.includes(s.comp.group));
     const flat = isFlat(s);
     const cls = `ws-sk-shape ${s.guide ? `guide ${s.comp?.role ?? ""}` : flat ? "flat" : isHole(s) ? "cut" : s.kind === "wall" ? "wall" : "add"}${s.comp ? " comp" : ""}${isSel ? " sel" : ""}`;
     const arc = s.kind === "arc" ? arcGeom(s.pts[0], s.pts[1], s.pts[2]) : null;
@@ -395,6 +409,16 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       // The first of two lines, highlighted until the second is clicked.
       const first = sk.shapes.find((x) => x.id === draft.target);
       return first ? <g className="ws-sk-ghost">{shapeLines(first).map((l, j) => <polyline key={j} points={l.pts.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} className="picked" />)}</g> : null;
+    }
+    if (draft?.kind === "plate" && draft.dist !== undefined) {
+      // The plate as it will be made: round the picked parts, or all of them.
+      const r = plateAround(sk.shapes, draft.parts ?? [], draft.dist, next.h, () => "ghost");
+      if ("error" in r) return null;
+      const [[x0, y0], [x1, y1]] = r.shape.pts, [sx, sy] = toS([x1, y0]);
+      return <g className="ws-sk-ghost" data-testid="sk-plate-ghost">
+        <path d={path(shapePolys(r.shape))} className={r.warn ? "warn" : ""} />
+        <text x={sx + 8} y={sy + 16} className="ws-sk-live">plate {f1(x1 - x0)} × {f1(y1 - y0)} mm{r.warn ? ` · hole too near the edge: margin ${r.needed} mm` : ""}</text>
+      </g>;
     }
     if (draft?.kind === "offset") {
       // The picked shape highlighted, and its copy where it would go for the side the pointer is on.

@@ -293,3 +293,5 @@
 .ws-guide-step p { margin: 4px 0; }
 .ws-guide-step ul { margin: 4px 0; padding-left: 18px; font-size: 12px; }
 .ws-guide-n { display: inline-block; min-width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 11px; background: #3b82f6; color: #fff; margin-right: 6px; font-size: 12px; }
+.ws-sk-ghost path { fill: #4ade8014; stroke: #4ade80aa; stroke-dasharray: 4 3; stroke-width: 1.2; pointer-events: none; }
+.ws-sk-ghost path.warn { fill: #fbbf2414; stroke: #fbbf24; }
