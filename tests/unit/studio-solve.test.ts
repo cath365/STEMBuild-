@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { solveDc } from "../../src/lib/circuit-sim/dc";
 import { createState, step, type SimElement } from "../../src/lib/circuit-sim/engine";
 import { buildNets, IDLE_BOARD, simulate, type BoardSnapshot, type PlacedPart, type StudioWire } from "../../src/lib/studio/circuit";
-import { meter, PIN_OHMS, PULLUP_OHMS, reading, solveBreadboard } from "../../src/lib/studio/solve";
+import { meter, PIN_OHMS, PULLUP_OHMS, reading, solveBreadboard, solveWarnings } from "../../src/lib/studio/solve";
 
 const near = (a: number, b: number, tol: number, what: string) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} is not within ${tol} of ${b}`);
 const part = (id: string, type: PlacedPart["type"], props: PlacedPart["props"] = {}): PlacedPart => ({ id, type, x: 0, y: 0, props });
@@ -155,4 +155,54 @@ test("multimeter: volts between any two points, and the current through the part
   const inside = bat.parts.find((x) => x.id === "b")!, outside = bat.parts.find((x) => x.id === "r")!;
   near(inside.amps, -ib, 1e-7, "inside the battery: from − to +, against the probes");
   near(outside.amps, ib, 1e-7, "through the resistor: + to −");
+});
+
+test("solved-circuit errors: real numbers, what they mean, and the fix", () => {
+  const warnsOf = (parts: PlacedPart[], wires: StudioWire[], b: BoardSnapshot) => { const s = solve(parts, wires, b); return solveWarnings({ parts }, s); };
+  // 5V → 100 Ω → red LED: (5 − 2) / 115 = 26.1 mA, over the LED's 20 mA; the fix names 220 Ω.
+  const led = [part("r1", "resistor", { ohms: 100 }), part("l1", "led", { colour: "red" })];
+  const ledW = [wire("uno:5V", "r1:a"), wire("r1:b", "l1:anode"), wire("l1:cathode", "uno:GND_B1")];
+  const w100 = warnsOf(led, ledW, IDLE_BOARD);
+  assert.equal(w100.length, 1);
+  assert.equal(w100[0].level, "warning");
+  assert.equal(w100[0].partId, "l1");
+  assert.match(w100[0].message, /^LED: 26\.1 mA flows through it, above the 20 mA/);
+  assert.match(w100[0].message, /Use a 220 Ω resistor or larger/);
+  // Fixed with 220 Ω: 12.8 mA, nothing to report.
+  led[0].props.ohms = 220;
+  assert.deepEqual(warnsOf(led, ledW, IDLE_BOARD), []);
+
+  // D13 HIGH → LED with no resistor: 3 V / 40 Ω = 75 mA through the pin and the LED, both errors.
+  const bare = [part("l1", "led", { colour: "red" })];
+  const bw = warnsOf(bare, [wire("uno:D13", "l1:anode"), wire("l1:cathode", "uno:GND_B1")], board({ 13: 1 }));
+  const pinErr = bw.find((w) => w.message.startsWith("D13"))!;
+  assert.equal(pinErr.level, "error");
+  assert.match(pinErr.message, /^D13 supplies 75\.0 mA: over the ATmega328P's 40 mA absolute maximum/);
+  assert.equal(pinErr.partId, "l1");
+  const ledErr = bw.find((w) => w.message.startsWith("LED"))!;
+  assert.equal(ledErr.level, "error");
+  assert.match(ledErr.message, /over the 30 mA .* Add a 220 Ω resistor in series/);
+
+  // D9 HIGH → 150 Ω → GND: 5 / 175 = 28.6 mA, between 20 and 40: a warning on the pin.
+  const mid = [part("r", "resistor", { ohms: 150 })];
+  const mw = warnsOf(mid, [wire("uno:D9", "r:a"), wire("r:b", "uno:GND_B1")], board({ 9: 1 }));
+  assert.equal(mw.length, 1);
+  assert.equal(mw[0].level, "warning");
+  assert.match(mw[0].message, /^D9 supplies 28\.6 mA: above the 20 mA recommended/);
+
+  // A pin LOW with 5V → 100 Ω into it: the pin takes in 5 V / 125.05 Ω = 39.98 mA (shown 40.0 mA): just under the maximum, a warning.
+  const sink = [part("r", "resistor", { ohms: 100 })];
+  const sw = warnsOf(sink, [wire("uno:5V", "r:a"), wire("r:b", "uno:D7")], board({ 7: 0 }));
+  assert.match(sw[0].message, /^D7 takes in 40\.0 mA/);
+  assert.equal(sw[0].level, "warning");
+
+  // 100 Ω across a 9 V battery: 9 / 100.5 = 89.6 mA, 0.80 W in a ¼ W resistor.
+  const hot = [part("b", "battery", { volts: 9 }), part("r", "resistor", { ohms: 100 })];
+  const hw = warnsOf(hot, [wire("b:plus", "r:a"), wire("r:b", "b:minus")], IDLE_BOARD);
+  assert.equal(hw.length, 1);
+  assert.match(hw[0].message, /^Resistor turns 802\.0 mW into heat, more than the ¼ W/);
+
+  // 5V wired straight to GND: the rail's limit, with the computed current.
+  const short = warnsOf([], [wire("uno:5V", "uno:GND_T")], IDLE_BOARD);
+  assert.match(short[0].message, /^The 5V pin is supplying 100\.0 A: over the 500 mA/);
 });

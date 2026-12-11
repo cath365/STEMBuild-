@@ -7,7 +7,7 @@ import { buildNets, connectionsOf, insertedLegs, IDLE_BOARD, simulate, type Part
 import { KEYPAD_KEYS, PART_BY_TYPE, PWM_PINS, UNO, UNO_PINS, allPins, isGround, partBox, partTransform, pinDirection, pinPosition, type PartType, type Rotation } from "@/lib/studio/parts";
 import { multiplexedDigits, neopixelColours, Ssd1306, StepperTracker, type Edge, type I2cLcd } from "@/lib/studio/devices";
 import { CHALLENGES, LEARNING_OUTCOMES, type Challenge, type Check, type Harness } from "@/lib/studio/challenges";
-import { meter, solveBreadboard } from "@/lib/studio/solve";
+import { meter, solveBreadboard, solveWarnings } from "@/lib/studio/solve";
 import { recordChallengeAttempt } from "@/lib/studio-actions";
 import { listStudioProjects, loadStudioProject, saveStudioProject, type ProjectSummary } from "@/lib/studio-project-actions";
 import { STUDIO_EXAMPLES, EMPTY_DOC } from "@/lib/studio/examples";
@@ -455,7 +455,12 @@ export function MakerStudio({ build }: { build?: string } = {}) {
   const solved = useMemo(() => solveBreadboard(doc, buildNets(doc, pressed), running && live.snapshot ? live.snapshot : IDLE_BOARD, burntRef.current), [doc, pressed, running, live.snapshot]);
   const meterReading = useMemo(() => meter(doc, solved, probes.red, probes.black), [doc, solved, probes]);
   const views = running ? live.views : idle.views;
-  const benchWarnings = running ? live.warnings : idle.warnings.filter((w) => w.level !== "info" || doc.wires.length > 0);
+  // Problems the solved circuit shows (real computed currents). For parts the solve covers they replace the
+  // per-part rule's estimate of LED current, so one LED never shows two different numbers.
+  const solveWarns = useMemo(() => solveWarnings(doc, solved), [doc, solved]);
+  const overload = useMemo(() => { const m = new Map<string, "error" | "warning">(); for (const w of solveWarns) if (w.partId && w.level !== "info" && m.get(w.partId) !== "error") m.set(w.partId, w.level); return m; }, [solveWarns]);
+  const benchWarnings = [...solveWarns, ...(running ? live.warnings : idle.warnings.filter((w) => w.level !== "info" || doc.wires.length > 0))
+    .filter((w) => !(w.partId && solved.parts[w.partId] && w.message.includes("above the 20 mA safe limit")))];
   const issues = useMemo(() => checkConnections(doc), [doc]);
   const nets = useMemo(() => buildNets(doc), [doc]);
 
@@ -1354,13 +1359,14 @@ export function MakerStudio({ build }: { build?: string } = {}) {
     {saveBadge}
   </>;
 
-  const rightTabs: [RightTab, string][] = [["inspector", "Inspector"], ["experiment", "Experiment"], ["code", "Code"], ["serial", "Serial"], ["check", `Check${issues.filter((i) => i.level === "error").length ? ` (${issues.filter((i) => i.level === "error").length})` : ""}`], ["challenges", "Challenges"]];
+  const checkErrors = issues.filter((i) => i.level === "error").length + solveWarns.filter((w) => w.level === "error").length;
+  const rightTabs: [RightTab, string][] = [["inspector", "Inspector"], ["experiment", "Experiment"], ["code", "Code"], ["serial", "Serial"], ["check", `Check${checkErrors ? ` (${checkErrors})` : ""}`], ["challenges", "Challenges"]];
   const right = <div className="ms-right">
     {meterOn && !prefs.view3d ? <MeterPanel doc={doc} probes={probes} placing={placing} onPlacing={setPlacing} reading={meterReading} running={running} onSwap={() => setProbes((pr) => ({ red: pr.black, black: pr.red }))} /> : null}
     {vb ? <ProjectScene scene={vb.scene} doc={doc} views={views} running={running} cases={caseState} onSet={(id, key, value) => setProp(id, key, value)} onPress={(id, down) => setButton(id, down)} /> : null}
     <div className="studio-tabs ms-tabs" role="tablist">{rightTabs.map(([t, label]) => <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{label}</button>)}</div>
     <div className="studio-panel">
-      {tab === "inspector" ? (selectedPart ? <PartInspector part={selectedPart} doc={doc} solved={solved} running={running} onProp={(k, val) => editProp(selectedPart.id, k, val)} onRotate={rotateSelection} onDuplicate={duplicateSelection} onDelete={deleteSelection} />
+      {tab === "inspector" ? (selectedPart ? <PartInspector part={selectedPart} doc={doc} solved={solved} running={running} warnings={solveWarns.filter((w) => w.partId === selectedPart.id)} onProp={(k, val) => editProp(selectedPart.id, k, val)} onRotate={rotateSelection} onDuplicate={duplicateSelection} onDelete={deleteSelection} />
         : selectedWire ? <WireInspector wire={selectedWire} doc={doc} onChange={(patch) => updateWire(selectedWire.id, patch)} onDelete={deleteSelection} />
           : selection.parts.length > 1 ? <div className="ms-inspector"><h3>{selection.parts.length} parts selected</h3><div className="inline"><button type="button" className="btn" onClick={rotateSelection}>Rotate</button><button type="button" className="btn" onClick={duplicateSelection}>Duplicate</button><button type="button" className="btn" onClick={deleteSelection}>Delete</button></div><p className="small muted">Drag any of them to move the group; arrow keys nudge.</p></div>
             : <div className="ms-inspector"><h3>Nothing selected</h3><p className="small muted">Select a part or a wire to see its pins, connections and settings. Hover any pin to see what it connects to.</p><p className="small">{doc.parts.length} parts · {doc.wires.length} wires · {legs.length} legs in breadboard holes</p></div>) : null}
@@ -1529,7 +1535,8 @@ export function MakerStudio({ build }: { build?: string } = {}) {
         const pv = views[part.id];
         const box = partBox(part);
         return <g key={part.id} className={`studio-part${isSelected ? " selected" : ""}`}
-          data-part={part.id} data-brightness={pv?.brightness?.toFixed(2)} data-angle={pv?.angle} data-frequency={pv?.frequency ? Math.round(pv.frequency) : undefined} data-burnt={pv?.burnt ? "true" : undefined}>
+          data-part={part.id} data-brightness={pv?.brightness?.toFixed(2)} data-angle={pv?.angle} data-frequency={pv?.frequency ? Math.round(pv.frequency) : undefined} data-burnt={pv?.burnt ? "true" : undefined} data-overload={overload.get(part.id)}>
+          {overload.has(part.id) ? <rect x={box.x - 5} y={box.y - 10} width={box.width + 10} height={box.height + 14} rx={7} className={`ms-overload ${overload.get(part.id)}`} vectorEffect="non-scaling-stroke" pointerEvents="none" /> : null}
           {isSelected ? <rect x={box.x - 8} y={box.y - 14} width={box.width + 16} height={box.height + 20} rx={8} fill="none" stroke="#0172e5" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" /> : null}
           <g transform={partTransform(part)}
             className={interactive ? "studio-part-body interactive" : "studio-part-body"}

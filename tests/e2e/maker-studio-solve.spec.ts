@@ -107,3 +107,43 @@ test('multimeter: probes on pins read volts, and the current of the part between
   await expect(page.locator('[data-endpoint="r1:a"]')).toHaveAttribute('aria-label', /start a wire/);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('stembuild-maker-studio-v1')!).wires.length)).toBe(3);
 });
+
+test('Phase 3 acceptance: too-small resistor → measured → error explained with real numbers → fixed → safe', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/studio');
+  const small = structuredClone(DOC);
+  small.parts[0].props = { ohms: 100 };
+  await page.evaluate((doc) => { localStorage.clear(); localStorage.setItem('stembuild-maker-studio-v1', JSON.stringify(doc)); }, small);
+  await page.reload();
+  const led = page.locator('[data-part="l1"]');
+  await expect(led).toBeVisible();
+
+  // The LED is outlined as over its rating: (5 − 2.0 V) / 115 Ω = 26.1 mA.
+  await expect(led).toHaveAttribute('data-overload', 'warning');
+  // The multimeter across the LED reads its current.
+  await page.getByRole('button', { name: 'Multimeter', exact: true }).click();
+  await page.locator('[data-endpoint="l1:anode"]').press('Enter');
+  await page.getByTestId('ms-meter').getByLabel('Black probe (−)').check();
+  await page.locator('[data-endpoint="l1:cathode"]').press('Enter');
+  await expect(page.getByTestId('ms-meter-amps')).toHaveText('26.1 mA');
+  await page.getByRole('button', { name: 'Multimeter', exact: true }).click();
+
+  // The Check tab explains it with the computed number and the fix.
+  await page.getByRole('tab', { name: /^Check/ }).click();
+  const explained = page.locator('.studio-warning', { hasText: 'LED: 26.1 mA flows through it' });
+  await expect(explained).toContainText('above the 20 mA a typical 5 mm LED is rated for');
+  await expect(explained).toContainText('Use a 220 Ω resistor or larger');
+  // The old rule's estimate for the same LED is not shown next to it.
+  await expect(page.locator('.studio-warning', { hasText: 'above the 20 mA safe limit' })).toHaveCount(0);
+  // Clicking it selects the LED; the Inspector shows the same warning.
+  await explained.getByRole('button').click();
+  await expect(page.getByTestId('ms-part-warnings')).toContainText('26.1 mA');
+
+  // Fix: a 220 Ω resistor. 12.8 mA, no warning, no outline.
+  await select(page, 'r1');
+  await page.getByLabel('Resistance').selectOption('220');
+  await expect(page.getByTestId('ms-solve-i')).toHaveText('12.8 mA');
+  await expect(led).not.toHaveAttribute('data-overload', /./);
+  await page.getByRole('tab', { name: /^Check/ }).click();
+  await expect(page.locator('.studio-warning', { hasText: 'flows through it' })).toHaveCount(0);
+});

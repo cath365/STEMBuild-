@@ -14,8 +14,9 @@
 // listed as such, never given made-up numbers.
 
 import { solveDc, type DcElement } from "@/lib/circuit-sim/dc";
-import { LED_COLOURS, PART_BY_TYPE, type PartType } from "@/lib/studio/parts";
-import type { BoardSnapshot, Nets, StudioDoc } from "@/lib/studio/circuit";
+import { LED_COLOURS, PART_BY_TYPE, RESISTOR_VALUES, type PartType } from "@/lib/studio/parts";
+import type { BoardSnapshot, Nets, StudioDoc, Warning } from "@/lib/studio/circuit";
+import { endpointLabel } from "@/lib/studio/validate";
 
 export const PIN_OHMS = 25, PULLUP_OHMS = 35_000, RAIL5_OHMS = 0.05, RAIL33_OHMS = 0.5, BATTERY_OHMS = 0.5, LED_OHMS = 15, POT_OHMS = 10_000;
 
@@ -189,4 +190,88 @@ export function meter(doc: Pick<StudioDoc, "parts">, solved: BreadboardSolve, re
     return { parts, note: `The ${vr === undefined ? "red" : "black"} probe is on a point that is not connected into the solved circuit (nothing there, or only parts with their own electronics), so there is no steady reading.` };
   }
   return { volts: vr - vb, parts };
+}
+
+/**
+ * Limits the solved currents are checked against, with their sources:
+ * - ATmega328P datasheet, "Absolute Maximum Ratings" and DC characteristics: 40 mA per I/O pin (absolute
+ *   maximum), 20 mA recommended for normal use, 200 mA through the VCC and GND pins together.
+ * - Arduino Uno Rev3 specification: 50 mA from the 3.3 V pin; the 5 V pin on USB is limited by the
+ *   board's 500 mA resettable fuse (and the USB port's 500 mA).
+ * - A typical 5 mm indicator LED: 20 mA continuous, 30 mA absolute maximum.
+ * - A standard through-hole resistor: ¼ W.
+ */
+export const LIMITS = { pinRecommended: 0.02, pinMax: 0.04, chipTotal: 0.2, rail5: 0.5, rail33: 0.05, ledContinuous: 0.02, ledMax: 0.03, resistorWatts: 0.25 };
+
+/** The smallest standard resistor that brings an LED to about 15 mA, given its series resistor. */
+function ledResistor(doc: Pick<StudioDoc, "parts">, solved: BreadboardSolve, ledId: string, anode: string, cathode: string, vf: number): number | null {
+  const na = solved.netOf(`${ledId}:${anode}`), nc = solved.netOf(`${ledId}:${cathode}`);
+  for (const r of doc.parts) {
+    if (r.type !== "resistor") continue;
+    const ends = [solved.netOf(`${r.id}:a`), solved.netOf(`${r.id}:b`)];
+    for (const [near, far] of [[ends[0], ends[1]], [ends[1], ends[0]]]) {
+      // In series on the anode side (far end towards the supply) or on the cathode side (far end towards GND).
+      const drive = near === na ? (solved.voltsAt(`${r.id}:${far === ends[0] ? "a" : "b"}`) ?? 0) - (solved.voltsAt(`${ledId}:${cathode}`) ?? 0)
+        : near === nc ? (solved.voltsAt(`${ledId}:${anode}`) ?? 0) - (solved.voltsAt(`${r.id}:${far === ends[0] ? "a" : "b"}`) ?? 0) : null;
+      if (drive === null || drive <= vf) continue;
+      const need = (drive - vf) / 0.015 - LED_OHMS;
+      return RESISTOR_VALUES.find((v) => v >= need) ?? RESISTOR_VALUES[RESISTOR_VALUES.length - 1];
+    }
+  }
+  return null;
+}
+
+/**
+ * Problems the solved circuit shows, with the computed numbers, what they mean and the fix. Each names
+ * the part to highlight when there is one.
+ */
+export function solveWarnings(doc: Pick<StudioDoc, "parts">, solved: BreadboardSolve): Warning[] {
+  const out: Warning[] = [];
+  const name = (id: string) => endpointLabel({ parts: doc.parts, wires: [] }, `${id}:`).trim();
+  const mA = (a: number) => reading(Math.abs(a), "A");
+  // The solved part on a net that carries the most current: the one to highlight for a pin or rail.
+  const loadOn = (net: string) => {
+    let best: { id: string; amps: number } | null = null;
+    for (const p of doc.parts) {
+      const t = TERMINALS[p.type], r = solved.parts[p.id];
+      if (!t || !r || p.type === "battery") continue;
+      if (t.pins.some((pin) => solved.netOf(`${p.id}:${pin}`) === net) && (!best || Math.abs(r.amps) > best.amps)) best = { id: p.id, amps: Math.abs(r.amps) };
+    }
+    return best?.id;
+  };
+
+  let total = 0;
+  for (const pin of solved.pins) {
+    const a = Math.abs(pin.amps);
+    total += a;
+    const dir = pin.amps >= 0 ? "supplies" : "takes in";
+    const partId = loadOn(solved.netOf(`uno:${pin.pin}`));
+    if (a > LIMITS.pinMax) out.push({ level: "error", ...(partId ? { partId } : {}), message: `${pin.pin} ${dir} ${mA(a)}: over the ATmega328P's 40 mA absolute maximum for one pin, which can permanently damage the pin. Add more resistance in series, or let the pin switch a transistor that carries the load.` });
+    else if (a > LIMITS.pinRecommended) out.push({ level: "warning", ...(partId ? { partId } : {}), message: `${pin.pin} ${dir} ${mA(a)}: above the 20 mA recommended for one pin (40 mA is the absolute maximum). The pin's voltage sags and the chip warms; use a larger resistor to stay under 20 mA.` });
+  }
+  if (total > LIMITS.chipTotal) out.push({ level: "error", message: `The pins together carry ${mA(total)}: over the 200 mA the ATmega328P can pass through its VCC and GND pins. Move loads to transistors or a driver board.` });
+  if (solved.rails.v5 > LIMITS.rail5) out.push({ level: "error", message: `The 5V pin is supplying ${mA(solved.rails.v5)}: over the 500 mA a USB port and the Uno's fuse allow, so the board resets or the fuse cuts out. Look for a short from 5V to GND, and power motors from a separate supply with a shared GND.` });
+  if (solved.rails.v33 > LIMITS.rail33) out.push({ level: "error", message: `The 3V3 pin is supplying ${mA(solved.rails.v33)}: over the 50 mA it is rated for. Power this from 5V through a regulator, or a separate supply.` });
+
+  for (const p of doc.parts) {
+    const r = solved.parts[p.id];
+    if (!r) continue;
+    if (p.type === "led" || p.type === "rgb-led") {
+      const channels: [string, number, string, number][] = p.type === "led"
+        ? [["", r.amps, "anode", LED_COLOURS[(p.props.colour as keyof typeof LED_COLOURS) ?? "red"]?.vf ?? 2]]
+        : (["r", "g", "b"] as const).map((ch) => [` ${({ r: "red", g: "green", b: "blue" })[ch]}`, r.channels?.[ch] ?? 0, ch, LED_COLOURS[({ r: "red", g: "green", b: "blue" } as const)[ch]].vf]);
+      for (const [ch, a, anode, vf] of channels) {
+        if (a <= LIMITS.ledContinuous) continue;
+        const fit = ledResistor(doc, solved, p.id, anode, p.type === "led" ? "cathode" : "common", vf);
+        const fix = fit ? `Use a ${fit >= 1000 ? `${fit / 1000} kΩ` : `${fit} Ω`} resistor or larger (about 15 mA).` : "Add a 220 Ω resistor in series (about 15 mA from 5 V).";
+        out.push(a > LIMITS.ledMax
+          ? { level: "error", partId: p.id, message: `${name(p.id)}${ch}: ${mA(a)} flows through it, over the 30 mA a typical 5 mm LED can take, so it will burn out. ${fix}` }
+          : { level: "warning", partId: p.id, message: `${name(p.id)}${ch}: ${mA(a)} flows through it, above the 20 mA a typical 5 mm LED is rated for continuously: very bright, and it wears out early. ${fix}` });
+      }
+    }
+    if ((p.type === "resistor" || p.type === "ldr") && r.watts > LIMITS.resistorWatts) {
+      out.push({ level: "error", partId: p.id, message: `${name(p.id)} turns ${reading(r.watts, "W")} into heat, more than the ¼ W a standard resistor can take, so it gets hot and may burn. Use a larger value, or a ½ W resistor.` });
+    }
+  }
+  return out;
 }

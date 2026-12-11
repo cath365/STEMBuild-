@@ -307,3 +307,6 @@
 .ms-probe.black circle { stroke: #111; } .ms-probe.black text { fill: #111; }
 .ms-probe-key { display: inline-block; width: 16px; text-align: center; border-radius: 3px; color: #fff; font-weight: 700; }
 .ms-probe-key.red { background: #e0302a; } .ms-probe-key.black { background: #222; }
+.ms-overload { fill: none; stroke-width: 2.5; stroke-dasharray: 6 3; }
+.ms-overload.error { stroke: #e0302a; }
+.ms-overload.warning { stroke: #e09a1a; }
