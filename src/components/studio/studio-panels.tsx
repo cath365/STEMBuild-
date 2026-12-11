@@ -9,6 +9,7 @@ import { endpointLabel, traceNet, type Issue } from "@/lib/studio/validate";
 import { formatSI } from "@/lib/electronics";
 import { PartArt } from "@/components/studio/part-art";
 import type { Warning } from "@/lib/studio/circuit";
+import { reading, SOLVED, unsolvedNote, type BreadboardSolve } from "@/lib/studio/solve";
 
 export const WIRE_COLOURS: Record<string, string> = { red: "#d32f2f", black: "#1f2933", blue: "#1f6fd1", green: "#2e8b57", yellow: "#d4a800", orange: "#ef7d1a", purple: "#7e3fb8", white: "#c9d1db" };
 export const wireHex = (colour: string) => (colour.startsWith("#") ? colour : WIRE_COLOURS[colour] ?? WIRE_COLOURS.blue);
@@ -44,7 +45,7 @@ export function PartLibrary({ query, onQuery, recent, onAdd, featured, featuredT
   </div>;
 }
 
-export function PartInspector({ part, doc, onProp, onRotate, onDuplicate, onDelete }: { part: PlacedPart; doc: StudioDoc; onProp: (key: string, value: string | number | boolean) => void; onRotate: () => void; onDuplicate: () => void; onDelete: () => void }) {
+export function PartInspector({ part, doc, solved, running, onProp, onRotate, onDuplicate, onDelete }: { part: PlacedPart; doc: StudioDoc; solved?: BreadboardSolve; running?: boolean; onProp: (key: string, value: string | number | boolean) => void; onRotate: () => void; onDuplicate: () => void; onDelete: () => void }) {
   const def = PART_BY_TYPE[part.type];
   const nets = useMemo(() => buildNets(doc), [doc]);
   const connections = useMemo(() => connectionsOf(doc, nets, part.id), [doc, nets, part.id]);
@@ -67,6 +68,7 @@ export function PartInspector({ part, doc, onProp, onRotate, onDuplicate, onDele
     {part.type === "neopixel" ? <label className="field"><span>LEDs on the ring</span><select className="select" value={Number(part.props.count ?? 12)} onChange={(e) => onProp("count", Number(e.target.value))}>{NEOPIXEL_COUNTS.map((v) => <option key={v} value={v}>{v}</option>)}</select></label> : null}
     {part.type === "ldr" ? <p className="small muted">Now about {formatSI(ldrOhms(Number(part.props.light ?? 0.6)), "Ω")} at this light level.</p> : null}
     {isBoard ? <label className="ms-check"><input type="checkbox" checked={Boolean(part.props.splitRails)} onChange={(e) => onProp("splitRails", e.target.checked)} /> Split power rails (break in the middle, as on many full-size boards)</label> : null}
+    {solved ? <SolvedReadout part={part} solved={solved} running={Boolean(running)} /> : null}
     {!isBoard ? <table className="studio-pins-table">
       <thead><tr><th>Pin</th><th>Role</th><th>Connected to</th></tr></thead>
       <tbody>{def.pins.map((pin) => {
@@ -76,6 +78,25 @@ export function PartInspector({ part, doc, onProp, onRotate, onDuplicate, onDele
       })}</tbody>
     </table> : <p className="small muted">Select a hole by hovering it to see what that strip connects to. Strips: each column’s a–e and f–j; rails run along the edges{part.props.splitRails ? " (split in the middle)" : ""}.</p>}
   </div>;
+}
+
+/** What the DC circuit solve measured for this part, or why it has no numbers. */
+function SolvedReadout({ part, solved, running }: { part: PlacedPart; solved: BreadboardSolve; running: boolean }) {
+  const r = solved.parts[part.id];
+  if (!SOLVED.has(part.type)) {
+    return solved.unsolved.includes(part.id) ? <p className="small muted" data-testid="ms-solve-unsolved">{unsolvedNote(part.type)}</p> : null;
+  }
+  return <section className="ms-solve" data-testid="ms-solve">
+    <h4>Simulated (DC solve)</h4>
+    {!solved.converged ? <p className="small warn">The circuit solve did not settle; these numbers may be wrong.</p> : null}
+    {r ? <table className="studio-pins-table"><tbody>
+      <tr><th>{part.type === "potentiometer" ? "Wiper to GND" : "Voltage across"}</th><td data-testid="ms-solve-v">{reading(r.volts, "V")}</td></tr>
+      <tr><th>Current</th><td data-testid="ms-solve-i">{reading(r.amps, "A")}</td></tr>
+      <tr><th>Power</th><td data-testid="ms-solve-p">{reading(r.watts, "W")}</td></tr>
+      {r.channels ? Object.entries(r.channels).map(([c, a]) => <tr key={c}><th>{c}</th><td>{reading(a, "A")}</td></tr>) : null}
+    </tbody></table> : <p className="small muted">Not connected into a circuit yet.</p>}
+    <p className="small muted">{running ? "From the running sketch: pins it sets HIGH are 5 V sources (PWM pins shown at their HIGH level)." : "Board not running: its pins are inputs, so only the 5V/3V3 pins and batteries drive current. Press Run to include the sketch's outputs."} Calculated by solving the circuit (Kirchhoff&apos;s laws); LEDs use typical datasheet forward voltages.</p>
+  </section>;
 }
 
 export function WireInspector({ wire, doc, onChange, onDelete }: { wire: StudioWire; doc: StudioDoc; onChange: (patch: Partial<StudioWire>) => void; onDelete: () => void }) {

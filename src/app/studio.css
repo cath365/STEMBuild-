@@ -297,3 +297,5 @@
 .upload-uno-msg.ok { color: hsl(163 85% 72%); font-weight: 600; }
 .upload-uno-msg.error { color: hsl(0 74% 72%); }
 .offline-note { color: var(--ide-fg); max-width: 420px; }
+.ms-solve { display: grid; gap: 6px; border-top: 1px solid var(--line, #2a3340); padding-top: 8px; }
+.ms-solve h4 { margin: 0; font-size: 13px; }

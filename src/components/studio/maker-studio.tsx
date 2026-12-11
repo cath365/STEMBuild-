@@ -7,6 +7,7 @@ import { buildNets, connectionsOf, insertedLegs, IDLE_BOARD, simulate, type Part
 import { KEYPAD_KEYS, PART_BY_TYPE, PWM_PINS, UNO, UNO_PINS, allPins, isGround, partBox, partTransform, pinDirection, pinPosition, type PartType, type Rotation } from "@/lib/studio/parts";
 import { multiplexedDigits, neopixelColours, Ssd1306, StepperTracker, type Edge, type I2cLcd } from "@/lib/studio/devices";
 import { CHALLENGES, LEARNING_OUTCOMES, type Challenge, type Check, type Harness } from "@/lib/studio/challenges";
+import { solveBreadboard } from "@/lib/studio/solve";
 import { recordChallengeAttempt } from "@/lib/studio-actions";
 import { listStudioProjects, loadStudioProject, saveStudioProject, type ProjectSummary } from "@/lib/studio-project-actions";
 import { STUDIO_EXAMPLES, EMPTY_DOC } from "@/lib/studio/examples";
@@ -445,6 +446,9 @@ export function MakerStudio({ build }: { build?: string } = {}) {
   const diagnostics = useMemo(() => (runState === "error" ? parseCompilerErrors(runMessage, doc.code) : []), [runState, runMessage, doc.code]);
   const wiredPins = useMemo(() => [...new Set(doc.wires.flatMap((w) => [w.a, w.b]).map((e) => e.match(/^uno:D(\d+)$/)?.[1]).filter(Boolean).map(Number))], [doc.wires]);
   const idle = useMemo(() => simulate(doc, buildNets(doc, pressed), IDLE_BOARD), [doc, pressed]);
+  // The DC solve behind the Inspector's readings: the live board while the sketch runs, else the idle board.
+  // eslint-disable-next-line react-hooks/refs -- burnt parts only change with a new frame, which re-renders.
+  const solved = useMemo(() => solveBreadboard(doc, buildNets(doc, pressed), running && live.snapshot ? live.snapshot : IDLE_BOARD, burntRef.current), [doc, pressed, running, live.snapshot]);
   const views = running ? live.views : idle.views;
   const benchWarnings = running ? live.warnings : idle.warnings.filter((w) => w.level !== "info" || doc.wires.length > 0);
   const issues = useMemo(() => checkConnections(doc), [doc]);
@@ -1347,7 +1351,7 @@ export function MakerStudio({ build }: { build?: string } = {}) {
     {vb ? <ProjectScene scene={vb.scene} doc={doc} views={views} running={running} cases={caseState} onSet={(id, key, value) => setProp(id, key, value)} onPress={(id, down) => setButton(id, down)} /> : null}
     <div className="studio-tabs ms-tabs" role="tablist">{rightTabs.map(([t, label]) => <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{label}</button>)}</div>
     <div className="studio-panel">
-      {tab === "inspector" ? (selectedPart ? <PartInspector part={selectedPart} doc={doc} onProp={(k, val) => editProp(selectedPart.id, k, val)} onRotate={rotateSelection} onDuplicate={duplicateSelection} onDelete={deleteSelection} />
+      {tab === "inspector" ? (selectedPart ? <PartInspector part={selectedPart} doc={doc} solved={solved} running={running} onProp={(k, val) => editProp(selectedPart.id, k, val)} onRotate={rotateSelection} onDuplicate={duplicateSelection} onDelete={deleteSelection} />
         : selectedWire ? <WireInspector wire={selectedWire} doc={doc} onChange={(patch) => updateWire(selectedWire.id, patch)} onDelete={deleteSelection} />
           : selection.parts.length > 1 ? <div className="ms-inspector"><h3>{selection.parts.length} parts selected</h3><div className="inline"><button type="button" className="btn" onClick={rotateSelection}>Rotate</button><button type="button" className="btn" onClick={duplicateSelection}>Duplicate</button><button type="button" className="btn" onClick={deleteSelection}>Delete</button></div><p className="small muted">Drag any of them to move the group; arrow keys nudge.</p></div>
             : <div className="ms-inspector"><h3>Nothing selected</h3><p className="small muted">Select a part or a wire to see its pins, connections and settings. Hover any pin to see what it connects to.</p><p className="small">{doc.parts.length} parts · {doc.wires.length} wires · {legs.length} legs in breadboard holes</p></div>) : null}

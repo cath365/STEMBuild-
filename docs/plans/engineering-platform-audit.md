@@ -207,3 +207,15 @@ Most of the plan's 3D list already exists in the Workshop and is kept as it is: 
 5. **STEP.** Needs an exact-solid kernel (OpenCascade, a large WebAssembly download). A decision for the owner before any work starts; manifold-3d stays the kernel for printing.
 
 **Acceptance test:** a student draws a dimensioned bracket on the board, makes it 3D, and exports both an STL that passes the printability check and a DXF that opens in other CAD with the same dimensions.
+
+## 8. Phase 3: Electronics and PCB Laboratory (2026-12-11)
+
+What exists is kept: the schematic circuit lab (`/tools/circuit-simulator`, a real MNA solver with meters), Maker Studio (`/studio`: breadboard, avr8js running the compiled sketch, ESP32 MicroPython) and PCB Studio (ERC, DRC, Gerber / Excellon). The gap the plan's acceptance test exposes is Maker Studio's breadboard: its LEDs, dividers and warnings come from per-part rules (a path search and `(V − Vf) / (R + 15)`), not from a solved circuit, so it cannot show true voltages and currents, two LEDs sharing a resistor are wrong, and a pin's total current is never known. Phase 3 steps:
+
+1. **Solve the breadboard.** A DC operating-point solver (modified nodal analysis, piecewise-linear LEDs) in `src/lib/circuit-sim/dc.ts`, cross-checked against the circuit lab's engine; Maker Studio's circuit mapped onto it (pins as sources with the ATmega328P's output resistance, INPUT_PULLUP as its pull-up, rails, batteries, resistors, LDRs, potentiometers, LEDs). The Inspector shows each part's simulated voltage, current and power; parts modelled by behaviour only are labelled as such. The existing part behaviour is not rewritten. **Done (2026-12-11):** `src/lib/studio/solve.ts`; Inspector "Simulated (DC solve)" section; tests `tests/unit/studio-solve.test.ts` (hand-calculated cases + agreement with `engine.ts` within 10 nA) and `tests/e2e/maker-studio-solve.spec.ts` (5V → 220 Ω → red LED reads 12.8 mA / 2.81 V / 35.8 mW, follows a change to 1 kΩ, servo labelled). Limits: PWM pins are solved at their HIGH level (not averaged); LED forward voltages are typical values; parts with their own electronics (servos, sensors, displays, the traffic-light module) are not in the solve.
+2. **Multimeter.** Probes on any two pins or holes: volts (DC), and current and power of the part between them, from the solve.
+3. **Errors from the solved circuit.** Pin current over 20 mA (recommended) and 40 mA (absolute maximum), the 5 V supply over its limit, LEDs over their rating: the real computed mA, what it means and how to fix it, with the part highlighted.
+4. **Breadboard → PCB.** Send a Maker Studio circuit to PCB Studio as a schematic with the same nets, so one project goes from breadboard to board.
+5. **SPICE netlist export** of both labs, for checking in other simulators.
+
+**Acceptance test:** a student wires an LED with a too-small resistor to a pin, runs it, reads the LED current and pin current on the multimeter, sees the error explained with the real numbers, fixes the resistor and sees the values fall into the safe range.
