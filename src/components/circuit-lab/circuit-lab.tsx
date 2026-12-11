@@ -8,6 +8,7 @@ import { SIM_EXAMPLES } from "@/lib/circuit-sim/examples";
 import { useStoredValue } from "@/lib/use-stored-value";
 import { decodeBuild, encodeBuild, MAX_SHARE_CHARS } from "@/lib/studio/share";
 import { GroundSymbol, PartSymbol } from "@/components/circuit-lab/symbols";
+import { circuitLabSpice } from "@/lib/circuit-sim/spice-lab";
 
 const G = 20, W = 960, H = 580;
 const STORAGE_KEY = "stembuild-circuit-sim-v1";
@@ -302,6 +303,13 @@ export function CircuitLab() {
         <button type="button" className="btn" onClick={reset} title="Discharge capacitors and replace burnt LEDs">Reset</button>
         <button type="button" className="btn" disabled={!past.length} onClick={() => { const prev = past.at(-1)!; setPast(past.slice(0, -1)); setRaw(JSON.stringify({ version: 1, example: doc.example, elements: prev })); }}>Undo</button>
         <button type="button" className="btn" onClick={() => { save([], undefined); setSelected(null); reset(); }}>Clear</button>
+        <button type="button" className="btn" disabled={!doc.elements.length} title="SPICE netlist (.cir) for ngspice, LTspice or another simulator" onClick={() => {
+          const text = circuitLabSpice(doc.elements, { title: example?.title ?? "STEMBuild circuit lab", pressed });
+          const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+          const link = document.createElement("a");
+          link.href = url; link.download = `${(example?.title ?? "circuit").replace(/[^\w-]+/g, "-")}.cir`; link.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }}>Export SPICE</button>
         <button type="button" className="btn" onClick={async () => {
           const encoded = await encodeBuild({ version: 1, elements: doc.elements });
           if (encoded.length > MAX_SHARE_CHARS) { setShareNote("This circuit is too large for a link."); return; }

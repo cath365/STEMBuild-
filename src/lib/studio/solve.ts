@@ -52,7 +52,12 @@ export type BreadboardSolve = {
 
 const pinIndex = (pin: string) => Number(pin.slice(1));
 
-export function solveBreadboard(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, board: BoardSnapshot, burnt: ReadonlySet<string> = new Set()): BreadboardSolve {
+/**
+ * The breadboard as DC elements: exactly what the solver solves (and what the SPICE export writes).
+ * Element ids: part ids, `part:1`/`part:2` for a potentiometer's halves, `part:r|g|b` for an RGB LED's
+ * colours, `pin:D13` for a driven pin, `rail:5V` and `rail:3V3` for the supply pins.
+ */
+export function breadboardElements(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, board: BoardSnapshot, burnt: ReadonlySet<string> = new Set()) {
   const gnd = nets.of("uno:GND");
   const els: DcElement[] = [];
   const pinIds: { id: string; pin: string; mode: "output" | "pullup"; pwm?: number }[] = [];
@@ -101,6 +106,11 @@ export function solveBreadboard(doc: Pick<StudioDoc, "parts" | "wires">, nets: N
         if (!CONTACTS.has(p.type)) unsolved.push(p.id);
     }
   }
+  return { els, gnd, pinIds, rail5, rail33, unsolved };
+}
+
+export function solveBreadboard(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, board: BoardSnapshot, burnt: ReadonlySet<string> = new Set()): BreadboardSolve {
+  const { els, gnd, pinIds, rail5, rail33, unsolved } = breadboardElements(doc, nets, board, burnt);
   const res = solveDc(els, gnd);
   const v = (net: string) => res.volts.get(net) ?? (net === gnd ? 0 : undefined);
   const parts: Record<string, PartReading> = {};

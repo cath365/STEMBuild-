@@ -10,6 +10,7 @@ import { multiplexedDigits, neopixelColours, Ssd1306, StepperTracker, type Edge,
 import { CHALLENGES, LEARNING_OUTCOMES, type Challenge, type Check, type Harness } from "@/lib/studio/challenges";
 import { meter, solveBreadboard, solveWarnings } from "@/lib/studio/solve";
 import { breadboardToPcb, PCB_HANDOFF_KEY } from "@/lib/studio/to-pcb";
+import { breadboardSpice } from "@/lib/studio/spice";
 import { recordChallengeAttempt } from "@/lib/studio-actions";
 import { listStudioProjects, loadStudioProject, saveStudioProject, type ProjectSummary } from "@/lib/studio-project-actions";
 import { STUDIO_EXAMPLES, EMPTY_DOC } from "@/lib/studio/examples";
@@ -1183,6 +1184,16 @@ export function MakerStudio({ build }: { build?: string } = {}) {
     router.push("/pcb-studio?from=maker");
   }
 
+  /** SPICE netlist of the circuit as the DC solve sees it now (the running sketch's pins, or the idle board). */
+  function exportSpice() {
+    const current = docRef.current;
+    const text = breadboardSpice(current, buildNets(current, pressedRef.current), running && live.snapshot ? live.snapshot : IDLE_BOARD, { running: running && Boolean(live.snapshot), burnt: burntRef.current });
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    const link = document.createElement("a");
+    link.href = url; link.download = `${(current.name || "stembuild-circuit").replace(/[^\w-]+/g, "-")}.cir`; link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function exportDoc() {
     const url = URL.createObjectURL(new Blob([JSON.stringify(docRef.current, null, 2)], { type: "application/json" }));
     const link = document.createElement("a");
@@ -1359,6 +1370,7 @@ export function MakerStudio({ build }: { build?: string } = {}) {
         <strong className="small">Share and files</strong>
         <button type="button" className="btn" onClick={() => void shareBuild()}>Copy share link</button>
         <button type="button" className="btn" onClick={exportDoc}>Export .json</button>
+        <button type="button" className="btn" onClick={exportSpice} title="SPICE netlist (.cir) of the circuit as STEMBuild solves it, for ngspice, LTspice or another simulator">Export SPICE netlist</button>
         <button type="button" className="btn" onClick={sendToPcb} title="Open this circuit in PCB Studio as a schematic with the same connections, ready to lay out as a board">Send to PCB Studio</button>
         <label className="btn studio-import">Import .json<input type="file" accept="application/json,.json" onChange={(event) => { const f = event.target.files?.[0]; if (f) void importDoc(f); event.target.value = ""; }} /></label>
         <label className="ms-check"><input type="checkbox" checked={soundOn} onChange={(e) => setSoundOn(e.target.checked)} /> Sound</label>
