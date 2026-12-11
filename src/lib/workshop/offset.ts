@@ -41,7 +41,8 @@ export function offsetShape(s: SkShape, d: number, side: SkPt, newId: () => stri
   const base = (kind: SkShape["kind"], pts: SkPt[], extra: Partial<SkShape> = {}): { shape: SkShape } => {
     const flat = kind === "line" || kind === "arc" || !!extra.open;
     const op: SkShape["op"] = flat ? "add" : s.guide || s.comp ? "auto" : s.op;
-    return { shape: { id: newId(), kind, pts, h: s.h, ...(s.z !== undefined ? { z: s.z } : {}), op, v: 2, ...extra } };
+    // The copy stays on the source's layer.
+    return { shape: { id: newId(), kind, pts, h: s.h, ...(s.z !== undefined ? { z: s.z } : {}), op, v: 2, ...extra, ...(s.layer ? { layer: s.layer } : {}) } };
   };
   const TOO_FAR = `Too far inwards: the shape is not wide enough for a ${d} mm offset. Use a smaller distance, or show the other side.`;
   switch (s.kind) {

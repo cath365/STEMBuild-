@@ -6,6 +6,7 @@
 // plain message; on an error the board is returned unchanged.
 
 import { angleOf, arcFromCentre, arcGeom, dist, isFlat, shapeProblem, type SkKind, type SkPt, type SkShape, type Sketch } from "./sketch";
+import { addLayer, findLayer, lockedWhy } from "./layers";
 import { DIM_OFF, dimGeom, dimKindsFor, driveDim, offsetThrough, type DimKind, type SkDim } from "./dims";
 import { copyShapes, eraseShapes, moveShapes, regularPolygon, rotateShapes, scaleShapes, withGroups } from "./transform";
 import { findPart, footprintShapes, PART_LIST, placeNote, type Mount } from "./footprints";
@@ -20,7 +21,7 @@ import { groupOfShape, placedGroups, plateAround } from "./plate";
  * scale (SC) and erase (E).
  */
 export type Edit = "move" | "copy" | "rotate" | "scale" | "erase";
-export type Special = "insert" | "offset" | "fillet" | "plate" | "polygon" | "dim" | Edit;
+export type Special = "insert" | "offset" | "fillet" | "plate" | "polygon" | "dim" | "layer" | Edit;
 /** DIM: what a click picked to measure (see dims.pickDimTarget). */
 export type DimTarget = { shape: string; edge?: number; kind: DimKind; ang?: number };
 export const EDITS: readonly Edit[] = ["move", "copy", "rotate", "scale", "erase"];
@@ -40,12 +41,12 @@ export type Tool = "select" | SkKind | Special;
  * whose value a typed number changes.
  */
 export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string; radius?: number; all?: true; parts?: string[]; sides?: number; flats?: true; ids?: string[]; chosen?: true; refAsk?: true; ref?: number; dimT?: DimTarget; drive?: string } | null;
-export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number; /** The last fillet radius (offered again). */ filletR?: number; /** The last plate margin (offered again). */ plateM?: number; /** The last number of polygon sides (offered again). */ polyN?: number; /** The shape chosen on the board before a command: an edit starts with it picked. */ sel?: string | null };
+export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number; /** The last fillet radius (offered again). */ filletR?: number; /** The last plate margin (offered again). */ plateM?: number; /** The last number of polygon sides (offered again). */ polyN?: number; /** The shape chosen on the board before a command: an edit starts with it picked. */ sel?: string | null; /** The layer new shapes go on (none: Default). */ layer?: string };
 /** `mount`: how placed components are fixed, which sizes their holes (default: screw + nut). */
 export type Defaults = { h: number; wallH: number; thick: number; op: SkShape["op"]; mount?: Mount };
 /** A message on the command line: a mistake (nothing changed), a warning (done, but check this), or information. */
 export type Msg = { kind: "error" | "warn" | "info"; text: string };
-export type Step = { board: Board; msg?: Msg; /** The shape this step finished, if any. */ made?: string; /** Undo was asked for (U). */ undo?: true; /** Redo was asked for (REDO). */ redo?: true };
+export type Step = { board: Board; msg?: Msg; /** The shape this step finished, if any. */ made?: string; /** Undo was asked for (U). */ undo?: true; /** Redo was asked for (REDO). */ redo?: true; /** The new shapes keep their own layer (copies, offsets) instead of going on the current one. */ keepLayers?: true };
 
 /** Command names and their short forms (as in AutoCAD). */
 export const ALIASES: Record<string, Tool | "undo" | "redo"> = {
@@ -61,6 +62,7 @@ export const ALIASES: Record<string, Tool | "undo" | "redo"> = {
   PLATE: "plate",
   POL: "polygon", POLYGON: "polygon",
   DIM: "dim", DIMENSION: "dim",
+  LA: "layer", LAYER: "layer",
   M: "move", MOVE: "move",
   CO: "copy", CP: "copy", COPY: "copy",
   RO: "rotate", ROTATE: "rotate",
@@ -68,9 +70,9 @@ export const ALIASES: Record<string, Tool | "undo" | "redo"> = {
   E: "erase", ERASE: "erase",
   U: "undo", UNDO: "undo", REDO: "redo",
 };
-export const COMMAND_OF: Record<SkKind | Special, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I", offset: "O", fillet: "F", plate: "PLATE", polygon: "POL", dim: "DIM", move: "M", copy: "CO", rotate: "RO", scale: "SC", erase: "E" };
-const NAME_OF: Record<SkKind | Special, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part", offset: "offset", fillet: "fillet", plate: "plate", polygon: "polygon", dim: "dimension", move: "move", copy: "copy", rotate: "rotate", scale: "scale", erase: "erase" };
-const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), POL (polygon), DIM (dimension), WALL, I (insert a part), O (offset), F (fillet), PLATE (a plate round placed parts), M (move), CO (copy), RO (rotate), SC (scale), E (erase), U (undo), REDO";
+export const COMMAND_OF: Record<SkKind | Special, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I", offset: "O", fillet: "F", plate: "PLATE", polygon: "POL", dim: "DIM", layer: "LA", move: "M", copy: "CO", rotate: "RO", scale: "SC", erase: "E" };
+const NAME_OF: Record<SkKind | Special, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part", offset: "offset", fillet: "fillet", plate: "plate", polygon: "polygon", dim: "dimension", layer: "layer", move: "move", copy: "copy", rotate: "rotate", scale: "scale", erase: "erase" };
+const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), POL (polygon), DIM (dimension), LA (layer), WALL, I (insert a part), O (offset), F (fillet), PLATE (a plate round placed parts), M (move), CO (copy), RO (rotate), SC (scale), E (erase), U (undo), REDO";
 const PARTS_HELP = PART_LIST.map((p) => p.typed).join(", ");
 const NEXT_POINT = "Next point: click, type a length along the pointer, x,y, @dx,dy or @length<angle.";
 const LIMIT = 100000;
@@ -86,11 +88,12 @@ const POINT_HELP = "Type a point as x,y (e.g. 20,10), @dx,dy from the last point
 export function prompt(b: Board): string {
   const d = b.draft;
   switch (b.tool) {
-    case "select": return `Type a command (L, PL, REC, C, A, POL, WALL, I, O, F, PLATE, DIM; M, CO, RO, SC, E to edit) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "select": return `Type a command (L, PL, REC, C, A, POL, WALL, I, O, F, PLATE, DIM, LA; M, CO, RO, SC, E to edit) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
     case "polygon":
       if (!d?.sides) return `Polygon: number of sides (3 to 64) and Enter; Enter on its own uses ${b.polyN ?? 6}.`;
       if (!d.pts.length) return `${d.sides}-sided polygon, centre: click, or type x,y.`;
       return d.flats ? `Radius to the middle of a side (half the size across flats, e.g. 2.75 for a 5.5 mm nut), or click the middle of a side. I: radius to the corners.` : `Radius to the corners, or click a corner. F: measure to the middle of a side instead (across flats).`;
+    case "layer": return `Layer: type a name and Enter to draw on it (a new name makes a new layer). Now on ${b.layer ?? "Default"}.`;
     case "dim": {
       if (d?.dimT) {
         const opts = d.dimT.kind === "radius" || d.dimT.kind === "diameter"
@@ -179,17 +182,19 @@ export function parseRadius(text: string): { r: number } | { error: string } {
 }
 
 /** Is a shape half drawn? (Placing parts and offsetting are not: each copy is made whole, so undo, redo and Delete work between them.) */
-export const drawing = (d: Draft) => !!d && d.kind !== "insert" && d.kind !== "offset" && d.kind !== "fillet" && d.kind !== "plate" && !isEdit(d.kind) && d.kind !== "dim" && !(d.kind === "polygon" && !d.pts.length);
+export const drawing = (d: Draft) => !!d && d.kind !== "insert" && d.kind !== "offset" && d.kind !== "fillet" && d.kind !== "plate" && !isEdit(d.kind) && d.kind !== "dim" && d.kind !== "layer" && !(d.kind === "polygon" && !d.pts.length);
 
 export function startTool(b: Board, tool: Tool): Step {
   if (isEdit(tool)) {
     // A shape chosen on the board first is picked already (as in AutoCAD: select, then the command).
-    const pre = b.sel && b.sk.shapes.some((s) => s.id === b.sel) ? [b.sel] : [];
+    // A chosen shape on a locked or hidden layer is not picked.
+    const chosen = b.sel ? b.sk.shapes.find((s) => s.id === b.sel) : undefined;
+    const pre = chosen && !lockedWhy(b.sk, chosen) ? [chosen.id] : [];
     const draft = { kind: tool, pts: [], ids: pre, ...(pre.length ? { chosen: true as const } : {}) };
     if (tool === "erase" && pre.length) return applyEdit({ ...b, tool }, draft);
     return { board: { ...b, tool, draft } };
   }
-  return { board: { ...b, tool, draft: tool === "offset" || tool === "fillet" || tool === "plate" || tool === "polygon" || tool === "dim" ? { kind: tool, pts: [] } : null } };
+  return { board: { ...b, tool, draft: tool === "offset" || tool === "fillet" || tool === "plate" || tool === "polygon" || tool === "dim" || tool === "layer" ? { kind: tool, pts: [] } : null } };
 }
 
 /** DIM: a click picked something to measure (or nothing: undefined). */
@@ -244,6 +249,8 @@ export function editPick(b: Board, id: string | undefined): Step {
   const d = b.draft;
   if (!d || !isEdit(d.kind) || d.chosen) return { board: b };
   if (!id) return err(b, "Nothing there: click on a shape, or Enter when done.");
+  const why = lockedWhy(b.sk, b.sk.shapes.find((x) => x.id === id));
+  if (why) return err(b, why);
   const ids = d.ids ?? [], same = withGroups(b.sk.shapes, [id]);
   const next = ids.some((x) => same.has(x)) ? ids.filter((x) => !same.has(x)) : [...ids, id];
   return { board: { ...b, draft: { ...d, ids: next } } };
@@ -276,7 +283,7 @@ function editPoint(b: Board, d: NonNullable<Draft>, p: SkPt, newId: () => string
     if (dist(p, base) < 1e-9) return err(b, "That is the base point: the copy would sit on the original.");
     const r = copyShapes(b.sk.shapes, ids, delta, newId);
     // Keeps going: more copies from the same base point, until Enter or Esc.
-    return { board: { ...b, sk: { ...b.sk, shapes: r.shapes }, last: "copy" }, made: r.made[0], msg: { kind: "info", text: `Copied ${plural(n, "shape")} by ${r3(delta[0])}, ${r3(delta[1])} mm. Click again for another copy, Enter to end.` } };
+    return { board: { ...b, sk: { ...b.sk, shapes: r.shapes }, last: "copy" }, made: r.made[0], keepLayers: true, msg: { kind: "info", text: `Copied ${plural(n, "shape")} by ${r3(delta[0])}, ${r3(delta[1])} mm. Click again for another copy, Enter to end.` } };
   }
   if (d.kind === "rotate") {
     if (dist(p, base) < 1e-9) return err(b, "Click away from the centre to show the angle, or type it.");
@@ -352,6 +359,8 @@ export function filletPick(b: Board, pick: { id?: string; vertex?: number; at: S
   if (d.radius === undefined) return err(b, "Type the fillet radius first (e.g. 3) and Enter.");
   const r = d.radius, s = pick.id ? b.sk.shapes.find((x) => x.id === pick.id) : undefined;
   if (!s) return err(b, d.target ? "Nothing there: click the second line." : "Nothing there: click a corner, or a line.");
+  const why = lockedWhy(b.sk, s);
+  if (why) return err(b, why);
   const done = (shapes: SkShape[], made?: string): Step => ({ board: { ...b, sk: { ...b.sk, shapes }, draft: { kind: "fillet", pts: [], radius: r, ...(d.all ? { all: true as const } : {}) }, last: "fillet", filletR: r }, ...(made ? { made } : {}) });
   // The second of two lines.
   if (d.target) {
@@ -415,7 +424,7 @@ function offsetTo(b: Board, d: NonNullable<Draft>, p: SkPt, newId: () => string)
   if ("error" in r) return err(b, r.error);
   const problem = shapeProblem(r.shape);
   if (problem) return err(b, problem);
-  return { board: { ...b, sk: { ...b.sk, shapes: [...b.sk.shapes, r.shape] }, draft: { ...d, target: undefined }, last: "offset", offsetD: d.dist }, made: r.shape.id };
+  return { board: { ...b, sk: { ...b.sk, shapes: [...b.sk.shapes, r.shape] }, draft: { ...d, target: undefined }, last: "offset", offsetD: d.dist }, made: r.shape.id, keepLayers: true };
 }
 /** Offset: a typed distance, or (once a shape is picked) a typed side point. */
 function offsetText(b: Board, d: NonNullable<Draft>, t: string, cursor: SkPt | null, newId: () => string): Step {
@@ -559,12 +568,20 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     // Plate: Enter takes the last margin, then makes the plate.
     if (d?.kind === "polygon" && !d.sides) return { board: { ...b, draft: { ...d, sides: b.polyN ?? 6 } } };
     if (d && isEdit(d.kind)) return !d.chosen ? applyEdit(b, d) : cancel(b);
+    if (d?.kind === "layer") return cancel(b);
     // Dimension: Enter places it at the usual stand-off; after that, Enter keeps its value, and Enter again ends.
     if (d?.kind === "dim") return d.dimT ? placeDim(b, d, null, newId) : d.drive ? { board: { ...b, draft: { kind: "dim", pts: [] } } } : cancel(b);
     if (d?.kind === "plate") return d.dist === undefined ? { board: { ...b, draft: { ...d, dist: b.plateM ?? PLATE_MARGIN } } } : makePlate(b, d, def, newId);
     if (d?.kind === "fillet") return d.target ? { board: { ...b, draft: { ...d, target: undefined, pts: [] } } } : d.radius === undefined && b.filletR !== undefined ? { board: { ...b, draft: { ...d, radius: b.filletR } } } : cancel(b);
     if (!d && b.tool === "select" && b.last) return startTool(b, b.last);
     return { board: b };
+  }
+  // LA: the typed name is the layer to draw on (made if new).
+  if (d?.kind === "layer") {
+    const r = addLayer(b.sk, t);
+    if ("error" in r) return err(b, r.error);
+    const isNew = !findLayer(b.sk, t);
+    return { board: { ...b, sk: r.sketch, tool: "select", draft: null, layer: r.name === "Default" ? undefined : r.name, last: "layer" }, msg: { kind: "info", text: `${isNew ? "New layer " : "Now drawing on "}${r.name}${isNew ? ": new shapes go on it" : ""}.` } };
   }
   // Placing a part: its name (some have digits: PI4, 28BYJ48) picks or changes the part.
   if (b.tool === "insert" && findPart(t)) return startInsert(b, t);

@@ -47,6 +47,8 @@ export type SkShape = {
   guide?: true;
   /** Placed from a real component's data (lib/workshop/footprints): which part, which placement, what this piece is. */
   comp?: CompRef;
+  /** The drawing layer it is on (lib/workshop/layers); none: the Default layer. */
+  layer?: string;
 };
 export type CompRef = {
   /** The component's data id (data/components/*.json). */
@@ -74,7 +76,19 @@ export type SkDim = {
   ang?: number;
 };
 
-export type Sketch = { shapes: SkShape[]; grid: number; dims?: SkDim[] };
+/**
+ * A drawing layer. Hidden: not on the plan, not picked or snapped to, not exported (it still builds in
+ * 3D: hiding never changes the part). Locked: shown and snapped to, but its shapes cannot be picked or changed.
+ */
+export type SkLayer = { name: string; hidden?: true; locked?: true };
+export const DEFAULT_LAYER = "Default";
+/** Layer names: a letter or digit, then letters, digits, _ and - (they become DXF layer names). */
+export const LAYER_NAME = /^[A-Za-z0-9][\w-]{0,29}$/;
+export const layerOf = (s: SkShape) => s.layer ?? DEFAULT_LAYER;
+const layerFlag = (sk: Sketch, s: SkShape, f: "hidden" | "locked") => !!sk.layers?.some((l) => l.name === layerOf(s) && l[f]);
+export const isHiddenShape = (sk: Sketch, s: SkShape) => layerFlag(sk, s, "hidden");
+export const isLockedShape = (sk: Sketch, s: SkShape) => layerFlag(sk, s, "locked");
+export type Sketch = { shapes: SkShape[]; grid: number; dims?: SkDim[]; layers?: SkLayer[] };
 
 export const SKETCH_PREFIX = "sk-";
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -475,6 +489,13 @@ export function cleanSketch(raw: unknown): Sketch | undefined {
   if (!d || !Array.isArray(d.shapes)) return undefined;
   const num = (v: unknown, lo: number, hi: number, dflt: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt);
   const pt = (v: unknown): SkPt | null => (Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 100000) ? [v[0], v[1]] : null);
+  // Layers: named, at most 50, no two the same; a shape on a layer that is not listed goes to Default.
+  const layers: SkLayer[] = [];
+  if (Array.isArray(d.layers)) for (const x of d.layers.slice(0, 50)) {
+    const l = x as Record<string, unknown>;
+    if (!l || typeof l.name !== "string" || !LAYER_NAME.test(l.name) || layers.some((y) => y.name.toLowerCase() === (l.name as string).toLowerCase())) continue;
+    layers.push({ name: l.name, ...(l.hidden === true ? { hidden: true as const } : {}), ...(l.locked === true ? { locked: true as const } : {}) });
+  }
   const shapes = d.shapes.slice(0, 300).flatMap((x): SkShape[] => {
     const s = x as Record<string, unknown>;
     if (!s || typeof s.id !== "string" || !/^[\w-]{1,40}$/.test(s.id) || !["poly", "rect", "circle", "wall", "line", "arc"].includes(s.kind as string)) return [];
@@ -487,12 +508,13 @@ export function cleanSketch(raw: unknown): Sketch | undefined {
       ...(s.closed === true ? { closed: true } : {}), ...(kind === "poly" && s.open === true ? { open: true as const } : {}), ...(s.z !== undefined ? { z: num(s.z, -100000, 100000, 0) } : {}),
       ...(kind === "wall" ? { thick: num(s.thick, 0.1, 10000, 4) } : {}), ...(typeof s.name === "string" ? { name: s.name.slice(0, 60) } : {}),
       ...(s.guide === true ? { guide: true as const } : {}), ...(cleanComp(s.comp) ?? {}),
+      ...(typeof s.layer === "string" && s.layer !== DEFAULT_LAYER && LAYER_NAME.test(s.layer) && layers.some((l) => l.name === s.layer) ? { layer: s.layer } : {}),
       // Rounded corners: one radius per point, each a number from 0 up; anything else is dropped.
       ...(kind === "poly" && Array.isArray(s.radii) && s.radii.length === pts.length && s.radii.every((r) => typeof r === "number" && Number.isFinite(r) && r >= 0 && r <= 100000) && (s.radii as number[]).some((r) => r > 0)
         ? { radii: (s.radii as number[]).slice() } : {}) }];
   });
   const dims = cleanDims(d.dims, shapes);
-  return { shapes, grid: num(d.grid, 0, 1000, 5), ...(dims ? { dims } : {}) };
+  return { shapes, grid: num(d.grid, 0, 1000, 5), ...(dims ? { dims } : {}), ...(layers.length ? { layers } : {}) };
 }
 
 /** Dimensions read from a saved file, checked. */

@@ -310,3 +310,10 @@
 .ws-sk-dimtext { fill: #93c5fd; font: 12px system-ui, sans-serif; text-anchor: middle; paint-order: stroke; stroke: #0f1724; stroke-width: 3px; pointer-events: none; }
 .ws-sk-ghost .ws-sk-dimline { stroke-dasharray: 4 3; }
 .ws-sk-dims input { width: 5.5em; }
+
+/* Drawing layers (LA) */
+.ws-sk-shape.locked { opacity: 0.45; }
+.ws-sk-layers { margin: 6px 0; }
+.ws-sk-layers form { display: flex; gap: 4px; margin-top: 4px; }
+.ws-sk-layers form input { flex: 1; min-width: 0; }
+.ws-sk-hiddenrow { opacity: 0.6; }

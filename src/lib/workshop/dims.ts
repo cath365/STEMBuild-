@@ -102,6 +102,7 @@ export function driveDim(sk: Sketch, d: SkDim, value: number): { sketch: Sketch 
   const s = sk.shapes.find((x) => x.id === d.shape), g = dimGeom(sk, d);
   if (!s || !g) return { error: "That dimension's shape is gone." };
   if (s.comp) return { error: "A placed part is a real component: its size comes from its data and cannot be changed." };
+  if (sk.layers?.some((l) => l.locked && l.name === (s.layer ?? "Default"))) return { error: `That shape is on the locked layer ${s.layer ?? "Default"}: unlock it in Layers first.` };
   if (!(value > 0) || !Number.isFinite(value)) return { error: "A dimension must be above 0 mm." };
   if (value > 100000) return { error: "That is too big: under 100000 mm." };
   let next: SkShape;
