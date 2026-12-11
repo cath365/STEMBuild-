@@ -2,12 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import { compileUnoFirmware, startUnoStudio, type StudioSnapshot, type UnoStudioSimulation } from "@/lib/avr-browser-engine";
 import { buildNets, connectionsOf, insertedLegs, IDLE_BOARD, simulate, type PartView, type PlacedPart, type SimResult, type StudioDoc, type StudioWire, type Warning, type WireRoute } from "@/lib/studio/circuit";
 import { KEYPAD_KEYS, PART_BY_TYPE, PWM_PINS, UNO, UNO_PINS, allPins, isGround, partBox, partTransform, pinDirection, pinPosition, type PartType, type Rotation } from "@/lib/studio/parts";
 import { multiplexedDigits, neopixelColours, Ssd1306, StepperTracker, type Edge, type I2cLcd } from "@/lib/studio/devices";
 import { CHALLENGES, LEARNING_OUTCOMES, type Challenge, type Check, type Harness } from "@/lib/studio/challenges";
 import { meter, solveBreadboard, solveWarnings } from "@/lib/studio/solve";
+import { breadboardToPcb, PCB_HANDOFF_KEY } from "@/lib/studio/to-pcb";
 import { recordChallengeAttempt } from "@/lib/studio-actions";
 import { listStudioProjects, loadStudioProject, saveStudioProject, type ProjectSummary } from "@/lib/studio-project-actions";
 import { STUDIO_EXAMPLES, EMPTY_DOC } from "@/lib/studio/examples";
@@ -379,6 +381,7 @@ export function MakerStudio({ build }: { build?: string } = {}) {
   const [size, setSize] = useState({ w: 1180, h: 780 });
   const [view, setView] = useState<View | null>(null);
   const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
+  const router = useRouter();
   const [pending, setPending] = useState<{ from: string; points: Pt[] } | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -1170,6 +1173,16 @@ export function MakerStudio({ build }: { build?: string } = {}) {
     replaceDoc(structuredClone(example.doc));
     setTab("code");
   }
+  /** Open this circuit in PCB Studio as a schematic with the same nets (the board there can be brought back with Undo). */
+  function sendToPcb() {
+    const current = docRef.current;
+    if (!current.parts.some((p) => p.type !== "breadboard")) { setNote("Add parts first: there is nothing to put on a board."); return; }
+    const h = breadboardToPcb(current);
+    try { localStorage.setItem(PCB_HANDOFF_KEY, JSON.stringify({ doc: h.doc, summary: h.summary })); }
+    catch { setNote("The browser's storage is full, so the circuit could not be passed to PCB Studio."); return; }
+    router.push("/pcb-studio?from=maker");
+  }
+
   function exportDoc() {
     const url = URL.createObjectURL(new Blob([JSON.stringify(docRef.current, null, 2)], { type: "application/json" }));
     const link = document.createElement("a");
@@ -1346,6 +1359,7 @@ export function MakerStudio({ build }: { build?: string } = {}) {
         <strong className="small">Share and files</strong>
         <button type="button" className="btn" onClick={() => void shareBuild()}>Copy share link</button>
         <button type="button" className="btn" onClick={exportDoc}>Export .json</button>
+        <button type="button" className="btn" onClick={sendToPcb} title="Open this circuit in PCB Studio as a schematic with the same connections, ready to lay out as a board">Send to PCB Studio</button>
         <label className="btn studio-import">Import .json<input type="file" accept="application/json,.json" onChange={(event) => { const f = event.target.files?.[0]; if (f) void importDoc(f); event.target.value = ""; }} /></label>
         <label className="ms-check"><input type="checkbox" checked={soundOn} onChange={(e) => setSoundOn(e.target.checked)} /> Sound</label>
       </div>

@@ -147,3 +147,34 @@ test('Phase 3 acceptance: too-small resistor → measured → error explained wi
   await page.getByRole('tab', { name: /^Check/ }).click();
   await expect(page.locator('.studio-warning', { hasText: 'flows through it' })).toHaveCount(0);
 });
+
+test('breadboard → PCB Studio: the same nets on a schematic and board; Undo brings the old board back', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/studio');
+  await page.evaluate((doc) => { localStorage.clear(); localStorage.setItem('stembuild-maker-studio-v1', JSON.stringify({ ...doc, name: 'Blink' })); }, DOC);
+  await page.reload();
+  await expect(page.locator('[data-part="r1"]')).toBeVisible();
+
+  await page.getByText('File ▾').click();
+  await page.getByRole('button', { name: 'Send to PCB Studio' }).click();
+  await expect(page).toHaveURL(/\/pcb-studio$/);
+  const status = page.getByTestId('pcb-status');
+  // Resistor and LED on the board; the servo (no verified footprint) as a header; the Arduino's 5V and GND on J1.
+  await expect(status).toContainText('From the breadboard: 2 parts on the board, 1 off-board part as pin headers');
+  await expect(status).toContainText("the Arduino's 2 connections on J1");
+  await expect(status).toContainText('4 parts');
+
+  const pcb = await page.evaluate(() => JSON.parse(localStorage.getItem('stembuild-pcb-studio-v1')!));
+  expect(pcb.name).toBe('Blink (from breadboard)');
+  expect(pcb.netlist['R1.1']).toBe('+5V');
+  expect(pcb.netlist['R1.2']).toBe(pcb.netlist['D1.2']);   // resistor to the LED's anode
+  expect(pcb.netlist['D1.1']).toBe('GND');                  // cathode, flat side
+  expect([pcb.netlist['J1.1'], pcb.netlist['J1.2']]).toEqual(['+5V', 'GND']);
+  expect(pcb.parts.every((p: { pcb: unknown }) => p.pcb)).toBe(true);
+  // The handoff is read once.
+  expect(await page.evaluate(() => localStorage.getItem('stembuild-pcb-handoff-v1'))).toBeNull();
+
+  // The board that was open before (here a blank one) comes back with Undo.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(status).toContainText('0 parts');
+});

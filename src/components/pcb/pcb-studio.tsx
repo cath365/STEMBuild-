@@ -18,6 +18,7 @@ import { LIB_BY_ID, LIB_CATEGORIES, LIBRARY, UNVERIFIED, type LibPart } from "@/
 import { addPart, bbox, blankDoc, flatten, MASK_COLOURS, parseDoc, RULE_PRESETS, roundedRect, uid, type CuLayer, type MaskColour, type PcbDoc, type Pt, type Rules } from "@/lib/pcb/model";
 import { buildNetlist, pendingChanges, schPins, syncToPcb } from "@/lib/pcb/schematic";
 import { STARTERS, STARTER_BY_ID } from "@/lib/pcb/starters";
+import { PCB_HANDOFF_KEY } from "@/lib/studio/to-pcb";
 import { PcbCanvas } from "./pcb-canvas";
 import { SchCanvas } from "./sch-canvas";
 import { DEFAULT_VIS, LAYER_COLOURS, type LayerVis, type PcbTool, type SchTool, type Sel } from "./view";
@@ -86,6 +87,21 @@ export function PcbStudio() {
   // drop the parameter so a reload does not open it again over later work.
   useEffect(() => {
     const url = new URL(window.location.href);
+    // Sent from Maker Studio (/pcb-studio?from=maker): the circuit waits in browser storage, read once.
+    if (url.searchParams.get("from") === "maker") {
+      url.searchParams.delete("from");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      let sent: { doc?: unknown; summary?: unknown } | null = null;
+      try { sent = JSON.parse(localStorage.getItem(PCB_HANDOFF_KEY) ?? "null"); localStorage.removeItem(PCB_HANDOFF_KEY); } catch { /* unreadable: reported below */ }
+      const p = sent ? parseDoc(sent.doc) : null;
+      const summary = typeof sent?.summary === "string" ? sent.summary.slice(0, 400) : p ? `Opened ${p.name}.` : "";
+      // After this render, like the account load below.
+      void Promise.resolve().then(() => {
+        if (!p) { setStatus("Nothing arrived from Maker Studio. Use File → Send to PCB Studio there again."); return; }
+        replaceDoc(p, `${summary} Undo brings back the board you had open before.`);
+      });
+      return;
+    }
     const id = url.searchParams.get("open");
     if (!id) return;
     url.searchParams.delete("open");
