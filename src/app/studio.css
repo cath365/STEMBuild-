@@ -299,3 +299,11 @@
 .offline-note { color: var(--ide-fg); max-width: 420px; }
 .ms-solve { display: grid; gap: 6px; border-top: 1px solid var(--line, #2a3340); padding-top: 8px; }
 .ms-solve h4 { margin: 0; font-size: 13px; }
+.ms-meter { display: grid; gap: 6px; max-width: 560px; }
+.ms-meter-display { font: 600 26px/1.1 ui-monospace, Consolas, monospace; background: #0d1a12; color: #8dffb0; border-radius: 6px; padding: 6px 12px; width: fit-content; min-width: 140px; text-align: right; }
+.ms-probe circle { fill: none; stroke-width: 3; }
+.ms-probe text { font: 700 14px sans-serif; }
+.ms-probe.red circle { stroke: #e0302a; } .ms-probe.red text { fill: #e0302a; }
+.ms-probe.black circle { stroke: #111; } .ms-probe.black text { fill: #111; }
+.ms-probe-key { display: inline-block; width: 16px; text-align: center; border-radius: 3px; color: #fff; font-weight: 700; }
+.ms-probe-key.red { background: #e0302a; } .ms-probe-key.black { background: #222; }

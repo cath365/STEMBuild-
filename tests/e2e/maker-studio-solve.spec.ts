@@ -62,3 +62,48 @@ test('Inspector shows the solved voltage, current and power of a part', async ({
   await expect(page.getByTestId('ms-solve')).toHaveCount(0);
   await expect(page.getByTestId('ms-solve-unsolved')).toContainText('no measured voltage or current');
 });
+
+test('multimeter: probes on pins read volts, and the current of the part between them', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/studio');
+  await page.evaluate((doc) => { localStorage.clear(); localStorage.setItem('stembuild-maker-studio-v1', JSON.stringify(doc)); }, DOC);
+  await page.reload();
+  await expect(page.locator('[data-part="r1"]')).toBeVisible();
+  const probe = (endpoint: string) => page.locator(`[data-endpoint="${endpoint}"]`).press('Enter');
+
+  await page.getByRole('button', { name: 'Multimeter', exact: true }).click();
+  const m = page.getByTestId('ms-meter');
+  await expect(m.getByTestId('ms-meter-volts')).toHaveText('— V');
+  await expect(m.getByTestId('ms-meter-note')).toContainText('Place both probes');
+  await expect(page.locator('[data-endpoint="r1:a"]')).toHaveAttribute('aria-label', /place red probe/);
+
+  // Red on the resistor's 5V end, black on GND (where it starts): the 5V rail, 5.00 V. No wire is started.
+  await probe('r1:a');
+  await expect(m.getByTestId('ms-meter-volts')).toHaveText('5.00 V');
+  await expect(page.getByTestId('ms-probe-red')).toBeVisible();
+  await expect(page.getByTestId('ms-probe-black')).toBeVisible();
+  await expect(m.getByTestId('ms-meter-part')).toHaveCount(0);
+
+  // Black onto the resistor's other end: 2.81 V across it, and its 12.8 mA from the red side to the black.
+  await m.getByLabel('Black probe (−)').check();
+  await probe('r1:b');
+  await expect(m.getByTestId('ms-meter-volts')).toHaveText('2.81 V');
+  await expect(m.getByTestId('ms-meter-amps')).toHaveText('12.8 mA');
+  await expect(m.getByTestId('ms-meter-part')).toContainText('flowing from the red probe side to the black');
+
+  // Swapped probes read negative, like a real meter.
+  await m.getByRole('button', { name: 'Swap probes' }).click();
+  await expect(m.getByTestId('ms-meter-volts')).toHaveText('-2.81 V');
+
+  // A pin of a part with its own electronics, wired to nothing: no reading is invented.
+  await m.getByLabel('Red probe (+)').check();
+  await probe('s1:signal');
+  await expect(m.getByTestId('ms-meter-volts')).toHaveText('— V');
+  await expect(m.getByTestId('ms-meter-note')).toContainText('not connected into the solved circuit');
+
+  // Off again: pins start wires, and no wire was made while probing.
+  await page.getByRole('button', { name: 'Multimeter', exact: true }).click();
+  await expect(page.getByTestId('ms-meter')).toHaveCount(0);
+  await expect(page.locator('[data-endpoint="r1:a"]')).toHaveAttribute('aria-label', /start a wire/);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('stembuild-maker-studio-v1')!).wires.length)).toBe(3);
+});

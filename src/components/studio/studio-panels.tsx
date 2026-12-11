@@ -9,7 +9,7 @@ import { endpointLabel, traceNet, type Issue } from "@/lib/studio/validate";
 import { formatSI } from "@/lib/electronics";
 import { PartArt } from "@/components/studio/part-art";
 import type { Warning } from "@/lib/studio/circuit";
-import { reading, SOLVED, unsolvedNote, type BreadboardSolve } from "@/lib/studio/solve";
+import { reading, SOLVED, unsolvedNote, type BreadboardSolve, type MeterReading } from "@/lib/studio/solve";
 
 export const WIRE_COLOURS: Record<string, string> = { red: "#d32f2f", black: "#1f2933", blue: "#1f6fd1", green: "#2e8b57", yellow: "#d4a800", orange: "#ef7d1a", purple: "#7e3fb8", white: "#c9d1db" };
 export const wireHex = (colour: string) => (colour.startsWith("#") ? colour : WIRE_COLOURS[colour] ?? WIRE_COLOURS.blue);
@@ -96,6 +96,27 @@ function SolvedReadout({ part, solved, running }: { part: PlacedPart; solved: Br
       {r.channels ? Object.entries(r.channels).map(([c, a]) => <tr key={c}><th>{c}</th><td>{reading(a, "A")}</td></tr>) : null}
     </tbody></table> : <p className="small muted">Not connected into a circuit yet.</p>}
     <p className="small muted">{running ? "From the running sketch: pins it sets HIGH are 5 V sources (PWM pins shown at their HIGH level)." : "Board not running: its pins are inputs, so only the 5V/3V3 pins and batteries drive current. Press Run to include the sketch's outputs."} Calculated by solving the circuit (Kirchhoff&apos;s laws); LEDs use typical datasheet forward voltages.</p>
+  </section>;
+}
+
+/** The multimeter's display: probe positions, which probe the next click places, and the reading from the circuit solve. */
+export function MeterPanel({ doc, probes, placing, onPlacing, onSwap, reading: r, running }: { doc: StudioDoc; probes: { red: string | null; black: string | null }; placing: "red" | "black"; onPlacing: (p: "red" | "black") => void; onSwap: () => void; reading: MeterReading; running: boolean }) {
+  const where = (e: string | null) => (e ? endpointLabel(doc, e) : "not placed");
+  const name = (id: string) => endpointLabel(doc, `${id}:`).trim();
+  return <section className="ms-meter" aria-label="Multimeter" data-testid="ms-meter">
+    <div className="inline">
+      <fieldset className="ms-fieldset"><legend className="small">Next click places</legend>
+        {(["red", "black"] as const).map((c) => <label key={c} className="ms-check"><input type="radio" name="ms-meter-probe" checked={placing === c} onChange={() => onPlacing(c)} /> {c === "red" ? "Red probe (+)" : "Black probe (−)"}</label>)}
+      </fieldset>
+      <button type="button" className="btn" onClick={onSwap}>Swap probes</button>
+    </div>
+    <p className="small"><span className="ms-probe-key red">+</span> <span data-testid="ms-meter-red">{where(probes.red)}</span> · <span className="ms-probe-key black">−</span> <span data-testid="ms-meter-black">{where(probes.black)}</span></p>
+    <div className="ms-meter-display" data-testid="ms-meter-volts">{r.volts === undefined ? "— V" : reading(r.volts, "V")}</div>
+    {r.parts.map((p) => <p key={p.id} className="small" data-testid="ms-meter-part">
+      <strong>{name(p.id)}</strong> is between the probes: <span data-testid="ms-meter-amps">{reading(Math.abs(p.amps), "A")}</span>{Math.abs(p.amps) > 1e-9 ? ` flowing from the ${p.amps > 0 ? "red" : "black"} probe side to the ${p.amps > 0 ? "black" : "red"}` : ""}, {reading(p.watts, "W")}.
+    </p>)}
+    {r.note ? <p className="small muted" data-testid="ms-meter-note">{r.note}</p> : null}
+    <p className="small muted">DC volts from the circuit solve{running ? " of the running sketch (PWM pins at their HIGH level)" : "; the board is not running, so its pins are inputs"}. The current shown is the part&apos;s own current; a real meter must be put in series to measure it.</p>
   </section>;
 }
 

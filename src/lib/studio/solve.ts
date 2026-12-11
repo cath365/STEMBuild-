@@ -38,6 +38,8 @@ export type BreadboardSolve = {
   converged: boolean;
   /** Voltage of the net an endpoint (`part:pin` or `uno:PIN`) is on, to GND; undefined if it is on no solved net. */
   voltsAt: (endpoint: string) => number | undefined;
+  /** The net an endpoint is on (endpoints on the same net are joined by wires, strips or contacts). */
+  netOf: (endpoint: string) => string;
   parts: Record<string, PartReading>;
   /** Arduino pins that drive something (OUTPUT or INPUT_PULLUP). */
   pins: PinReading[];
@@ -126,6 +128,7 @@ export function solveBreadboard(doc: Pick<StudioDoc, "parts" | "wires">, nets: N
   }
   return {
     converged: res.converged,
+    netOf: nets.of,
     voltsAt: (endpoint) => v(nets.of(endpoint)),
     parts,
     pins: pinIds.map((p) => ({ pin: p.pin, volts: v(nets.of(`uno:${p.pin}`)) ?? 0, amps: res.current.get(p.id) ?? 0, mode: p.mode, ...(p.pwm !== undefined ? { pwm: p.pwm } : {}) })),
@@ -145,3 +148,45 @@ export function reading(value: number, unit: "V" | "A" | "W"): string {
 
 /** Why a part has no readings (for the Inspector). */
 export const unsolvedNote = (type: PartType) => `${PART_BY_TYPE[type].name}: shown by what it does (its own electronics are not in the circuit solve), so no measured voltage or current is given.`;
+
+/** The two terminals of each part the meter can read a current through, and the current from the first to the second inside it. */
+const TERMINALS: Partial<Record<PartType, { pins: [string, string]; through: (r: PartReading) => number }>> = {
+  resistor: { pins: ["a", "b"], through: (r) => r.amps },
+  ldr: { pins: ["a", "b"], through: (r) => r.amps },
+  led: { pins: ["anode", "cathode"], through: (r) => r.amps },
+  // A battery delivers current out of +, so inside it flows from − to +.
+  battery: { pins: ["plus", "minus"], through: (r) => -r.amps },
+};
+
+export type MeterReading = {
+  /** V(red) − V(black); undefined when a probe is on a point the solve does not cover. */
+  volts?: number;
+  /** Solved parts connected directly between the two probes, with the current through each from the red side to the black side. */
+  parts: { id: string; amps: number; watts: number }[];
+  /** Why there is no reading, or what to keep in mind about it. */
+  note?: string;
+};
+
+/**
+ * What a multimeter with its red probe on `red` and its black probe on `black` shows, from the circuit solve.
+ * The current is the current through the part between the probes (the solve knows it without breaking
+ * the circuit, which a real meter would need to do).
+ */
+export function meter(doc: Pick<StudioDoc, "parts">, solved: BreadboardSolve, red: string | null, black: string | null): MeterReading {
+  if (!red || !black) return { parts: [], note: "Place both probes: click a pin or a breadboard hole." };
+  const nr = solved.netOf(red), nb = solved.netOf(black);
+  if (nr === nb) return { volts: 0, parts: [], note: "Both probes are on the same connection, so there is no voltage between them." };
+  const vr = solved.voltsAt(red), vb = solved.voltsAt(black);
+  const parts: MeterReading["parts"] = [];
+  for (const p of doc.parts) {
+    const t = TERMINALS[p.type], r = solved.parts[p.id];
+    if (!t || !r) continue;
+    const n1 = solved.netOf(`${p.id}:${t.pins[0]}`), n2 = solved.netOf(`${p.id}:${t.pins[1]}`);
+    if (n1 === nr && n2 === nb) parts.push({ id: p.id, amps: t.through(r), watts: r.watts });
+    else if (n1 === nb && n2 === nr) parts.push({ id: p.id, amps: -t.through(r), watts: r.watts });
+  }
+  if (vr === undefined || vb === undefined) {
+    return { parts, note: `The ${vr === undefined ? "red" : "black"} probe is on a point that is not connected into the solved circuit (nothing there, or only parts with their own electronics), so there is no steady reading.` };
+  }
+  return { volts: vr - vb, parts };
+}

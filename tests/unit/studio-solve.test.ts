@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { solveDc } from "../../src/lib/circuit-sim/dc";
 import { createState, step, type SimElement } from "../../src/lib/circuit-sim/engine";
 import { buildNets, IDLE_BOARD, simulate, type BoardSnapshot, type PlacedPart, type StudioWire } from "../../src/lib/studio/circuit";
-import { PIN_OHMS, PULLUP_OHMS, reading, solveBreadboard } from "../../src/lib/studio/solve";
+import { meter, PIN_OHMS, PULLUP_OHMS, reading, solveBreadboard } from "../../src/lib/studio/solve";
 
 const near = (a: number, b: number, tol: number, what: string) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} is not within ${tol} of ${b}`);
 const part = (id: string, type: PlacedPart["type"], props: PlacedPart["props"] = {}): PlacedPart => ({ id, type, x: 0, y: 0, props });
@@ -115,4 +115,44 @@ test("breadboard: parts with their own electronics are listed, not given numbers
   assert.deepEqual(s.unsolved, ["s"]);
   assert.ok(!("s" in s.parts) && "r" in s.parts);
   assert.ok(s.converged);
+});
+
+test("multimeter: volts between any two points, and the current through the part between them", () => {
+  // 5V → 220 Ω → red LED → GND, on a breadboard: the LED's anode sits in a strip.
+  const parts = [part("bb", "breadboard"), part("r1", "resistor", { ohms: 220 }), part("l1", "led", { colour: "red" }), part("s1", "servo")];
+  const wires = [wire("uno:5V", "r1:a"), wire("r1:b", "bb:a10"), wire("bb:b10", "l1:anode"), wire("l1:cathode", "uno:GND_T")];
+  const s = solve(parts, wires, IDLE_BOARD);
+  const i = 3 / (0.05 + 220 + 15);
+  // Across the resistor, red on its 5V side: +2.81 V and the current flowing red → black.
+  const acrossR = meter({ parts }, s, "r1:a", "r1:b");
+  near(acrossR.volts!, 220 * i, 1e-5, "volts across R");
+  assert.equal(acrossR.parts.length, 1);
+  near(acrossR.parts[0].amps, i, 1e-7, "current red → black");
+  near(acrossR.parts[0].watts, i * i * 220, 1e-7, "power");
+  // Probes the other way round: the sign flips, as on a real meter.
+  near(meter({ parts }, s, "r1:b", "r1:a").volts!, -220 * i, 1e-5, "reversed volts");
+  near(meter({ parts }, s, "r1:b", "r1:a").parts[0].amps, -i, 1e-7, "reversed current");
+  // A breadboard hole in the anode's strip to an Arduino GND pin: the LED is between them.
+  const led = meter({ parts }, s, "bb:e10", "uno:GND_B2");
+  near(led.volts!, 2 + 15 * i, 1e-5, "LED forward voltage, measured from a hole");
+  assert.equal(led.parts[0].id, "l1");
+  // 5V to GND: nothing sits directly between them, but the volts are the rail's (sagging by 0.05 Ω × I).
+  const rail = meter({ parts }, s, "uno:5V", "uno:GND_T");
+  near(rail.volts!, 5 - 0.05 * i, 1e-5, "5V rail");
+  assert.equal(rail.parts.length, 0);
+  // Same connection: 0 V. A probe on the servo's unconnected pin: no steady reading. One probe missing: asks for it.
+  assert.equal(meter({ parts }, s, "bb:a10", "bb:e10").volts, 0);
+  const floating = meter({ parts }, s, "s1:signal", "uno:GND_T");
+  assert.equal(floating.volts, undefined);
+  assert.match(floating.note!, /red probe/);
+  assert.match(meter({ parts }, s, null, "uno:GND_T").note!, /Place both probes/);
+  // A battery measured + to −: its voltage minus the drop inside it; the current flows − to + inside it.
+  const bp = [part("b", "battery", { volts: 6 }), part("r", "resistor", { ohms: 330 })];
+  const bs = solve(bp, [wire("b:plus", "r:a"), wire("r:b", "b:minus")], IDLE_BOARD);
+  const ib = 6 / 330.5;
+  const bat = meter({ parts: bp }, bs, "b:plus", "b:minus");
+  near(bat.volts!, 6 - 0.5 * ib, 1e-5, "battery terminal voltage");
+  const inside = bat.parts.find((x) => x.id === "b")!, outside = bat.parts.find((x) => x.id === "r")!;
+  near(inside.amps, -ib, 1e-7, "inside the battery: from − to +, against the probes");
+  near(outside.amps, ib, 1e-7, "through the resistor: + to −");
 });

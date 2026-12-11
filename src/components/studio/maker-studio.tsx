@@ -7,7 +7,7 @@ import { buildNets, connectionsOf, insertedLegs, IDLE_BOARD, simulate, type Part
 import { KEYPAD_KEYS, PART_BY_TYPE, PWM_PINS, UNO, UNO_PINS, allPins, isGround, partBox, partTransform, pinDirection, pinPosition, type PartType, type Rotation } from "@/lib/studio/parts";
 import { multiplexedDigits, neopixelColours, Ssd1306, StepperTracker, type Edge, type I2cLcd } from "@/lib/studio/devices";
 import { CHALLENGES, LEARNING_OUTCOMES, type Challenge, type Check, type Harness } from "@/lib/studio/challenges";
-import { solveBreadboard } from "@/lib/studio/solve";
+import { meter, solveBreadboard } from "@/lib/studio/solve";
 import { recordChallengeAttempt } from "@/lib/studio-actions";
 import { listStudioProjects, loadStudioProject, saveStudioProject, type ProjectSummary } from "@/lib/studio-project-actions";
 import { STUDIO_EXAMPLES, EMPTY_DOC } from "@/lib/studio/examples";
@@ -20,7 +20,7 @@ import { PartArt } from "@/components/studio/part-art";
 import { LogicAnalyzer, type AnalyzerSnapshot } from "@/components/studio/logic-analyzer";
 import { CodeEditor } from "@/components/studio/code-editor";
 import { SerialChart } from "@/components/serial-chart";
-import { ConnectionCheck, PART_DRAG_TYPE, PartInspector, PartLibrary, WIRE_COLOURS, WireInspector, wireHex } from "@/components/studio/studio-panels";
+import { ConnectionCheck, MeterPanel, PART_DRAG_TYPE, PartInspector, PartLibrary, WIRE_COLOURS, WireInspector, wireHex } from "@/components/studio/studio-panels";
 import { WorkspaceShell } from "@/components/workspace/workspace-shell";
 import { appendEdges, CPU_HZ, type PinHistory } from "@/lib/studio/analyzer";
 import { parseCompilerErrors } from "@/lib/studio/compile-errors";
@@ -402,6 +402,10 @@ export function MakerStudio({ build }: { build?: string } = {}) {
   const [saveNote, setSaveNote] = useState<Record<string, string>>({});
   const [analyzer, setAnalyzer] = useState<AnalyzerSnapshot>({ now: 0, pins: [] });
   const [showAnalyzer, setShowAnalyzer] = useState(false);
+  // Multimeter: while it is on, clicking a pin or hole places a probe instead of starting a wire.
+  const [meterOn, setMeterOn] = useState(false);
+  const [probes, setProbes] = useState<{ red: string | null; black: string | null }>({ red: null, black: "uno:GND_T" });
+  const [placing, setPlacing] = useState<"red" | "black">("red");
   const [serialView, setSerialView] = useState<"text" | "plot">("text");
   const [plot, setPlot] = useState<SerialPoint[]>([]);
   // Reference experiment (LED on D8): evidence comes from the real circuit and the running simulation.
@@ -449,6 +453,7 @@ export function MakerStudio({ build }: { build?: string } = {}) {
   // The DC solve behind the Inspector's readings: the live board while the sketch runs, else the idle board.
   // eslint-disable-next-line react-hooks/refs -- burnt parts only change with a new frame, which re-renders.
   const solved = useMemo(() => solveBreadboard(doc, buildNets(doc, pressed), running && live.snapshot ? live.snapshot : IDLE_BOARD, burntRef.current), [doc, pressed, running, live.snapshot]);
+  const meterReading = useMemo(() => meter(doc, solved, probes.red, probes.black), [doc, solved, probes]);
   const views = running ? live.views : idle.views;
   const benchWarnings = running ? live.warnings : idle.warnings.filter((w) => w.level !== "info" || doc.wires.length > 0);
   const issues = useMemo(() => checkConnections(doc), [doc]);
@@ -954,6 +959,7 @@ export function MakerStudio({ build }: { build?: string } = {}) {
   }
 
   function clickPin(endpoint: string) {
+    if (meterOn) { setProbes((pr) => ({ ...pr, [placing]: endpoint })); return; }
     if (running) return;
     if (!pending) { setPending({ from: endpoint, points: [] }); setSelection(EMPTY_SELECTION); setNote(""); return; }
     if (pending.from === endpoint) { setPending(null); return; }
@@ -1272,7 +1278,8 @@ export function MakerStudio({ build }: { build?: string } = {}) {
     </g>;
   };
 
-  const hint = pending
+  const hint = meterOn ? `Multimeter: click a pin or breadboard hole to place the ${placing} probe. Turn the multimeter off to wire again.`
+    : pending
     ? `Wiring from ${endpointLabel(doc, pending.from)}: click a pin to connect${pending.points.length ? `, ${pending.points.length} bend point${pending.points.length > 1 ? "s" : ""}` : ", or click empty space to add a bend"}. Esc removes the last bend / cancels.`
     : running ? "Running: press buttons on the board, and use Inputs & instruments for sensors."
       : "Click a pin to start a wire. Drag parts to move; drag empty space to select an area. Space+drag, middle mouse or one finger pans; wheel or pinch zooms.";
@@ -1293,6 +1300,7 @@ export function MakerStudio({ build }: { build?: string } = {}) {
     <button type="button" className="ws-icon-btn" disabled={!selection.parts.length} onClick={rotateSelection} aria-label="Rotate selection" title="Rotate 90° (R)">⟳</button>
     <button type="button" className="ws-icon-btn" disabled={!selection.parts.length} onClick={duplicateSelection} aria-label="Duplicate selection" title="Duplicate (Ctrl+D)">⧉</button>
     <button type="button" className="ws-icon-btn" disabled={!selection.parts.length && !selection.wire} onClick={deleteSelection} aria-label="Delete selection" title="Delete (Del)">✕</button>
+    <button type="button" className="ws-icon-btn" aria-pressed={meterOn} onClick={() => { setMeterOn((m) => !m); setPending(null); }} disabled={Boolean(prefs.view3d)} title={prefs.view3d ? "The multimeter's probes go on pins in the 2D view" : "Measure volts between any two points, from the circuit solve"}>Multimeter</button>
     <span className="ws-sep" />
     <label className="ms-tool-select" title="How new wires are drawn"><span className="sr-only">Wire routing</span>
       <select value={prefs.route} onChange={(e) => setPrefs({ route: e.target.value as WireRoute })}><option value="curve">⌒ Curved</option><option value="orthogonal">⌐ Right-angle</option><option value="straight">／ Straight</option></select></label>
@@ -1348,6 +1356,7 @@ export function MakerStudio({ build }: { build?: string } = {}) {
 
   const rightTabs: [RightTab, string][] = [["inspector", "Inspector"], ["experiment", "Experiment"], ["code", "Code"], ["serial", "Serial"], ["check", `Check${issues.filter((i) => i.level === "error").length ? ` (${issues.filter((i) => i.level === "error").length})` : ""}`], ["challenges", "Challenges"]];
   const right = <div className="ms-right">
+    {meterOn && !prefs.view3d ? <MeterPanel doc={doc} probes={probes} placing={placing} onPlacing={setPlacing} reading={meterReading} running={running} onSwap={() => setProbes((pr) => ({ red: pr.black, black: pr.red }))} /> : null}
     {vb ? <ProjectScene scene={vb.scene} doc={doc} views={views} running={running} cases={caseState} onSet={(id, key, value) => setProp(id, key, value)} onPress={(id, down) => setButton(id, down)} /> : null}
     <div className="studio-tabs ms-tabs" role="tablist">{rightTabs.map(([t, label]) => <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{label}</button>)}</div>
     <div className="studio-panel">
@@ -1564,7 +1573,7 @@ export function MakerStudio({ build }: { build?: string } = {}) {
         const highlighted = sameNet(endpoint) && (highlightNet !== null);
         const label = isUno ? `Arduino pin ${UNO_PINS.find((p) => p.id === pinId)?.label}` : endpointLabel(doc, endpoint);
         return <g key={endpoint} className={`studio-pin${isUno ? "" : " part"}${isHole ? " hole" : ""}${pending?.from === endpoint ? " pending" : ""}${snapTarget?.endpoint === endpoint || endpointTarget?.endpoint === endpoint ? " snap" : ""}${highlighted ? " net" : ""}${insertedHoles.has(endpoint) ? " filled" : ""}`}
-          role="button" tabIndex={isHole ? -1 : 0} aria-label={`${label}${pending ? (pending.from === endpoint ? " (wire start)" : ": connect here") : ": start a wire"}`}
+          role="button" tabIndex={isHole ? -1 : 0} aria-label={`${label}${meterOn ? `: place ${placing} probe` : pending ? (pending.from === endpoint ? " (wire start)" : ": connect here") : ": start a wire"}`}
           data-endpoint={endpoint}
           onPointerEnter={() => setHover(endpoint)} onPointerLeave={() => setHover((h) => (h === endpoint ? null : h))}
           onPointerDown={(event) => { if (event.button !== 0 && event.pointerType === "mouse") return; event.stopPropagation(); clickPin(endpoint); }}
@@ -1577,6 +1586,13 @@ export function MakerStudio({ build }: { build?: string } = {}) {
         </g>;
       })}
 
+      {meterOn ? (["red", "black"] as const).map((c) => {
+        const at = pins.find((q) => q.endpoint === probes[c]);
+        return at ? <g key={c} className={`ms-probe ${c}`} pointerEvents="none" data-testid={`ms-probe-${c}`}>
+          <circle cx={at.x} cy={at.y} r={7 * Math.max(1, scale)} />
+          <text x={at.x} y={at.y - 11 * Math.max(1, scale)} textAnchor="middle">{c === "red" ? "+" : "−"}</text>
+        </g> : null;
+      }) : null}
       {pending && pendingPos && cursor ? <path d={wirePath(pendingPos, snapTarget ?? cursor, pinDirection(pending.from, partsForDraw), { x: 0, y: 0 }, prefs.route, pending.points)} stroke={prefs.colour === "auto" ? "#1f6fd1" : wireHex(prefs.colour)} strokeWidth={strokeW} strokeDasharray={`${6 * scale} ${5 * scale}`} fill="none" pointerEvents="none" strokeLinecap="round" /> : null}
       {pending?.points.map((q, i) => <circle key={i} cx={q.x} cy={q.y} r={handleR * 0.8} className="ms-handle" pointerEvents="none" />)}
       {snapTarget ? <circle cx={snapTarget.x} cy={snapTarget.y} r={10 * scale} className="ms-snap-ring" pointerEvents="none" /> : null}
