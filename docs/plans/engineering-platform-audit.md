@@ -1,0 +1,197 @@
+# Phase 0 audit: STEMBuild against the Engineering Platform plan
+
+Date: 2026-12-11. Read-only audit of `main` at `0a12f04` (132 commits). No code was changed for it.
+
+**Summary:** STEMBuild already has a real engineering engine for most of the plan:
+
+- a real geometry kernel
+- its own slicer, with G-code that the virtual printer follows
+- an MNA circuit solver
+- an AVR emulator that runs the compiled Arduino firmware
+- PCB design-rule checks, with Gerber and drill export
+
+The main gaps are not missing engines. They are:
+
+1. **Fragmentation:** the same jobs are done by several separate tools, and work is saved in several unrelated ways.
+2. **No physics engine** for robotics.
+3. **No version history and no teacher access** to engineering projects.
+4. **No real non-FDM printing** (SLA, SLS and the other technologies in the plan).
+
+The plan's first instruction, to connect the tools instead of adding more, matches what the code needs most.
+
+---
+
+## 1. What exists, module by module
+
+Each section lists what is real, what is partial, and what is missing.
+
+### A. Learning and education
+
+**Real today:**
+- Courses, modules and lessons, with prerequisites and learning outcomes.
+- Quizzes, rubrics, practical tasks with evidence uploads, assessments, badges and certificates.
+- Classes, enrolments and assignments, plus teacher analytics and reviews.
+- An AI Lab Coach.
+- Offline lesson downloads.
+
+All of this is stored in PostgreSQL through Prisma. Pages: `/dashboard/student/*` and `/dashboard/teacher/*`.
+
+**Missing:** engineering projects are not connected to it. A teacher cannot assign a Workshop, PCB or robot project, see a student's design or mark it. Assignments today cover lessons and `Project` records, not lab documents.
+
+### B. CAD Studio
+
+**Real today:** the Workshop (`/workshop`, `src/lib/workshop/*`).
+
+- Parametric parts built with **manifold-3d** in a Web Worker. Features can be driven by expressions.
+- A 2D drawing board with typed AutoCAD-style commands: L, PL, REC, C, offset, fillet, object snaps, real component footprints and PLATE.
+- Assembly with joints, kinematics, interference checks, blueprints (front, side and top views with dimensions, SVG/PDF), and STL / 3MF / OBJ import and export.
+
+**Partial:**
+- Dimensions exist on blueprints, but not as constraints you can edit.
+- No layers on the drawing board.
+
+**Missing:**
+- STEP import and export (would need OpenCascade).
+- DXF export.
+- General 3D edge fillets. This limit is already stated in the app.
+
+**Duplicates:**
+- *Design & 3D Print Studio* (`/tools/design-studio`, `src/lib/design/*`) is a second sketch → 3D → print tool.
+- *CAD & 3D Printing Lab* (`/tools/3d-printing`, `src/lib/equipment/print3d.ts`) has its own parametric parts and its own slicer.
+- `/3d-lab` and Maker Studio (`/studio`) have 3D benches as well.
+
+### C. Electronics and PCB
+
+**Real today:**
+- Circuit simulator (`src/lib/circuit-sim/engine.ts`): modified nodal analysis. Covers sources, R, L, C, diodes, LEDs, Zeners, NPN transistors and op-amps.
+- Maker Studio (`/studio`):
+  - breadboard wiring with validation
+  - **avr8js**, which runs the compiled Arduino firmware
+  - an in-browser avr-gcc compiler that also works offline
+  - an ESP32 MicroPython runtime
+- PCB Studio (`/pcb-studio`, `src/lib/pcb/*`):
+  - schematic with ERC and forward annotation
+  - copper layers and pours
+  - a DRC driven by fab presets
+  - Gerber RS-274X X2, Excellon drill files, BOM and pick-and-place in a zip
+
+**Partial:**
+- PCB Studio saves only in the browser (`stembuild-pcb-studio-v1`), not to the account.
+- The breadboard simulator and the MNA simulator are separate engines.
+
+**Missing:** SPICE netlist import and export, and KiCad file exchange.
+
+### D. Robotics
+
+**Real today:**
+- Robot builder and robot CAD workspace.
+- Robot kits with a real L298N and HC-SR04 sensor model.
+- Robot arena: differential drive from the wheel speeds, a distance sensor, and obstacles.
+- Workshop joints driven by the servos and motors in the circuit.
+- Saved to the account (`RobotBuild`).
+
+**Partial:** movement is kinematic. There is no mass, friction, torque limits or collision response.
+
+**Missing:** a physics engine. Rapier, as the plan suggests, is not a dependency.
+
+### E. Virtual manufacturing (FDM)
+
+**Real today:**
+- Workshop slicer (`src/lib/workshop/slicer.ts`): walls, skin, ±45° infill, support columns, multi-colour, and Marlin G-code.
+- An independent G-code interpreter that checks the file: bounds, homing, heating and layer order.
+- A virtual printer controller that executes exactly those moves in simulated time.
+- Printer profiles, filament settings, print time and material estimates, and material warnings (for example, ABS warping on an open printer).
+- A first-layer check in the printer panel, and print-failure lessons in the Printing Lab.
+
+This already meets the plan's test: *"observe the printer following the actual toolpath"*.
+
+**Partial:**
+- The failure simulation is teaching material, not physical.
+- It has no adaptive layers, bridging detection, tree supports or seam control. These limits are already stated in the app.
+
+**Missing:**
+- CuraEngine / PrusaSlicer. Not needed for learning; possible later as an optional server job.
+- **SLA / MSLA / DLP / SLS / metal / binder jetting**: none. Each needs its own workflow, as the plan says.
+
+### F. AI Engineering Coach
+
+**Real today:**
+- AI Lab Coach sessions, steps and logs, stored in the database. It goes through Vercel AI Gateway (`openai/gpt-6-luna`).
+- "Describe it, AI designs it" in the Workshop. It produces a parametric part, which is validated and then built by the kernel before it is accepted.
+
+**Missing:** the coach cannot read lab documents (a Workshop project, a PCB DRC report, a slicer warning), so it cannot explain *this* project's failure.
+
+### G. Offline, mobile and PWA
+
+**Real today:**
+- A service worker and installable PWA.
+- "Make available offline" for the labs, including the 53 MB compiler.
+- Offline lesson checkpoints, and sync status for lessons.
+
+**Missing:**
+- Offline sync for engineering projects. The new account save keeps the browser copy, but it does not queue saves made while offline.
+- Touch controls in the Workshop and on the drawing board have not been checked on Android.
+
+---
+
+## 2. Persistence: the most important finding
+
+Engineering work is saved in **four server tables** and **about 15 browser-only keys**, each with its own format:
+
+| Saved to the account | Saved only in the browser |
+|---|---|
+| `StudioProject` (Maker Studio) | PCB Studio, Design Studio, Printing Lab |
+| `HardwareAssembly` (hardware lab) | 3D lab, circuit simulator, virtual Arduino |
+| `RobotBuild` (robot builder) | Workshop My Parts, developer studio |
+| `EngineeringProject` (Workshop, added today, with a `kind` column) | |
+
+The plan asks for *"a shared project identity and typed module-specific data rather than unrelated project systems for each laboratory"*.
+
+`EngineeringProject` (`ownerId`, `kind`, `docId`, `doc`, `revision`) was built for exactly that. It is the natural shared table. What it still needs:
+
+- a **version history** table: snapshots on manual save, with the revision and a note
+- **members and permissions**, so a teacher can read a student's project
+- links to **files**: large meshes and exports in the existing private Blob store
+- links to **assignments**
+- **simulation runs and results**, later
+
+## 3. Duplication to resolve before adding anything
+
+| Job | Tools doing it today | Suggested owner |
+|---|---|---|
+| Sketch → 3D part → print | Workshop, Design Studio, Printing Lab | Workshop |
+| Slicing / G-code | `workshop/slicer.ts`, `equipment/print3d.ts` | `workshop/slicer.ts` |
+| Circuit simulation | MNA engine, Maker Studio simulation | keep both: they teach different things. Document which is which. |
+| 3D bench / assembly | 3D lab, Maker Studio 3D, Workshop | Workshop for design; 3D lab as guided lessons |
+
+Retiring a tool means redirecting its route and moving its lessons. No working feature should be removed without your approval (`docs/PRODUCT-VISION.md`).
+
+## 4. Risks noticed
+
+- **Production deploy path.** `vercel.json` runs `prisma migrate deploy` in every build, so a migration that fails stops the release. That is good, but it is the only migration gate.
+- **Scale of client bundles.** The Workshop UI is about 3,400 lines across many components. Low-end Android performance has not been measured.
+- **No physics engine yet.** Adding one later should go in a worker so the UI never blocks (the plan's "browser-first, not browser-only" rule).
+- **Scope.** `docs/PRODUCT-VISION.md` (decision of 2026-11-29) says new effort goes mainly into the Workshop, and enclosure work deploys to a **preview URL only** until it has been print-tested. The new plan widens the scope (PCB, robotics physics, non-FDM printing). That decision needs updating by the owner.
+
+## 5. How the reference images map to the code
+
+| Reference | Closest existing feature | Gap |
+|---|---|---|
+| Breadboard + Uno circuit editors | Maker Studio, circuit simulator | multimeter probes on the breadboard view |
+| Robot work-cell simulators | Workshop joints, kinematics, scenarios | conveyors, pick-and-place targets, physics |
+| Chassis drawing → 3D → print → build | drawing board + PLATE + footprints → Workshop → slicer → assembly guide | a robot-car chassis template that runs the whole chain |
+| Print failures (warping, extrusion, first layer) | slicer warnings, Printing Lab lessons | showing the failure *on the virtual print* when the settings would cause it |
+
+## 6. Recommended Phase 1: Engineering Workspace foundation
+
+Do this in small, separately tested steps.
+
+1. **One project list.** *My engineering projects* in the student dashboard, listing every `EngineeringProject` with kind, name, updated time and an Open button.
+2. **Version history.** A new `EngineeringProjectVersion` table: a snapshot on manual save and before restoring, with restore and a simple comparison.
+3. **Teacher access.** Read-only for teachers of the student's class, enforced on the server.
+4. **Move PCB Studio and Maker Studio** onto `EngineeringProject` (kinds `pcb` and `studio`), keeping the old data readable.
+5. **Offline save queue.** Saves made while offline are kept and sent when the connection returns, with visible status.
+
+**Acceptance test:** a student creates a Workshop project and a PCB project, edits them offline, reconnects, finds both in one list on another device, and restores an earlier version. Their teacher can open them read-only; another student cannot.
+
+Phases 2 to 7 should follow the plan's order, each starting from this audit's gaps rather than a fresh build.
