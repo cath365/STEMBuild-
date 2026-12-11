@@ -1,0 +1,288 @@
+// Resin printing (vat photopolymerisation): SLA, MSLA and DLP. Not FDM: there is no nozzle and no
+// toolpath. The part hangs upside down from the build plate; each layer is cured from below through
+// the vat's clear film, then the plate lifts to peel the layer off the film. So:
+// - MSLA (an LCD screen) and DLP (a projector) cure a whole layer at once, as a mask of pixels: a layer
+//   takes the same time whether it holds one small part or a full plate.
+// - SLA traces each layer with a laser spot (outlines, then hatch lines), so time grows with area.
+// - Parts are usually tilted and raised on supports with a raft; every island (a region with nothing
+//   under it in the layer below) must have a support, or it is cured onto the film and lost.
+// Geometry comes from the manifold-3d kernel: the part, its supports and the raft are one solid, sliced.
+
+import { hatch, type Pt } from "@/lib/workshop/slicer";
+
+export type ResinTech = "msla" | "dlp" | "sla";
+export type ResinPrinter = {
+  id: string; name: string; tech: ResinTech;
+  /** Build volume, mm. */
+  volume: [number, number, number];
+  /** MSLA/DLP: pixel pitch in X and Y, mm, and the screen or projector resolution. */
+  pixel?: [number, number]; resolution?: [number, number];
+  /** SLA: laser spot diameter, mm, and scan speed, mm/s (typical, see `assumed`). */
+  spot?: number; scanSpeed?: number;
+  layerHeights: number[];
+  /** Typical starting values for one layer (they depend on the resin: check its settings sheet). */
+  timing: { exposure: number; bottomExposure: number; bottomLayers: number; liftMm: number; liftMmPerMin: number; retractMmPerMin: number; restS: number };
+  sources: string[];
+  /** Why some values are typical rather than the manufacturer's. */
+  assumed?: string;
+};
+
+const TYPICAL = "Exposure and lift values are typical starting points for standard resin, not the manufacturer's; every resin has its own settings.";
+export const RESIN_PRINTERS: ResinPrinter[] = [
+  {
+    id: "elegoo-saturn-4-ultra-16k", name: "Elegoo Saturn 4 Ultra 16K (MSLA)", tech: "msla", volume: [211.68, 118.37, 220],
+    // 15120 × 6230 pixels on the 211.68 × 118.37 mm plate: 14 × 19 µm.
+    pixel: [0.014, 0.019], resolution: [15120, 6230], layerHeights: [0.03, 0.05, 0.1],
+    timing: { exposure: 2, bottomExposure: 25, bottomLayers: 4, liftMm: 4, liftMmPerMin: 240, retractMmPerMin: 240, restS: 1.5 },
+    sources: ["https://www.elegoo.com/pages/elegoo-saturn-4-ultra"], assumed: TYPICAL,
+  },
+  {
+    id: "formlabs-form-4", name: "Formlabs Form 4 (MSLA, Low Force Display)", tech: "msla", volume: [200, 125, 210],
+    pixel: [0.05, 0.05], resolution: [4000, 2500], layerHeights: [0.025, 0.05, 0.1, 0.2],
+    timing: { exposure: 1, bottomExposure: 10, bottomLayers: 3, liftMm: 3, liftMmPerMin: 300, retractMmPerMin: 300, restS: 1.8 },
+    sources: ["https://formlabs.com/3d-printers/form-4/tech-specs/", "https://formlabs.com/uk/blog/technology-behind-form-4/"], assumed: TYPICAL,
+  },
+  {
+    id: "formlabs-form-3plus", name: "Formlabs Form 3+ (laser SLA)", tech: "sla", volume: [145, 145, 185],
+    spot: 0.085, scanSpeed: 3000, layerHeights: [0.025, 0.05, 0.1, 0.2, 0.3],
+    timing: { exposure: 0, bottomExposure: 0, bottomLayers: 0, liftMm: 2, liftMmPerMin: 300, retractMmPerMin: 300, restS: 2 },
+    sources: ["https://formlabs.com/3d-printers/form-3/tech-specs/"],
+    assumed: "The 85 µm laser spot and build volume are Formlabs' figures; the scan speed (3 m/s) and peel timing are typical values for a desktop galvanometer SLA, not Formlabs' specification.",
+  },
+  {
+    id: "generic-dlp-1080p", name: "Generic 1080p DLP projector printer (50 µm)", tech: "dlp", volume: [96, 54, 100],
+    pixel: [0.05, 0.05], resolution: [1920, 1080], layerHeights: [0.025, 0.05, 0.1],
+    timing: { exposure: 2, bottomExposure: 20, bottomLayers: 4, liftMm: 5, liftMmPerMin: 180, retractMmPerMin: 180, restS: 0.5 },
+    sources: [], assumed: "A generic desktop DLP printer: a 1920 × 1080 projector at 50 µm per pixel gives a 96 × 54 mm plate. All values are typical for this class, not a manufacturer's specification.",
+  },
+];
+export const RESIN_BY_ID: Record<string, ResinPrinter> = Object.fromEntries(RESIN_PRINTERS.map((p) => [p.id, p]));
+
+export type ResinSettings = {
+  layerHeight: number;
+  /** Tilt about the X axis, degrees (resin parts are usually printed at 15–45°). */
+  tilt: number;
+  supports: boolean;
+  /** Height of the part above the raft, mm. */
+  liftHeight: number;
+  /** Grid spacing of support contacts under overhangs, mm. */
+  spacing: number;
+  /** A surface within this angle of vertical holds itself up. */
+  selfSupportDeg: number;
+  tipDiameter: number; shaftDiameter: number;
+  raftThickness: number;
+};
+export const DEFAULT_RESIN: ResinSettings = { layerHeight: 0.05, tilt: 30, supports: true, liftHeight: 5, spacing: 3, selfSupportDeg: 45, tipDiameter: 0.4, shaftDiameter: 1, raftThickness: 1 };
+
+// ---------- kernel subset (manifold-3d) ----------
+type CS = { area(): number; isEmpty(): boolean; offset(d: number, join: string, miter?: number, seg?: number): CS; subtract(o: CS): CS; toPolygons(): Pt[][]; extrude(h: number): M; translate(v: number[]): CS; delete(): void };
+type M = { slice(z: number): CS; boundingBox(): { min: number[]; max: number[] }; rotate(v: number[]): M; translate(v: number[]): M; volume(): number; delete(): void };
+export type ResinKernel = {
+  Manifold: { cylinder(h: number, r1: number, r2?: number, seg?: number): M; union(ms: M[]): M };
+  CrossSection: { new (p: Pt[][], fill?: string): CS; hull(cs: (CS | Pt[][])[]): CS; circle(r: number, seg?: number): CS };
+};
+
+export type ResinIssue = { severity: "error" | "warning" | "info"; message: string };
+export type SupportPoint = { x: number; y: number; z: number; base: number; onPart: boolean };
+export type ResinLayer = {
+  index: number; z: number;
+  /** The cured cross-section, in plate millimetres (origin at the plate corner). */
+  polys: Pt[][];
+  area: number;
+  exposure: number;
+  /** SLA: laser vectors (outlines and hatch) and their length, mm. */
+  vectors?: Pt[][]; vectorMm?: number;
+  seconds: number;
+};
+export type ResinPlan = {
+  printer: ResinPrinter; settings: ResinSettings;
+  layers: ResinLayer[]; supports: SupportPoint[]; issues: ResinIssue[];
+  /** Height of the whole build (raft + supports + part), mm. */
+  height: number;
+  partMl: number; supportMl: number; seconds: number;
+  /** Where the part sits on the plate: its footprint size, mm. */
+  footprint: [number, number];
+};
+
+const inside = (polys: Pt[][], x: number, y: number) => {
+  let c = false;
+  for (const p of polys) for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const [xi, yi] = p[i], [xj, yj] = p[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+};
+const polyLength = (lines: Pt[][], closed: boolean) => lines.reduce((sum, l) => sum + l.reduce((s, p, i) => (i || closed ? s + Math.hypot(p[0] - l[(i || l.length) - 1][0], p[1] - l[(i || l.length) - 1][1]) : s), 0), 0);
+
+/** Time for one layer: cure (exposure, or laser scanning), then lift to peel, retract, and rest. */
+export function layerSeconds(p: ResinPrinter, index: number, vectorMm = 0) {
+  const t = p.timing;
+  const cure = p.tech === "sla" ? vectorMm / (p.scanSpeed ?? 3000) : index < t.bottomLayers ? t.bottomExposure : t.exposure;
+  return cure + (t.liftMm / t.liftMmPerMin) * 60 + (t.liftMm / t.retractMmPerMin) * 60 + t.restS;
+}
+
+/**
+ * Plan a resin print: orient the part, add supports and a raft, slice the whole build into the layers
+ * the machine cures, and estimate time and resin. `part` lies as designed; it is not changed.
+ */
+export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: ResinSettings): ResinPlan {
+  const issues: ResinIssue[] = [];
+  const h = s.layerHeight;
+  if (!printer.layerHeights.some((x) => Math.abs(x - h) < 1e-9)) issues.push({ severity: "warning", message: `${printer.name} normally prints ${printer.layerHeights.map((x) => `${x * 1000} µm`).join(", ")} layers; ${h * 1000} µm is not one of them.` });
+  // Orient: tilt about X, then raise the part on its supports (or put it on the plate) and centre it.
+  const tilted = part.rotate([s.tilt, 0, 0]);
+  const bb = tilted.boundingBox();
+  const base = s.supports ? s.raftThickness + s.liftHeight : 0;
+  const cx = printer.volume[0] / 2 - (bb.min[0] + bb.max[0]) / 2, cy = printer.volume[1] / 2 - (bb.min[1] + bb.max[1]) / 2;
+  const placed = tilted.translate([cx, cy, base - bb.min[2]]); tilted.delete();
+  const pb = placed.boundingBox();
+  const footprint: [number, number] = [pb.max[0] - pb.min[0], pb.max[1] - pb.min[1]];
+  if (pb.max[0] - pb.min[0] > printer.volume[0] || pb.max[1] - pb.min[1] > printer.volume[1] || pb.max[2] > printer.volume[2]) {
+    issues.push({ severity: "error", message: `Tilted ${s.tilt}° and raised, the build is ${footprint.map((v) => v.toFixed(1)).join(" × ")} × ${pb.max[2].toFixed(1)} mm; ${printer.name} builds up to ${printer.volume.join(" × ")} mm. Tilt it less, scale it, or cut it into pieces.` });
+    placed.delete();
+    return { printer, settings: s, layers: [], supports: [], issues, height: pb.max[2], partMl: 0, supportMl: 0, seconds: 0, footprint };
+  }
+  const partMl = placed.volume() / 1000;
+
+  // Supports: from the part's own layers, every island and every overhang beyond the self-supporting angle.
+  const supports: SupportPoint[] = [];
+  let build = placed;
+  if (s.supports) {
+    const zs: number[] = [];
+    for (let z = pb.min[2] + h / 2; z < pb.max[2]; z += h) zs.push(z);
+    const sections = zs.map((z) => placed.slice(z));
+    const polysOf = sections.map((c) => c.toPolygons());
+    const allowance = h * Math.tan((s.selfSupportDeg * Math.PI) / 180);
+    for (let i = 0; i < sections.length; i++) {
+      const fresh = i === 0 ? sections[0] : (() => { const below = sections[i - 1].offset(allowance, "Round", 2, 16); const o = sections[i].subtract(below); below.delete(); return o; })();
+      if (fresh.area() > 0.01) {
+        // Overhangs: support contacts on a fixed XY grid. A grid point gets one at the layer that first
+        // covers it, if that spot is part of an overhang (within reach of the region beyond the
+        // self-supporting allowance). On a slope the overhang band is thinner than a layer's step, so
+        // testing only points inside it would miss most of them; a flat ceiling gets a full grid.
+        const near = i === 0 ? fresh : fresh.offset(allowance + 1e-3, "Round", 2, 16);
+        const polys = near.toPolygons(); if (i > 0) near.delete();
+        const xs = polys.flat().map((p) => p[0]), ys = polys.flat().map((p) => p[1]);
+        for (let gx = Math.ceil(Math.min(...xs) / s.spacing) * s.spacing; gx <= Math.max(...xs); gx += s.spacing)
+          for (let gy = Math.ceil(Math.min(...ys) / s.spacing) * s.spacing; gy <= Math.max(...ys); gy += s.spacing) {
+            if (inside(polys, gx, gy) && inside(polysOf[i], gx, gy) && (i === 0 || !inside(polysOf[i - 1], gx, gy))) supports.push(support(gx, gy, zs[i], i));
+          }
+      }
+      if (i > 0) fresh.delete();
+      // Islands (a piece of this layer with nothing under it) and the lowest layer: at least one support
+      // each, even when smaller than the grid, else the island is cured onto the vat's film and lost.
+      for (const outline of polysOf[i].filter((p) => signedArea(p) > 0)) {
+        if (i > 0 && !isIsland(outline, polysOf[i - 1])) continue;
+        if (supports.some((q) => Math.abs(q.z - zs[i]) < 0.5 && inside([outline], q.x, q.y))) continue;
+        const [mx, my] = interiorPoint(outline);
+        supports.push(support(mx, my, zs[i], i));
+      }
+    }
+    function support(x: number, y: number, z: number, i: number): SupportPoint {
+      // Stands on the part where the part is below this point, else on the raft.
+      // (On the part it starts half a layer inside it, so the two fuse.)
+      for (let j = i - 1; j >= 0; j--) if (inside(polysOf[j], x, y)) return { x, y, z, base: zs[j], onPart: true };
+      return { x, y, z, base: s.raftThickness, onPart: false };
+    }
+    for (const c of sections) c.delete();
+
+    const tip = Math.min(1.5, s.liftHeight / 2);
+    const solids: M[] = [placed];
+    for (const p of supports) {
+      const shaftTop = p.z - tip;
+      if (shaftTop > p.base + 0.05) solids.push(k.Manifold.cylinder(shaftTop - p.base, s.shaftDiameter / 2, s.shaftDiameter / 2, 12).translate([p.x, p.y, p.base]));
+      const tipStart = Math.max(p.base, shaftTop);
+      solids.push(k.Manifold.cylinder(p.z + h - tipStart, s.shaftDiameter / 2, s.tipDiameter / 2, 12).translate([p.x, p.y, tipStart]));
+    }
+    // Raft: the outline around every support that stands on it, 2 mm wider.
+    const feet = supports.filter((p) => !p.onPart).map((p) => k.CrossSection.circle(s.shaftDiameter / 2, 12).translate([p.x, p.y]));
+    if (feet.length) {
+      const hull = k.CrossSection.hull(feet);
+      const wide = hull.offset(2, "Round", 2, 16); hull.delete();
+      solids.push(wide.extrude(s.raftThickness)); wide.delete();
+    }
+    for (const f of feet) f.delete();
+    build = k.Manifold.union(solids);
+    for (const m of solids) if (m !== placed) m.delete();
+    const unheld = supports.length === 0;
+    if (unheld) issues.push({ severity: "warning", message: "No supports were needed, so nothing holds the part above the plate: lower it onto the plate (supports off) or tilt it." });
+  } else if (s.tilt !== 0) {
+    issues.push({ severity: "warning", message: `A part tilted ${s.tilt}° without supports touches the plate only along an edge, and its lower side hangs unsupported. Turn supports on, or print it flat (tilt 0°).` });
+  }
+  const totalMl = build.volume() / 1000;
+
+  // Slice the whole build at the middle of each layer.
+  const top = build.boundingBox().max[2];
+  const layers: ResinLayer[] = [];
+  for (let i = 0, z = h / 2; z < top; i++, z += h) {
+    const cs = build.slice(z);
+    const polys = cs.toPolygons(), area = cs.area(); cs.delete();
+    const layer: ResinLayer = { index: i, z: Math.round((z + h / 2) * 1e6) / 1e6, polys, area, exposure: printer.tech === "sla" ? 0 : i < printer.timing.bottomLayers ? printer.timing.bottomExposure : printer.timing.exposure, seconds: 0 };
+    if (printer.tech === "sla") {
+      // The laser traces the outlines, then fills with hatch lines one spot apart, turned 90° each layer.
+      const fill = hatch(polys, printer.spot ?? 0.085, i % 2 ? 90 : 0);
+      layer.vectors = [...polys, ...fill];
+      layer.vectorMm = polyLength(polys, true) + polyLength(fill, false);
+    }
+    layer.seconds = layerSeconds(printer, i, layer.vectorMm);
+    layers.push(layer);
+  }
+  if (build !== placed) build.delete();
+  placed.delete();
+  // Peel force scales with the largest layer; a first layer much smaller than that tears off the plate.
+  // Anything cured with nothing under it (supports off, or a piece the supports missed) is lost.
+  const loose = layers.findIndex((l, i) => i > 0 && l.polys.some((o) => signedArea(o) > 0 && isIsland(o, layers[i - 1].polys)));
+  if (loose > 0) issues.push({ severity: "error", message: `At layer ${loose + 1} (${layers[loose].z.toFixed(2)} mm) a piece starts with nothing under it: it would cure onto the vat's film and be lost. ${s.supports ? "Add supports there or tilt the part." : "Turn supports on."}` });
+  const widest = layers.reduce((a, l) => Math.max(a, l.area), 0);
+  if (layers.length && layers[0].area < Math.max(1, 0.1 * widest)) issues.push({ severity: "error", message: `Only ${layers[0]?.area.toFixed(1)} mm² touches the build plate, against ${widest.toFixed(0)} mm² in the widest layer: peeling would pull the print off the plate (it would fall off). Turn supports on (with the raft) or put a flat face on the plate.` });
+  const seconds = layers.reduce((t, l) => t + l.seconds, 0);
+  return { printer, settings: s, layers, supports, issues, height: top, partMl, supportMl: Math.max(0, totalMl - partMl), seconds, footprint };
+}
+
+/** Nothing of `below` touches this outline: no vertex of either lies inside the other. */
+function isIsland(outline: Pt[], below: Pt[][]) {
+  return !below.some((p) => p.some(([x, y]) => inside([outline], x, y))) && !outline.some(([x, y]) => inside(below, x, y));
+}
+/** A point inside the outline: its centroid if that is inside, else the middle of a horizontal chord. */
+function interiorPoint(o: Pt[]): Pt {
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0; i < o.length; i++) { const [x1, y1] = o[i], [x2, y2] = o[(i + 1) % o.length]; const c = x1 * y2 - x2 * y1; a += c; cx += (x1 + x2) * c; cy += (y1 + y2) * c; }
+  if (a && inside([o], cx / (3 * a), cy / (3 * a))) return [cx / (3 * a), cy / (3 * a)];
+  const ys = o.map((p) => p[1]), y = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const xs: number[] = [];
+  for (let i = 0, j = o.length - 1; i < o.length; j = i++) { const [x1, y1] = o[j], [x2, y2] = o[i]; if ((y1 > y) !== (y2 > y)) xs.push(x1 + ((y - y1) * (x2 - x1)) / (y2 - y1)); }
+  xs.sort((p, q) => p - q);
+  return [(xs[0] + xs[1]) / 2, y];
+}
+function signedArea(p: Pt[]) { let a = 0; for (let i = 0; i < p.length; i++) { const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length]; a += x1 * y2 - x2 * y1; } return a / 2; }
+
+/**
+ * The pixel mask an MSLA screen or DLP projector shows for a layer: lit pixels as runs per row,
+ * sampled at pixel centres (even-odd), so it is exactly what the machine cures.
+ */
+export function layerMask(polys: Pt[][], printer: ResinPrinter): { rows: Map<number, [number, number][]>; lit: number } {
+  const [px, py] = printer.pixel ?? [0.05, 0.05];
+  const [nx, ny] = printer.resolution ?? [Math.round(printer.volume[0] / px), Math.round(printer.volume[1] / py)];
+  const rows = new Map<number, [number, number][]>();
+  let lit = 0;
+  const ys = polys.flat().map((p) => p[1]);
+  if (!ys.length) return { rows, lit };
+  const r0 = Math.max(0, Math.floor(Math.min(...ys) / py)), r1 = Math.min(ny - 1, Math.ceil(Math.max(...ys) / py));
+  for (let r = r0; r <= r1; r++) {
+    const y = (r + 0.5) * py;
+    const xs: number[] = [];
+    for (const p of polys) for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+      const [x1, y1] = p[j], [x2, y2] = p[i];
+      if ((y1 > y) !== (y2 > y)) xs.push(x1 + ((y - y1) * (x2 - x1)) / (y2 - y1));
+    }
+    xs.sort((a, b) => a - b);
+    const runs: [number, number][] = [];
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      // Pixels whose centre lies inside [xs[i], xs[i+1]).
+      const c0 = Math.max(0, Math.ceil(xs[i] / px - 0.5)), c1 = Math.min(nx - 1, Math.ceil(xs[i + 1] / px - 0.5) - 1);
+      if (c1 >= c0) { runs.push([c0, c1]); lit += c1 - c0 + 1; }
+    }
+    if (runs.length) rows.set(r, runs);
+  }
+  return { rows, lit };
+}
