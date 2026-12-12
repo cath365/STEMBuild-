@@ -6,6 +6,7 @@ import { evaluatePart, type Kernel, type PartDef } from "./cad";
 import { clearance, interference, sweepJoint, type InterferenceKernel, type SolidSpec } from "./interference";
 import type { WorkshopProject } from "./project";
 import { planResin, RESIN_BY_ID, type ResinKernel, type ResinSettings } from "../print/resin";
+import { planPowder, POWDER_BY_ID, type PowderSettings } from "../print/powder";
 import { slice, sliceColours, toGcode, type Material, type PrinterProfile, type SliceKernel, type SliceMesh, type SliceSettings } from "./slicer";
 
 type Wasm = Kernel & SliceKernel & { Manifold: { new (mesh: unknown): SliceMesh & { delete(): void } }; Mesh: new (o: { numProp: number; vertProperties: Float32Array; triVerts: Uint32Array }) => unknown };
@@ -17,7 +18,8 @@ export type KernelRequest =
   | { id: number; op: "interference"; project: WorkshopProject; specs: SolidSpec[]; values?: Record<string, number> }
   | { id: number; op: "clearance"; project: WorkshopProject; specs: SolidSpec[]; a: string; b: string }
   | { id: number; op: "sweep"; project: WorkshopProject; specs: SolidSpec[]; joint: string }
-  | { id: number; op: "resin"; part: PartDef; printerId: string; settings: ResinSettings };
+  | { id: number; op: "resin"; part: PartDef; printerId: string; settings: ResinSettings }
+  | { id: number; op: "powder"; part: PartDef; printerId: string; settings: PowderSettings };
 
 const post = (msg: unknown, transfer: Transferable[] = []) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
 
@@ -33,6 +35,13 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
     if (req.op === "interference") { post({ id: req.id, ok: true, result: interference(k as unknown as InterferenceKernel, req.project, req.specs, { values: req.values }) }); return; }
     if (req.op === "clearance") { post({ id: req.id, ok: true, result: clearance(k as unknown as InterferenceKernel, req.project, req.specs, req.a, req.b) }); return; }
     if (req.op === "sweep") { post({ id: req.id, ok: true, result: sweepJoint(k as unknown as InterferenceKernel, req.project, req.specs, req.joint, { steps: 36 }) }); return; }
+    if (req.op === "powder") {
+      const r = evaluatePart(k, req.part);
+      const solid = new k.Manifold(new k.Mesh({ numProp: 3, vertProperties: r.mesh.positions, triVerts: r.mesh.indices }));
+      try { post({ id: req.id, ok: true, result: { plan: planPowder(k as unknown as ResinKernel, solid as unknown as Parameters<typeof planPowder>[1], POWDER_BY_ID[req.printerId], req.settings), watertight: r.watertight } }); }
+      finally { solid.delete(); }
+      return;
+    }
     if (req.op === "resin") {
       // Resin: plan the whole build (tilt, supports, raft, layers). Laser vectors stay here (the page
       // draws a layer's own on demand); their length and the times come back.

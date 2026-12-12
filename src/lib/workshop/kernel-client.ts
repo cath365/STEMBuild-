@@ -3,6 +3,7 @@
 // Talks to the geometry worker. One worker per page, created on first use.
 
 import type { EvalResult, PartDef } from "./cad";
+import type { PowderPlan, PowderSettings } from "../print/powder";
 import type { ResinPlan, ResinSettings } from "../print/resin";
 import type { GcodeResult, Material, PrinterProfile, SliceResult, SliceSettings } from "./slicer";
 
@@ -43,6 +44,8 @@ export const slicePart = (part: PartDef, printer: PrinterProfile, settings: Slic
 export type { Clash, SolidSpec } from "./interference";
 /** Plan a resin print of a part (tilt, supports, raft, layers, time) in the worker. */
 export const planResinPrint = (part: PartDef, printerId: string, settings: ResinSettings) => request<{ plan: ResinPlan; watertight: boolean }>({ op: "resin", part, printerId, settings });
+/** Plan a powder-bed print of a part (packing, supports for metal, layers, laser path, time) in the worker. */
+export const planPowderPrint = (part: PartDef, printerId: string, settings: PowderSettings) => request<{ plan: PowderPlan; watertight: boolean }>({ op: "powder", part, printerId, settings });
 import type { Clash, SolidSpec } from "./interference";
 import type { WorkshopProject } from "./project";
 /** Parts sharing volume in the assembly (real geometry for custom parts, outline boxes for stock parts). */

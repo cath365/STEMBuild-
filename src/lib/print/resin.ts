@@ -81,7 +81,7 @@ export const DEFAULT_RESIN: ResinSettings = { layerHeight: 0.05, tilt: 30, suppo
 
 // ---------- kernel subset (manifold-3d) ----------
 export type CS = { area(): number; isEmpty(): boolean; offset(d: number, join: string, miter?: number, seg?: number): CS; subtract(o: CS): CS; intersect(o: CS): CS; simplify(eps: number): CS; toPolygons(): Pt[][]; extrude(h: number): M; translate(v: number[]): CS; delete(): void };
-export type M = { subtract(o: M): M; decompose(): M[]; slice(z: number): CS; boundingBox(): { min: number[]; max: number[] }; rotate(v: number[]): M; translate(v: number[]): M; volume(): number; delete(): void };
+export type M = { subtract(o: M): M; decompose(): M[]; slice(z: number): CS; boundingBox(): { min: number[]; max: number[] }; rotate(v: number[]): M; scale(v: number[]): M; translate(v: number[]): M; volume(): number; delete(): void };
 export type ResinKernel = {
   Manifold: { cylinder(h: number, r1: number, r2?: number, seg?: number): M; union(ms: M[]): M };
   CrossSection: { new (p: Pt[][], fill?: string): CS; hull(cs: (CS | Pt[][])[]): CS; circle(r: number, seg?: number): CS };
@@ -169,55 +169,9 @@ export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: Res
   const supports: SupportPoint[] = [];
   let build = placed;
   if (s.supports) {
-    const zs: number[] = [];
-    for (let z = pb.min[2] + h / 2; z < pb.max[2]; z += h) zs.push(z);
-    const sections = zs.map((z) => placed.slice(z));
-    const polysOf = sections.map((c) => c.toPolygons());
-    const allowance = h * Math.tan((s.selfSupportDeg * Math.PI) / 180);
-    for (let i = 0; i < sections.length; i++) {
-      const fresh = i === 0 ? sections[0] : (() => { const below = sections[Math.max(0, i - lag)].offset(lag * allowance, "Round", 2, 16); const o = sections[i].subtract(below); below.delete(); return o; })();
-      if (fresh.area() > 0.01) {
-        // Overhangs: support contacts on a fixed XY grid. A grid point gets one at the layer that first
-        // covers it, if that spot is part of an overhang (within reach of the region beyond the
-        // self-supporting allowance). On a slope the overhang band is thinner than a layer's step, so
-        // testing only points inside it would miss most of them; a flat ceiling gets a full grid.
-        const near = i === 0 ? fresh : fresh.offset(lag * allowance + 1e-3, "Round", 2, 16);
-        const polys = near.toPolygons(); if (i > 0) near.delete();
-        const xs = polys.flat().map((p) => p[0]), ys = polys.flat().map((p) => p[1]);
-        for (let gx = Math.ceil(Math.min(...xs) / s.spacing) * s.spacing; gx <= Math.max(...xs); gx += s.spacing)
-          for (let gy = Math.ceil(Math.min(...ys) / s.spacing) * s.spacing; gy <= Math.max(...ys); gy += s.spacing) {
-            if (inside(polys, gx, gy) && inside(polysOf[i], gx, gy) && (i === 0 || !inside(polysOf[i - 1], gx, gy))) {
-              const p = support(gx, gy, zs[i], i);
-              if (!blocksDrain(drains, gx, gy, p.base, p.z, s.shaftDiameter)) supports.push(p);   // the roof of a small hole holds itself
-            }
-          }
-      }
-      if (i > 0) fresh.delete();
-      // Islands (a piece of this layer with nothing under it) and the lowest layer: at least one support
-      // each, even when smaller than the grid, else the island is cured onto the vat's film and lost.
-      for (const outline of polysOf[i].filter((p) => signedArea(p) > 0)) {
-        if (i > 0 && !isIsland(outline, polysOf[i - 1])) continue;
-        if (supports.some((q) => Math.abs(q.z - zs[i]) < 0.5 && inside([outline], q.x, q.y))) continue;
-        const [mx, my] = interiorPoint(outline);
-        supports.push(support(mx, my, zs[i], i));
-      }
-    }
-    function support(x: number, y: number, z: number, i: number): SupportPoint {
-      // Stands on the part where the part is below this point, else on the raft.
-      // (On the part it starts half a layer inside it, so the two fuse.)
-      for (let j = i - 1; j >= 0; j--) if (inside(polysOf[j], x, y)) return { x, y, z, base: zs[j], onPart: true };
-      return { x, y, z, base: s.raftThickness, onPart: false };
-    }
-    for (const c of sections) c.delete();
-
-    const tip = Math.min(1.5, s.liftHeight / 2);
-    const solids: M[] = [placed];
-    for (const p of supports) {
-      const shaftTop = p.z - tip;
-      if (shaftTop > p.base + 0.05) solids.push(k.Manifold.cylinder(shaftTop - p.base, s.shaftDiameter / 2, s.shaftDiameter / 2, 12).translate([p.x, p.y, p.base]));
-      const tipStart = Math.max(p.base, shaftTop);
-      solids.push(k.Manifold.cylinder(p.z + h - tipStart, s.shaftDiameter / 2, s.tipDiameter / 2, 12).translate([p.x, p.y, tipStart]));
-    }
+    supports.push(...findSupports(placed, { h, lag, selfSupportDeg: s.selfSupportDeg, spacing: s.spacing, base: s.raftThickness,
+      keep: (p) => !blocksDrain(drains, p.x, p.y, p.base, p.z, s.shaftDiameter) }));   // the roof of a small hole holds itself
+    const solids: M[] = [placed, ...supportSolids(k, supports, h, Math.min(1.5, s.liftHeight / 2), s.shaftDiameter, s.tipDiameter)];
     // Raft: the outline around every support that stands on it, 2 mm wider.
     const feet = supports.filter((p) => !p.onPart).map((p) => k.CrossSection.circle(s.shaftDiameter / 2, 12).translate([p.x, p.y]));
     if (feet.length) {
@@ -278,6 +232,68 @@ export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: Res
   if (cup) issues.push({ severity: "warning", message: `Suction cup from ${cup.fromZ.toFixed(1)} to ${cup.toZ.toFixed(1)} mm: a ${cup.area.toFixed(0)} mm² hollow opens only towards the film, so each peel can pull on it with up to ${cup.force.toFixed(0)} N. ${cavities && !s.drains ? "Add drain holes" : "Add a vent hole near the plate end"}, or turn the part over.` });
   const seconds = layers.reduce((t, l) => t + l.seconds, 0);
   return { printer, settings: s, layers, supports, issues, height: top, partMl, supportMl: Math.max(0, totalMl - partMl), seconds, footprint, solidMl, cavities, drains, insideSupports, trappedMl, suction: cup };
+}
+
+/**
+ * Where a placed part needs holding up, from its own layers: every overhang beyond the self-supporting
+ * angle, every piece that starts with nothing under it, and its lowest layer (unless it lies on the plate).
+ * Shared by resin and metal printing. `lag`: compare with this many layers below.
+ */
+export function findSupports(part: M, o: { h: number; lag: number; selfSupportDeg: number; spacing: number; base: number; onPlate?: boolean; keep?: (p: SupportPoint) => boolean }): SupportPoint[] {
+  const supports: SupportPoint[] = [], { h, lag } = o, { min, max } = part.boundingBox();
+  const zs: number[] = [];
+  for (let z = min[2] + h / 2; z < max[2]; z += h) zs.push(z);
+  const sections = zs.map((z) => part.slice(z));
+  const polysOf = sections.map((c) => c.toPolygons());
+  const reach = lag * h * Math.tan((o.selfSupportDeg * Math.PI) / 180);
+  // Stands on the part where the part is below this point, else on the raft or plate.
+  // (On the part it starts half a layer inside it, so the two fuse.)
+  const support = (x: number, y: number, i: number): SupportPoint => {
+    for (let j = i - 1; j >= 0; j--) if (inside(polysOf[j], x, y)) return { x, y, z: zs[i], base: zs[j], onPart: true };
+    return { x, y, z: zs[i], base: o.base, onPart: false };
+  };
+  for (let i = o.onPlate ? 1 : 0; i < sections.length; i++) {
+    const fresh = i === 0 ? sections[0] : (() => { const below = sections[Math.max(0, i - lag)].offset(reach, "Round", 2, 16); const c = sections[i].subtract(below); below.delete(); return c; })();
+    if (fresh.area() > 0.01) {
+      // Overhangs: support contacts on a fixed XY grid. A grid point gets one at the layer that first
+      // covers it, if that spot is part of an overhang (within reach of the region beyond the
+      // self-supporting allowance). On a slope the overhang band is thinner than a layer's step, so
+      // testing only points inside it would miss most of them; a flat ceiling gets a full grid.
+      const near = i === 0 ? fresh : fresh.offset(reach + 1e-3, "Round", 2, 16);
+      const polys = near.toPolygons(); if (i > 0) near.delete();
+      const xs = polys.flat().map((p) => p[0]), ys = polys.flat().map((p) => p[1]);
+      for (let gx = Math.ceil(Math.min(...xs) / o.spacing) * o.spacing; gx <= Math.max(...xs); gx += o.spacing)
+        for (let gy = Math.ceil(Math.min(...ys) / o.spacing) * o.spacing; gy <= Math.max(...ys); gy += o.spacing) {
+          if (inside(polys, gx, gy) && inside(polysOf[i], gx, gy) && (i === 0 || !inside(polysOf[i - 1], gx, gy))) {
+            const p = support(gx, gy, i);
+            if (!o.keep || o.keep(p)) supports.push(p);
+          }
+        }
+    }
+    if (i > 0) fresh.delete();
+    // Islands (a piece of this layer with nothing under it) and the lowest layer: at least one support
+    // each, even when smaller than the grid, else the island has nothing to hold on to.
+    for (const outline of polysOf[i].filter((p) => signedArea(p) > 0)) {
+      if (i > 0 && !isIsland(outline, polysOf[i - 1])) continue;
+      if (supports.some((q) => Math.abs(q.z - zs[i]) < 0.5 && inside([outline], q.x, q.y))) continue;
+      const [mx, my] = interiorPoint(outline);
+      supports.push(support(mx, my, i));
+    }
+  }
+  for (const c of sections) c.delete();
+  return supports;
+}
+
+/** The support columns: a straight shaft and a cone to the contact, reaching one layer into the part. */
+export function supportSolids(k: ResinKernel, supports: SupportPoint[], h: number, tip: number, shaftDiameter: number, tipDiameter: number): M[] {
+  const solids: M[] = [];
+  for (const p of supports) {
+    const shaftTop = p.z - tip;
+    if (shaftTop > p.base + 0.05) solids.push(k.Manifold.cylinder(shaftTop - p.base, shaftDiameter / 2, shaftDiameter / 2, 12).translate([p.x, p.y, p.base]));
+    const tipStart = Math.max(p.base, shaftTop);
+    solids.push(k.Manifold.cylinder(p.z + h - tipStart, shaftDiameter / 2, tipDiameter / 2, 12).translate([p.x, p.y, tipStart]));
+  }
+  return solids;
 }
 
 /** Nothing of `below` touches this outline: no vertex of either lies inside the other. */

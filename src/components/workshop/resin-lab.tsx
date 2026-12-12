@@ -12,60 +12,13 @@ import { forPrinting } from "@/lib/workshop/sketch";
 import { hatch, type Pt } from "@/lib/workshop/slicer";
 import { DEFAULT_RESIN, finishSteps, layerMask, RESIN_BY_ID, RESIN_PRINTERS, type ResinPlan, type ResinSettings } from "@/lib/print/resin";
 import { PHASE_TEXT, ResinMachine } from "@/lib/print/resin-machine";
+import { LayerRig } from "./layer-rig";
+import { fmtSeconds, keyOf, Num, outlineSpans, PLAYBACK } from "./layer-ui";
 
-const fmt = (s: number) => (s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 const TECH: Record<string, string> = { msla: "MSLA: an LCD screen masks UV light, the whole layer at once", dlp: "DLP: a projector shows the whole layer at once", sla: "Laser SLA: a laser spot traces each layer" };
-const SPEEDS = [1, 10, 60, 600];
 
 /** The resin printer and its plan, shared by the panel (right) and the stage (centre). */
-export class ResinRig {
-  printerId = "formlabs-form-4";
-  plan: ResinPlan | null = null;
-  partName = "";
-  /** Which part (and revision) the plan was made from, so a changed part is noticed. */
-  partKey = "";
-  machine: ResinMachine | null = null;
-  view = 0;
-  speed = 60;
-  private listeners = new Set<() => void>();
-  private version = 0;
-  private raf = 0;
-  private last = 0;
-  subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
-  getSnapshot = () => this.version;
-  emit() { this.version++; for (const f of this.listeners) f(); }
-  setPrinter(id: string) { if (this.printing) return; this.stop(); this.printerId = id; this.plan = null; this.machine = null; this.emit(); }
-  setPlan(plan: ResinPlan, name: string, key: string) { this.stop(); this.plan = plan; this.partName = name; this.partKey = key; this.machine = new ResinMachine(plan); this.view = 0; this.emit(); }
-  setView(i: number) { this.view = i; this.emit(); }
-  setSpeed(s: number) { this.speed = s; this.emit(); }
-  get printing() { const s = this.machine?.state; return s === "printing" || s === "paused"; }
-  start() { if (this.machine?.start()) { this.run(); } this.emit(); }
-  pause() { this.machine?.pause(); this.stop(); this.emit(); }
-  resume() { this.machine?.resume(); this.run(); this.emit(); }
-  cancel() { if (this.machine) this.view = this.machine.layer; this.machine?.cancel(); this.stop(); this.emit(); }
-  private run() {
-    this.stop(); this.last = performance.now();
-    const step = (t: number) => {
-      const m = this.machine; if (!m) return;
-      m.tick(Math.min(0.25, (t - this.last) / 1000) * this.speed); this.last = t;
-      if (m.state === "done") this.view = m.layer;   // the slider takes over from the finished print
-      this.emit();
-      if (m.state === "printing") this.raf = requestAnimationFrame(step);
-    };
-    this.raf = requestAnimationFrame(step);
-  }
-  private stop() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
-  dispose() { this.stop(); this.listeners.clear(); }
-}
-
-/** The layer to show: the one being printed while printing, else the one chosen with the slider. */
-const shownLayer = (rig: ResinRig) => (rig.machine && rig.printing ? rig.machine.layer : rig.view);
-
-function Num({ label, value, min, max, step, onChange, testid }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void; testid?: string }) {
-  return <label className="pcb-field"><span>{label}</span><input type="number" min={min} max={max} step={step} value={value} data-testid={testid} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= min && v <= max) onChange(v); }} /></label>;
-}
-
-const keyOf = (p: PartDef) => `${p.id}@${p.revision}`;
+export class ResinRig extends LayerRig<ResinPlan, ResinMachine> { constructor() { super("formlabs-form-4", (p) => new ResinMachine(p)); } }
 
 export function ResinPanel({ rig, parts, onLog }: { rig: ResinRig; parts: PartDef[]; onLog: (kind: "info" | "warn" | "error", text: string) => void }) {
   useSyncExternalStore(rig.subscribe, rig.getSnapshot, rig.getSnapshot);
@@ -78,7 +31,7 @@ export function ResinPanel({ rig, parts, onLog }: { rig: ResinRig; parts: PartDe
   const plan = rig.plan, m = rig.machine;
   // The result belongs to the part and settings it was sliced from; after a change it must be sliced again.
   const stale = !!plan && (!part || rig.partKey !== keyOf(part) || (Object.keys(s) as (keyof ResinSettings)[]).some((k) => plan.settings[k] !== s[k]));
-  const shown = plan ? Math.min(shownLayer(rig), plan.layers.length - 1) : 0;
+  const shown = plan ? Math.min(rig.shown, plan.layers.length - 1) : 0;
   const layer = plan?.layers[shown];
   // What the machine shows for this layer: lit pixels (MSLA / DLP), or the laser's path (SLA).
   const mask = useMemo(() => (layer && printer.tech !== "sla" ? layerMask(layer.polys, printer) : null), [layer, printer]);
@@ -92,7 +45,7 @@ export function ResinPanel({ rig, parts, onLog }: { rig: ResinRig; parts: PartDe
       const { plan: p, watertight } = await planResinPrint(forPrinting(part, 0), rig.printerId, s);
       rig.setPlan(p, part.name, keyOf(part));
       if (!watertight) onLog("warn", `${part.name} is not a closed solid: the layers may be wrong where the surface is open.`);
-      onLog("info", `Resin: ${part.name} sliced for ${printer.name}: ${p.layers.length} layers, ${fmt(p.seconds)} (estimate).`);
+      onLog("info", `Resin: ${part.name} sliced for ${printer.name}: ${p.layers.length} layers, ${fmtSeconds(p.seconds)} (estimate).`);
       for (const i of p.issues) onLog(i.severity === "info" ? "info" : i.severity === "warning" ? "warn" : "error", `Resin: ${i.message}`);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
@@ -104,7 +57,7 @@ export function ResinPanel({ rig, parts, onLog }: { rig: ResinRig; parts: PartDe
     <div className="ws-printer-status" role="status" aria-live="polite" data-testid="resin-status" data-state={state} data-layer={m && state !== "idle" ? m.layer : -1}
       data-phase={m && state !== "idle" ? m.phase : ""} data-plate-z={m ? m.plateZ().toFixed(3) : ""} data-elapsed={m ? m.elapsed.toFixed(2) : "0"}>
       <b>{state === "printing" ? "Printing" : state === "paused" ? "Paused" : state === "done" ? "Finished" : state === "cancelled" ? "Cancelled" : plan ? "Ready" : "Not sliced"}</b>
-      {m && plan && state !== "idle" ? <span data-testid="resin-progress">Layer {m.layer + 1} of {plan.layers.length} · {PHASE_TEXT[m.phase]} · plate {m.plateZ().toFixed(2)} mm above the film · {fmt(m.elapsed)} of {fmt(plan.seconds)}</span> : null}
+      {m && plan && state !== "idle" ? <span data-testid="resin-progress">Layer {m.layer + 1} of {plan.layers.length} · {PHASE_TEXT[m.phase]} · plate {m.plateZ().toFixed(2)} mm above the film · {fmtSeconds(m.elapsed)} of {fmtSeconds(plan.seconds)}</span> : null}
     </div>
 
     <label className="pcb-field"><span>Resin printer</span>
@@ -148,7 +101,7 @@ export function ResinPanel({ rig, parts, onLog }: { rig: ResinRig; parts: PartDe
 
     {plan ? <div data-testid="resin-result" data-layers={plan.layers.length} data-seconds={plan.seconds.toFixed(2)} data-supports={plan.supports.length} data-part-ml={plan.partMl.toFixed(4)} data-trapped-ml={plan.trappedMl.toFixed(4)} data-drains={plan.drains.length}>
       {stale && !rig.printing ? <p className="pcb-warn" data-testid="resin-stale">The part or settings changed since this was sliced. Slice again before printing.</p> : null}
-      <p><b>{plan.layers.length}</b> layers of {Math.round(plan.settings.layerHeight * 1000)} µm · {plan.height.toFixed(2)} mm tall · <b>{fmt(plan.seconds)}</b> (estimate) · {plan.partMl.toFixed(2)} ml part + {plan.supportMl.toFixed(2)} ml supports and raft{plan.supports.length ? ` · ${plan.supports.length} supports` : ""}</p>
+      <p><b>{plan.layers.length}</b> layers of {Math.round(plan.settings.layerHeight * 1000)} µm · {plan.height.toFixed(2)} mm tall · <b>{fmtSeconds(plan.seconds)}</b> (estimate) · {plan.partMl.toFixed(2)} ml part + {plan.supportMl.toFixed(2)} ml supports and raft{plan.supports.length ? ` · ${plan.supports.length} supports` : ""}</p>
       {plan.cavities ? <p data-testid="resin-hollow-result">Hollowed: {plan.partMl.toFixed(2)} ml instead of {plan.solidMl.toFixed(2)} ml ({Math.round((1 - plan.partMl / plan.solidMl) * 100)} % less resin in the part){plan.drains.length ? `, with ${plan.drains.map((d) => `a ${2 * d.r} mm ${d.kind} at ${d.z.toFixed(1)} mm from the plate`).join(" and ")}` : ", no drain holes"}.</p> : null}
       {plan.issues.length ? <ul className="ws-issues" data-testid="resin-issues">{plan.issues.map((i, k) => <li key={k} className={i.severity === "error" ? "pcb-bad" : i.severity === "warning" ? "pcb-warn" : "pcb-muted"} data-severity={i.severity}>{i.message}</li>)}</ul> : <p className="pcb-ok">✓ No problems found.</p>}
       <p className="pcb-muted">Time = for every layer: exposure{printer.tech === "sla" ? " (the laser's path length ÷ its scan speed)" : ` (${printer.timing.bottomExposure} s for the first ${printer.timing.bottomLayers}, then ${printer.timing.exposure} s; the whole layer at once, so it does not depend on how much is on the plate)`} + lift {printer.timing.liftMm} mm + lower + rest {printer.timing.restS} s. Resin printers take their own file (.ctb, .form, …) made by the maker&apos;s slicer; this lab shows what that file asks the machine to do.</p>
@@ -166,7 +119,7 @@ export function ResinPanel({ rig, parts, onLog }: { rig: ResinRig; parts: PartDe
           : state === "paused" ? <button type="button" onClick={() => rig.resume()} data-testid="resin-resume">Resume</button>
           : <button type="button" onClick={() => rig.start()} disabled={stale || plan.issues.some((i) => i.severity === "error") || !plan.layers.length} data-testid="resin-start">▶ Start print</button>}
         {rig.printing ? <button type="button" onClick={() => rig.cancel()} data-testid="resin-cancel">Cancel</button> : null}
-        <label className="pcb-field"><span>Playback</span><select value={rig.speed} onChange={(e) => rig.setSpeed(Number(e.target.value))} data-testid="resin-speed">{SPEEDS.map((v) => <option key={v} value={v}>{v === 1 ? "Real time" : `${v}× faster`}</option>)}</select></label>
+        <label className="pcb-field"><span>Playback</span><select value={rig.speed} onChange={(e) => rig.setSpeed(Number(e.target.value))} data-testid="resin-speed">{PLAYBACK.map((v) => <option key={v} value={v}>{v === 1 ? "Real time" : `${v}× faster`}</option>)}</select></label>
       </div>
       {plan.issues.some((i) => i.severity === "error") ? <p className="pcb-bad">Fix the errors above before printing.</p> : null}
 
@@ -178,10 +131,6 @@ export function ResinPanel({ rig, parts, onLog }: { rig: ResinRig; parts: PartDe
   </div>;
 }
 
-/** Outer outlines' x-extents per layer, for the side view of the hanging build. */
-function spans(plan: ResinPlan) {
-  return plan.layers.map((l) => l.polys.map((p) => { let a = 0, lo = Infinity, hi = -Infinity; for (let i = 0; i < p.length; i++) { const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length]; a += x1 * y2 - x2 * y1; lo = Math.min(lo, x1); hi = Math.max(hi, x1); } return a > 0 ? [lo, hi] as [number, number] : null; }).filter((v): v is [number, number] => !!v));
-}
 const lineLen = (l: Pt[]) => l.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0), 0);
 
 /** The stage: the layer as the screen or laser cures it (left) and the machine from the side (right). */
@@ -190,9 +139,9 @@ export function ResinStage({ rig }: { rig: ResinRig }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState<[number, number]>([800, 500]);
   const plan = rig.plan;
-  const sideSpans = useMemo(() => (plan ? spans(plan) : []), [plan]);
+  const sideSpans = useMemo(() => (plan ? plan.layers.map((l) => outlineSpans(l.polys)) : []), [plan]);
   // SLA: the laser's own path for the shown layer (outlines, then hatch turned 90° each layer).
-  const shown = plan ? Math.min(shownLayer(rig), plan.layers.length - 1) : 0;
+  const shown = plan ? Math.min(rig.shown, plan.layers.length - 1) : 0;
   const vectors = useMemo(() => {
     if (!plan || plan.printer.tech !== "sla" || !plan.layers[shown]) return null;
     const polys = plan.layers[shown].polys;
