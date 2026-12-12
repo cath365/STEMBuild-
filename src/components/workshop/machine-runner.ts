@@ -9,11 +9,12 @@
 import { compileUnoFirmware, startUnoStudio, type StudioSnapshot, type UnoStudioSimulation } from "@/lib/avr-browser-engine";
 import { buildNets, IDLE_BOARD, simulate, type PartView, type SimResult, type StudioDoc } from "@/lib/studio/circuit";
 import { parseCompilerErrors, type Diagnostic } from "@/lib/studio/compile-errors";
+import { rpm, stepMotors, TT_MOTOR, type DriveResult, type MotorDrive } from "@/lib/robotics/drivetrain";
 import { MachineAudio } from "@/lib/workshop/audio";
 import type { MeshData } from "@/lib/workshop/cad";
 import { posedBodies } from "@/lib/workshop/kinematics";
 import type { WorkshopProject } from "@/lib/workshop/project";
-import { driveJoints, sceneOf, sonarReadings } from "@/lib/workshop/run";
+import { driveJoints, heldMotors, sceneOf, sonarReadings, turnJoints } from "@/lib/workshop/run";
 
 export type RunState = "idle" | "compiling" | "running" | "paused" | "error";
 export type RunnerSnapshot = {
@@ -30,6 +31,9 @@ export type RunnerSnapshot = {
   warnings: SimResult["warnings"];
   seconds: number;
   sounds: string[];
+  /** DC motors: speed at the shaft, current and torque now; and what each battery is giving. */
+  motors: DriveResult["motors"];
+  batteries: DriveResult["batteries"];
   /** Servos that have received a valid control pulse since the run started. */
   commanded: string[];
   /** Every sound source heard since the run started (sounds follow motion, so this records motion). */
@@ -40,7 +44,7 @@ type Meshes = Record<string, { result?: { mesh: MeshData } } | undefined>;
 export class MachineRunner {
   readonly audio = new MachineAudio();
   private sim: UnoStudioSimulation | null = null;
-  private snap: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [] };
+  private snap: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [], motors: {}, batteries: {} };
   private listeners = new Set<() => void>();
   private lastCycles = 0;
   private lastEmit = 0;
@@ -79,7 +83,7 @@ export class MachineRunner {
     const project = this.getProject();
     if (!project) return;
     this.stop(false);
-    this.set({ state: "compiling", message: "Compiling your sketch for the ATmega328P…", diagnostics: [], serial: "", seconds: 0, heard: [], commanded: [], joints: Object.fromEntries(project.joints.map((j) => [j.id, j.value])) });
+    this.set({ state: "compiling", message: "Compiling your sketch for the ATmega328P…", diagnostics: [], serial: "", seconds: 0, heard: [], commanded: [], motors: {}, batteries: {}, joints: Object.fromEntries(project.joints.map((j) => [j.id, j.value])) });
     try {
       const fw = await compileUnoFirmware(project.circuit.code);
       if (!fw.fitsTarget) { this.set({ state: "error", message: `The program is ${fw.flashBytes} bytes: too big for the Uno’s 32 KB flash.` }); return; }
@@ -138,8 +142,12 @@ export class MachineRunner {
     this.burnt = new Set(r.burnt);
     const commandedViews = Object.fromEntries(Object.entries(r.views).filter(([id]) => this.commanded.has(id) || doc.parts.find((p) => p.id === id)?.type !== "servo"));
     const drive = driveJoints(project, commandedViews, this.snap.joints, dt);
+    // DC motors: battery, driver and code decide how hard each one is driven; the motor model does the rest.
+    const drives: Record<string, MotorDrive> = Object.fromEntries(doc.parts.flatMap((p) => (p.type === "dc-motor" ? [[p.id, r.views[p.id]?.drive ?? { duty: 0, brake: 0, volts: 0, battery: null, via: "switch" as const }]] : [])));
+    const power = stepMotors(drives, this.snap.motors, dt, {}, heldMotors(project, drives, drive.values));
+    for (const [id, m] of Object.entries(power.motors)) this.audio.set(`motor-${id}`, "dc-motor", Math.min(1, rpm(Math.abs(m.w)) / rpm((6 - TT_MOTOR.freeAmps * TT_MOTOR.ohms) / TT_MOTOR.ke)));
     // Servo whine only while a driven joint is actually turning.
     for (const j of project.joints) if (j.drive) this.audio.set(`servo-${j.id}`, "servo", drive.moving[j.id] ? Math.min(1, drive.moving[j.id] / 600) : 0);
-    this.set({ joints: drive.values, sonar, views: r.views, warnings: r.warnings, levels: this.sim.levels(), seconds: s.cycles / 16_000_000, sounds: this.audio.active(), commanded: [...this.commanded], heard: [...new Set([...this.snap.heard, ...this.audio.active()])] }, false);
+    this.set({ joints: turnJoints(project, power.motors, drive.values, dt), motors: power.motors, batteries: power.batteries, sonar, views: r.views, warnings: r.warnings, levels: this.sim.levels(), seconds: s.cycles / 16_000_000, sounds: this.audio.active(), commanded: [...this.commanded], heard: [...new Set([...this.snap.heard, ...this.audio.active()])] }, false);
   };
 }

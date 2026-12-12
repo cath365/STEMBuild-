@@ -110,13 +110,13 @@ export const STOCK: StockBody[] = [
     accuracy: "nominal", source: "TowerPro SG90 drawing (typical): body 22.2 × 11.8 mm, tab span 32.2 mm, tab holes 27.5 mm apart. Clones vary by ±0.5 mm.",
   },
   {
-    id: "tt-motor", name: "TT geared DC motor (yellow)", category: "Motors", size: [70, 22.5, 18.8], colour: "#e3b505", studio: "motor-driver",
+    id: "tt-motor", name: "TT geared DC motor (yellow)", category: "Motors", size: [70, 22.5, 18.8], colour: "#e3b505", studio: "dc-motor",
     holes: [{ name: "Upper fixing hole", at: [24, 11.25, 15.5], d: 3.0, axis: "y" }, { name: "Lower fixing hole", at: [24, 11.25, 3.3], d: 3.0, axis: "y" }],
     shaft: { at: [11.25, 11.25, 9.4], axis: "y", d: 5.4 },
     accuracy: "nominal", source: "Typical 1:48 TT gear motor; shaft is double-D, 5.4 mm across. Hole spacing varies: measure yours.",
   },
   {
-    id: "l298n", name: "L298N motor driver module", category: "Drivers", size: [43, 43, 27], colour: "#c62828",
+    id: "l298n", name: "L298N motor driver module", category: "Drivers", size: [43, 43, 27], colour: "#c62828", studio: "l298n",
     holes: [{ name: "Corner hole 1", at: [3, 3, 0], d: 3.0 }, { name: "Corner hole 2", at: [40, 3, 0], d: 3.0 }, { name: "Corner hole 3", at: [40, 40, 0], d: 3.0 }, { name: "Corner hole 4", at: [3, 40, 0], d: 3.0 }],
     accuracy: "nominal", source: "Typical red L298N module, 43 × 43 mm with heatsink; holes about 37 mm apart. Measure yours.",
   },

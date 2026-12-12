@@ -153,6 +153,7 @@ function starterCode(doc: StudioDoc) {
       case "buzzer": { const c = add("_PIN", conn.plus, ""); if (c) loop.push(`  tone(${c}, 440, 100);`); break; }
       case "ultrasonic": { add("_TRIG", conn.trig, "OUTPUT"); add("_ECHO", conn.echo, "INPUT"); break; }
       case "servo": { add("_PIN", conn.signal, ""); break; }
+      case "l298n": { for (const pin of ["in1", "in2", "in3", "in4", "ena", "enb"] as const) add(`_${pin.toUpperCase()}`, conn[pin], "OUTPUT"); break; }
       case "motor-driver": { add("_IN1", conn.in1, "OUTPUT"); add("_IN2", conn.in2, "OUTPUT"); add("_EN", conn.en, "OUTPUT"); break; }
       case "tilt-switch": { const c = add("_PIN", conn.a || conn.b, "INPUT_PULLUP"); if (c) loop.push(`  bool upright = digitalRead(${c}) == LOW;`); break; }
       case "ir-obstacle": case "flame-sensor": case "hall-sensor": { const c = add("_PIN", conn.out ?? conn.do ?? conn.s, "INPUT"); if (c) loop.push(`  bool ${name.toLowerCase()}Active = digitalRead(${c}) == LOW;   // this module pulls LOW when triggered`); break; }

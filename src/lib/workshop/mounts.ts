@@ -14,7 +14,7 @@ export function mountsOf(b: Body, results: Record<string, { result?: EvalResult 
     const s = STOCK_BY_ID[b.stockId];
     return [
       ...s.holes.map((h, i) => ({ id: `hole-${i}`, name: h.name, kind: "screw" as const, at: h.at, axis: h.axis ?? "z", d: h.d })),
-      ...(s.shaft ? [{ id: "shaft", name: s.category === "Mechanical" ? "Screw axis" : "Shaft", kind: "shaft" as const, at: s.shaft.at, axis: s.shaft.axis, d: s.shaft.d }] : []),
+      ...(s.shaft ? [{ id: "shaft", name: b.stockId === "kit-wheel" ? "Wheel centre" : s.category === "Mechanical" ? "Screw axis" : "Shaft", kind: "shaft" as const, at: s.shaft.at, axis: s.shaft.axis, d: s.shaft.d }] : []),
     ];
   }
   return (results[b.partId]?.result?.mounts ?? []).map((m) => ({ id: m.id, name: m.name, kind: m.kind, at: m.at, axis: m.axis, d: m.d ?? 0 }));

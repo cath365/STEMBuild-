@@ -4,7 +4,7 @@
 // simulation and firmware all come from the existing engine. The 3D view only decides where a pin is.
 //
 // Pin positions: the Uno's headers follow the Arduino Uno R3 shield layout (0.1 in pitch; D7–D8 gap
-// 0.16 in); module pins (HC-SR04, SG90 lead, battery leads) are typical positions: nominal.
+// 0.16 in); module pins (HC-SR04, SG90 lead, battery leads, motor tabs, L298N terminals) are typical positions: nominal.
 
 import { checkConnections, type Issue } from "@/lib/studio/validate";
 import { buildNets, IDLE_BOARD, simulate, type PlacedPart, type StudioWire } from "@/lib/studio/circuit";
@@ -41,6 +41,16 @@ export const PINS_3D: Record<string, { pin: string; label: string; at: Vec }[]> 
   "hc-sr04": ["vcc", "trig", "echo", "gnd"].map((pin, i) => ({ pin, label: pin.toUpperCase(), at: [22.5 + (i - 1.5) * 2.54, -1, 0.8] as Vec })),
   // The 3-way lead's connector (brown GND, red V+, orange signal), shown at the body; the real lead is about 25 cm.
   sg90: [{ pin: "gnd", label: "GND (brown)", at: [-6, 3.56, 4] }, { pin: "vcc", label: "V+ (red)", at: [-6, 6.1, 4] }, { pin: "signal", label: "SIG (orange)", at: [-6, 8.64, 4] }],
+  // Two solder tabs on the motor's end cap (which one is + only decides which way it turns).
+  "tt-motor": [{ pin: "plus", label: "+", at: [70, 6.5, 9.4] }, { pin: "minus", label: "−", at: [70, 16, 9.4] }],
+  // Common red module: supply terminal and control header on the front edge, a motor on each side. Its 5V
+  // terminal (an output or an input, depending on a jumper) has no electrical model here, so it is not offered.
+  l298n: [
+    { pin: "vs", label: "12V (battery +)", at: [5, -1, 8] }, { pin: "gnd", label: "GND", at: [10, -1, 8] },
+    ...["ena", "in1", "in2", "in3", "in4", "enb"].map((pin, i) => ({ pin, label: pin.toUpperCase(), at: [22 + i * 2.54, -1, 10] as Vec })),
+    { pin: "out1", label: "OUT1", at: [-1, 24, 8] }, { pin: "out2", label: "OUT2", at: [-1, 19, 8] },
+    { pin: "out3", label: "OUT3", at: [44, 19, 8] }, { pin: "out4", label: "OUT4", at: [44, 24, 8] },
+  ],
   "battery-4aa": [{ pin: "plus", label: "+ (red)", at: [-2, 18, 7.5] }, { pin: "minus", label: "− (black)", at: [-2, 40, 7.5] }],
 };
 

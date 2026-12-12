@@ -54,6 +54,13 @@ const SHORTED_LEGS: Record<string, string> = {
   button: "both legs are already connected, so the button reads as always pressed. Put it across the centre gap.",
 };
 
+/** L298N pins that are fine with nothing on them: ENA/ENB (their jumpers are on), and a motor side that is not used at all. */
+function mayStayOpen(pin: string, connected: string[]) {
+  if (pin === "ena" || pin === "enb") return true;
+  const side = [["in1", "in2", "out1", "out2"], ["in3", "in4", "out3", "out4"]].find((s) => s.includes(pin));
+  return Boolean(side && !side.some((p) => connected.includes(p)));
+}
+
 export function checkConnections(doc: Doc): Issue[] {
   const issues: Issue[] = [];
   const { nets, isConnected } = connectedSet(doc);
@@ -75,6 +82,7 @@ export function checkConnections(doc: Doc): Issue[] {
     anyPartConnected = true;
     for (const { pin, endpoint } of pins) {
       if (isConnected(endpoint)) continue;
+      if (part.type === "l298n" && mayStayOpen(pin.id, connected.map((c) => c.pin.id))) continue;
       if (pin.role === "power" || pin.role === "ground") issues.push({ level: "warning", partId: part.id, endpoints: [endpoint], message: `${name(part.id)}: ${pin.label || pin.id} (${pin.role}) is not connected.` });
       else issues.push({ level: "info", partId: part.id, endpoints: [endpoint], message: `${name(part.id)}: pin ${pin.label || pin.id} is not connected.` });
     }

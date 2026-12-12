@@ -8,9 +8,13 @@
 // Servo: a joint driven by a servo follows the angle the simulated pulse width sets, at the SG90's
 // typical no-load speed (0.1 s per 60° at 4.8 V → 600 °/s), within the joint's limits. A servo
 // without power does not move.
+// DC motor: a joint driven by a motor turns at the speed the motor model gives (robotics/drivetrain.ts)
+// for the battery, driver and code in the circuit. Nothing is loading the wheel yet: it spins as if the
+// robot were held off the floor, unless the joint's own limits stop it (then the motor stalls).
 
 import type { MeshData } from "./cad";
 import { STOCK_BY_ID } from "./catalog";
+import type { MotorDrive, MotorState } from "@/lib/robotics/drivetrain";
 import type { Vec } from "./fit";
 import { apply, invert, rotateVec, type Pose } from "./kinematics";
 import type { Joint, WorkshopProject } from "./project";
@@ -123,4 +127,29 @@ export function driveJoints(p: WorkshopProject, views: Record<string, { angle?: 
     if (Math.abs(v - cur) > 1e-6) moving[j.id] = Math.abs(v - cur) / Math.max(dt, 1e-6);
   }
   return { values: next, moving };
+}
+
+/** A wheel: its joint turns all the way round, so its limits never stop it. */
+export const turnsFreely = (j: Pick<Joint, "min" | "max">) => j.max - j.min >= 360;
+const motorJoints = (p: WorkshopProject) => p.joints.filter((j) => j.type === "revolute" && j.drive?.kind === "motor-speed");
+
+/** Motors whose joint is against one of its stops and is being pushed further into it. */
+export function heldMotors(p: WorkshopProject, drives: Record<string, MotorDrive>, values: Record<string, number>): Set<string> {
+  const held = new Set<string>();
+  for (const j of motorJoints(p)) {
+    const push = Math.sign(drives[j.drive!.studioPartId]?.duty ?? 0) * (j.drive!.sign ?? 1), v = values[j.id] ?? j.value;
+    if (!turnsFreely(j) && ((push > 0 && v >= j.max) || (push < 0 && v <= j.min))) held.add(j.drive!.studioPartId);
+  }
+  return held;
+}
+/** Turn every motor-driven joint at its motor's speed for `dt` seconds. */
+export function turnJoints(p: WorkshopProject, motors: Record<string, MotorState>, values: Record<string, number>, dt: number): Record<string, number> {
+  const next = { ...values };
+  for (const j of motorJoints(p)) {
+    const m = motors[j.drive!.studioPartId];
+    if (!m) continue;
+    const v = (next[j.id] ?? j.value) + ((j.drive!.sign ?? 1) * m.w * Math.max(0, dt) * 180) / Math.PI;
+    next[j.id] = turnsFreely(j) ? ((((v + 180) % 360) + 360) % 360) - 180 : Math.max(j.min, Math.min(j.max, v));
+  }
+  return next;
 }

@@ -382,6 +382,16 @@ export function PartArt({ part, view, pressed }: { part: PlacedPart; view?: Part
         <Label x={66} y={70} fill="#45566b" size={8}>{speed > 0.02 ? `${Math.round(speed * 100)}%` : ""}</Label>
       </g>;
     }
+    case "l298n": {
+      return <g>
+        <Board w={w} h={h} colour="#b8282e" title="L298N" />
+        <rect x={64} y={24} width={82} height={44} rx={3} fill="#151515" />
+        {[70, 82, 94, 106, 118, 130].map((x) => <rect key={x} x={x} y={28} width={6} height={36} fill="#2c2f33" />)}
+        <circle cx={176} cy={46} r={5} fill={view?.powered ? "#ff5a4f" : "#5b1a1a"} />
+        {["OUT1", "OUT2", "OUT3", "OUT4"].map((t, i) => <Label key={t} x={36 + i * 46} y={14} size={7}>{t}</Label>)}
+        {["12V", "GND", "ENA", "IN1", "IN2", "IN3", "IN4", "ENB"].map((t, i) => <Label key={t} x={21 + i * 24} y={120} size={7}>{t}</Label>)}
+      </g>;
+    }
     case "mosfet": {
       const on = view?.brightness ?? 0;
       return <g>

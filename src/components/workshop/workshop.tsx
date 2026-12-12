@@ -610,7 +610,7 @@ function InterferenceCheck({ project, meshes, onSelect }: { project: WorkshopPro
 }
 
 const noSubscribe = () => () => undefined;
-const IDLE_RUN: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [] };
+const IDLE_RUN: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [], motors: {}, batteries: {} };
 const noSnapshot = () => IDLE_RUN;
 
 /** Drag-and-drop payload type for library items. */

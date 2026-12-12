@@ -11,6 +11,7 @@ import { STOCK_BY_ID } from "@/lib/workshop/catalog";
 import type { Transform, Vec } from "@/lib/workshop/fit";
 import { apply, rotateVec, snapTo, toTransform, type Pose } from "@/lib/workshop/kinematics";
 import { wid, type Body, type WorkshopProject } from "@/lib/workshop/project";
+import { L298, rpm } from "@/lib/robotics/drivetrain";
 import { SONAR } from "@/lib/workshop/run";
 import { electricalIssues, PINS_3D } from "@/lib/workshop/wiring";
 import type { MachineRunner } from "./machine-runner";
@@ -59,6 +60,7 @@ export function TestLab({ runner, project, poses, onProject, onGo, latest }: Pro
   const issues = useMemo(() => electricalIssues(project), [project]);
   const sensors = project.bodies.filter((b): b is Extract<Body, { kind: "stock" }> => b.kind === "stock" && b.stockId === "hc-sr04" && !!b.studioPartId);
   const servos = project.circuit.parts.filter((p) => p.type === "servo");
+  const motors = project.circuit.parts.filter((p) => p.type === "dc-motor");
   const driven = project.joints.filter((j) => j.drive);
   const unsupported = project.bodies.filter((b) => b.kind === "stock" && STOCK_BY_ID[b.stockId].studio && !PINS_3D[b.stockId]);
   const target = project.bodies.find((b) => b.kind === "stock" && b.stockId === "test-object") ?? null;
@@ -68,7 +70,7 @@ export function TestLab({ runner, project, poses, onProject, onGo, latest }: Pro
     [!issues.some((i) => i.level === "error"), issues.some((i) => i.level === "error") ? `Wiring: ${issues.filter((i) => i.level === "error").map((i) => i.message).join(" ")}` : "Wiring: no short circuits or conflicts.", "wire"],
     [issues.some((i) => i.level === "warning") ? "warn" : true, issues.filter((i) => i.level === "warning").map((i) => i.message).join(" ") || "Every wired module has power and ground.", "wire"],
     [/void\s+loop\s*\(/.test(project.circuit.code) ? true : false, /void\s+loop\s*\(/.test(project.circuit.code) ? "Firmware: a sketch with setup() and loop()." : "Firmware: write the sketch in Code mode (it needs setup() and loop()).", "code"],
-    [driven.length ? true : servos.length ? "warn" : true, driven.length ? `Mechanism: ${driven.map((j) => `${j.name} is driven by ${bodyOfPart(j.drive!.studioPartId)}`).join("; ")}.` : servos.length ? "Mechanism: no joint is driven by the servo yet (Assemble → select the moving part → Joint → Driven by). The servo will turn, but nothing will move." : "Mechanism: no actuators.", "assemble"],
+    [driven.length ? true : servos.length || motors.length ? "warn" : true, driven.length ? `Mechanism: ${driven.map((j) => `${j.name} is driven by ${bodyOfPart(j.drive!.studioPartId)}`).join("; ")}.` : servos.length || motors.length ? `Mechanism: no joint is driven by the ${servos.length ? "servo" : "motor"} yet (Assemble → select the moving part → Joint → Driven by). The ${servos.length ? "servo" : "motor"} will turn, but nothing will move.` : "Mechanism: no actuators.", "assemble"],
     [unsupported.length ? "warn" : true, unsupported.length ? `Not simulated: ${unsupported.map((b) => b.name).join(", ")} (no electrical model in the Workshop yet).` : "Every electronic part has a simulation model."],
   ];
   const sensorPose = sensors[0] ? poses.get(sensors[0].id) : undefined;
@@ -104,13 +106,15 @@ export function TestLab({ runner, project, poses, onProject, onGo, latest }: Pro
       <ul className="ws-monitor">
         {sensors.map((b) => { const r = s.sonar[b.studioPartId!]; return <li key={b.id} data-testid="sonar-reading" data-cm={r ? r.cm.toFixed(1) : ""}>{b.name}: {r ? `${r.cm.toFixed(1)} cm (${r.hit ? name(r.hit) : "nothing in range"})` : "–"}</li>; })}
         {servos.map((p) => { const v = s.views[p.id]; const cmd = s.commanded.includes(p.id); return <li key={p.id} data-testid="servo-reading" data-angle={cmd ? v?.angle ?? "" : ""} data-powered={v?.powered ? "yes" : "no"}>{bodyOfPart(p.id)}: {!v ? "–" : !v.powered ? "no power" : cmd ? `${v.angle}° commanded` : "powered, no control signal yet"}</li>; })}
-        {driven.map((j) => <li key={j.id} data-testid="joint-reading" data-value={(s.joints[j.id] ?? j.value).toFixed(1)}>{j.name}: {(s.joints[j.id] ?? j.value).toFixed(0)}° {s.sounds.includes(`servo-${j.id}`) ? "(moving)" : ""}</li>)}
+        {motors.map((p) => { const m = s.motors[p.id]; const over = m && Math.abs(m.amps) > L298.maxAmps; return <li key={p.id} data-testid="motor-reading" data-rpm={m ? rpm(m.w).toFixed(0) : ""} data-amps={m ? Math.abs(m.amps).toFixed(2) : ""} className={over ? "pcb-bad" : undefined}>{bodyOfPart(p.id)}: {!m ? "–" : `${rpm(m.w).toFixed(0)} rpm, ${Math.abs(m.amps).toFixed(2)} A${Math.abs(m.w) < 0.05 && Math.abs(m.amps) > 0.5 ? " (stalled)" : ""}`}</li>; })}
+        {Object.entries(s.batteries).map(([id, b]) => <li key={id} data-testid="battery-reading" data-volts={b.volts.toFixed(2)}>{bodyOfPart(id)}: {b.volts.toFixed(1)} V, giving {b.amps.toFixed(2)} A</li>)}
+        {driven.filter((j) => j.drive!.kind === "servo-angle").map((j) => <li key={j.id} data-testid="joint-reading" data-value={(s.joints[j.id] ?? j.value).toFixed(1)}>{j.name}: {(s.joints[j.id] ?? j.value).toFixed(0)}° {s.sounds.includes(`servo-${j.id}`) ? "(moving)" : ""}</li>)}
       </ul>
       {s.levels.length ? <p className="ws-pins-row" data-testid="pin-levels">{s.levels.map((h, i) => <span key={i} className={h ? "hi" : "lo"} title={`D${i} ${h ? "HIGH" : "LOW"}`}>D{i}</span>)}</p> : null}
       {s.warnings.length ? <ul>{s.warnings.map((w) => <li key={w.message} className="pcb-warn">{w.message}</li>)}</ul> : null}
       <h4>Serial monitor</h4>
       <pre className="ws-serial" data-testid="serial">{s.serial || "(nothing printed yet)"}</pre>
     </section>
-    <p className="pcb-muted">A simulation: the firmware runs on an emulated Uno; the HC-SR04 is modelled as a ±7.5° beam with a 2–400 cm range; servos turn at a typical no-load speed. It shows whether your wiring and code do what you intend, not that a physical build will work without testing.</p>
+    <p className="pcb-muted">A simulation: the firmware runs on an emulated Uno; the HC-SR04 is modelled as a ±7.5° beam with a 2–400 cm range; servos turn at a typical no-load speed; DC motors follow a model of the yellow TT gear motor, with the wheels off the ground (no robot weight, grip or collisions yet). It shows whether your wiring and code do what you intend, not that a physical build will work without testing.</p>
   </div>;
 }

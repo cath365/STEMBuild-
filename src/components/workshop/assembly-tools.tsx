@@ -121,15 +121,24 @@ export function AssemblyTools({ project, body, meshes, poses, onMove, onProject 
           <label className="pcb-field"><span>Max</span><input type="number" value={joint.max} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v > joint.min) setJoint({ max: v, value: Math.min(v, joint.value) }); }} data-testid="joint-max" /></label>
         </div>
         <fieldset className="ws-drive"><legend>Driven by</legend>
-          <label className="pcb-field"><span>Actuator</span><select value={joint.drive?.studioPartId ?? ""} data-testid="joint-drive" onChange={(e) => setJoint({ drive: e.target.value ? { studioPartId: e.target.value, kind: "servo-angle", servoAt0: joint.drive?.servoAt0 ?? 0, sign: joint.drive?.sign ?? 1 } : undefined })}>
+          <label className="pcb-field"><span>Actuator</span><select value={joint.drive?.studioPartId ?? ""} data-testid="joint-drive" onChange={(e) => {
+            const part = project.circuit.parts.find((p) => p.id === e.target.value), sign = joint.drive?.sign ?? 1;
+            // A motor turns its wheel round and round: the joint needs a full turn.
+            if (part?.type === "dc-motor") setJoint({ min: -180, max: 180, value: Math.max(-180, Math.min(180, joint.value)), drive: { studioPartId: part.id, kind: "motor-speed", sign } });
+            else setJoint({ drive: part ? { studioPartId: part.id, kind: "servo-angle", servoAt0: joint.drive?.servoAt0 ?? 0, sign } : undefined });
+          }}>
             <option value="">Nothing (moved by hand)</option>
-            {project.circuit.parts.filter((p) => p.type === "servo").map((p) => <option key={p.id} value={p.id}>{project.bodies.find((b) => b.kind === "stock" && b.studioPartId === p.id)?.name ?? "Servo"}</option>)}
+            {project.circuit.parts.filter((p) => p.type === "servo" || (p.type === "dc-motor" && joint.type === "revolute")).map((p) => <option key={p.id} value={p.id}>{project.bodies.find((b) => b.kind === "stock" && b.studioPartId === p.id)?.name ?? (p.type === "servo" ? "Servo" : "DC motor")}</option>)}
           </select></label>
-          {joint.drive ? <div className="ws-row">
+          {joint.drive?.kind === "motor-speed" ? <>
+            <label className="pcb-field"><span>Direction</span><select value={joint.drive.sign ?? 1} onChange={(e) => setJoint({ drive: { ...joint.drive!, sign: Number(e.target.value) === -1 ? -1 : 1 } })} data-testid="joint-motor-sign"><option value={1}>Current into + turns it forwards (+)</option><option value={-1}>Current into + turns it backwards (−)</option></select></label>
+            <p className="pcb-muted">When the code runs, the motor turns this joint at the speed its battery, driver and code give it. {joint.max - joint.min >= 360 ? "It turns round and round, like a wheel." : `It stops at ${joint.min}° and ${joint.max}°, and there the motor stalls.`}</p>
+          </> : null}
+          {joint.drive?.kind === "servo-angle" ? <div className="ws-row">
             <label className="pcb-field"><span>Servo angle at {joint.min}°</span><input type="number" min={0} max={180} value={joint.drive.servoAt0 ?? 0} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0 && v <= 180) setJoint({ drive: { ...joint.drive!, servoAt0: v } }); }} data-testid="joint-servo-zero" /></label>
             <label className="pcb-field"><span>As the angle grows</span><select value={joint.drive.sign ?? 1} onChange={(e) => setJoint({ drive: { ...joint.drive!, sign: Number(e.target.value) === -1 ? -1 : 1 } })} data-testid="joint-servo-sign"><option value={1}>the joint angle grows (+)</option><option value={-1}>the joint angle shrinks (−)</option></select></label>
           </div> : null}
-          {joint.drive ? <p className="pcb-muted">The joint follows the servo when the code runs: joint = {joint.drive.sign === -1 ? "−" : ""}(servo angle − {joint.drive.servoAt0 ?? 0}°), within {joint.min}° to {joint.max}°.</p> : null}
+          {joint.drive?.kind === "servo-angle" ? <p className="pcb-muted">The joint follows the servo when the code runs: joint = {joint.drive.sign === -1 ? "−" : ""}(servo angle − {joint.drive.servoAt0 ?? 0}°), within {joint.min}° to {joint.max}°.</p> : null}
         </fieldset>
         <button type="button" onClick={() => void checkMotion()} disabled={busy} data-testid="check-motion">Check the motion</button>
         {motion ? <p className={motion.startsWith("✓") ? "pcb-ok" : motion.startsWith("✗") ? "pcb-bad" : "pcb-muted"} data-testid="motion-report">{motion}</p> : null}

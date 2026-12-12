@@ -3,6 +3,7 @@
 import { KEYPAD_KEYS, LED_COLOURS, PART_BY_TYPE, isGround, ldrOhms, pinPosition, type LedColour, type PartType, type Rotation } from "@/lib/studio/parts";
 import type { DisplayPin } from "@/lib/studio/devices";
 import { breadboardGroups } from "@/lib/studio/breadboard";
+import { L298, type MotorDrive } from "@/lib/robotics/drivetrain";
 
 export type PlacedPart = { id: string; type: PartType; x: number; y: number; rot?: Rotation; props: Record<string, string | number | boolean> };
 export type WireRoute = "curve" | "straight" | "orthogonal";
@@ -202,6 +203,8 @@ export type PartView = {
   direction?: -1 | 0 | 1;
   burnt?: boolean;
   powered?: boolean;
+  /** DC motor: how the circuit drives it, for the motor model (robotics/drivetrain.ts). */
+  drive?: MotorDrive;
   /** 4-digit display: brightness of segments a–g, dp for each digit. */
   digits?: number[][];
   /** OLED: SVG path of the lit pixels. */
@@ -418,12 +421,12 @@ export function simulate(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, bo
     return src.rail === "GND" ? 0 : src.rail ? 1 : src.duty;
   };
   /** What powers a motor terminal, and which net its current must return to. */
-  const supplyOn = (net: string): { volts: number; duty: number; ground: string; pin?: string } | null => {
+  const supplyOn = (net: string): { volts: number; duty: number; ground: string; pin?: string; battery?: string } | null => {
     const info = nets.info.get(net);
     if (info?.v5) return { volts: 5, duty: 1, ground: gndNet };
     if (info?.v33) return { volts: 3.3, duty: 1, ground: gndNet };
     const battery = batteries.find((b) => nets.of(`${b.id}:plus`) === net);
-    if (battery) return { volts: Number(battery.props.volts ?? 6), duty: 1, ground: nets.of(`${battery.id}:minus`) };
+    if (battery) return { volts: Number(battery.props.volts ?? 6), duty: 1, ground: nets.of(`${battery.id}:minus`), battery: battery.id };
     const src = netSource(nets, net, board);
     return src?.pin ? { volts: 5, duty: src.duty, ground: gndNet, pin: src.pin } : null;
   };
@@ -440,8 +443,39 @@ export function simulate(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, bo
     if (src?.pin && ground === gndNet) return { on: 1 - src.duty, pin: src.pin };
     return { on: 0 };
   };
+  // ----- L298N: two H-bridges. Each output copies its input while its bridge is enabled. -----
+  const l298 = new Map(doc.parts.filter((d) => d.type === "l298n").map((d) => {
+    const net = (pin: string) => nets.of(`${d.id}:${pin}`);
+    const battery = batteries.find((b) => nets.of(`${b.id}:plus`) === net("vs") && nets.of(`${b.id}:minus`) === net("gnd"));
+    const volts = Number(battery?.props.volts ?? 6);
+    const shared = isRail(nets, net("gnd"), "gnd");
+    const level = (pin: string) => netSource(nets, net(pin), board)?.duty ?? null;
+    const warn = (message: string, kind: Warning["level"] = "warning") => { if (attached(doc, d.id)) warnings.push({ level: kind, partId: d.id, message }); };
+    if (!battery) warn("L298N has no motor power: battery + to its 12V terminal and battery − to its GND.");
+    else if (volts < L298.minSupply) warn(`L298N needs at least ${L298.minSupply} V on its 12V terminal (datasheet); this battery gives ${volts} V, so the motors will not run. Use 4 AA cells (6 V) or more.`);
+    if (!shared) warn("L298N and Arduino do not share a ground, so the driver cannot read IN1–IN4. Wire the L298N GND to an Arduino GND as well as to the battery −.");
+    const on = Boolean(battery) && volts >= L298.minSupply && shared;
+    const enabled = (pin: string) => (nets.info.get(net(pin)) ? level(pin) ?? 0 : 1);   // nothing wired: the jumper is on
+    const en = { a: enabled("ena"), b: enabled("enb") };
+    views[d.id] = { powered: on };
+    const out = (n: number) => ({ net: net(`out${n}`), driver: d.id, high: level(`in${n}`) ?? 0, en: n < 3 ? en.a : en.b });
+    return [d.id, { on, volts, battery: battery?.id ?? null, outs: [1, 2, 3, 4].map(out) }] as const;
+  }));
+  const bridgeOut = (net: string) => { for (const d of l298.values()) for (const o of d.outs) if (o.net === net) return o; return null; };
+
   const motorView = (id: string): PartView => {
     const plus = nets.of(`${id}:plus`), minus = nets.of(`${id}:minus`);
+    const a = bridgeOut(plus), b = bridgeOut(minus);
+    if (a && b && plus !== minus && a.driver === b.driver) {
+      const d = l298.get(a.driver)!;
+      const en = d.on ? Math.min(a.en, b.en) : 0, net = (a.high - b.high) * en;
+      const direction = net > 0.01 ? 1 : net < -0.01 ? -1 : 0;
+      return { speed: Math.abs(net) * Math.max(0, Math.min(1, (d.volts - L298.dropVolts) / 6)), direction, powered: d.on, drive: { duty: net, brake: Math.max(0, en - Math.abs(net)), volts: d.volts, battery: d.battery, via: "l298n" } };
+    }
+    if (a || b) {
+      warnings.push({ level: "warning", partId: id, message: "Only one of this motor’s two terminals is on the L298N. Wire both to the outputs of one side, OUT1 and OUT2 (or OUT3 and OUT4); wired any other way it is not simulated." });
+      return { speed: 0, direction: 0 };
+    }
     for (const [high, low, direction] of [[plus, minus, 1], [minus, plus, -1]] as const) {
       const supply = supplyOn(high);
       if (!supply) continue;
@@ -453,9 +487,9 @@ export function simulate(doc: Pick<StudioDoc, "parts" | "wires">, nets: Nets, bo
       }
       if (back.mosfet) warnings.push({ level: "info", partId: id, message: "In a real build, put a diode (1N4007) across the motor, stripe towards +, to absorb the voltage spike when the MOSFET switches off." });
       const speed = supply.duty * back.on * Math.min(1, supply.volts / 6);
-      return { speed, direction: speed > 0.01 ? direction : 0, powered: back.on > 0 };
+      return { speed, direction: speed > 0.01 ? direction : 0, powered: back.on > 0, drive: { duty: direction * supply.duty * back.on, brake: 0, volts: supply.volts, battery: supply.battery ?? null, via: "switch" } };
     }
-    if (attached(doc, id)) warnings.push({ level: "info", partId: id, message: "DC motor: connect + to a battery pack + and − to a MOSFET’s drain (D), with the MOSFET source (S) and battery − on GND." });
+    if (attached(doc, id)) warnings.push({ level: "info", partId: id, message: "DC motor: connect + to a battery pack + and − to a MOSFET’s drain (D), with the MOSFET source (S) and battery − on GND. Or wire it to OUT1 and OUT2 of an L298N driver." });
     return { speed: 0, direction: 0 };
   };
 
