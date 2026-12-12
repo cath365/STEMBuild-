@@ -2,18 +2,20 @@
 
 // Turning files and text into printable features, in the browser:
 // - 3D files (STL, 3MF, OBJ, GLB/glTF) become mesh features (see mesh-import.ts);
+// - STEP files are read by Open CASCADE in a worker, one mesh feature per body (see step-import.ts);
 // - text is drawn with the computer's own fonts and its outline traced (no font files needed);
 // - SVG drawings are read path by path (three.js SVGLoader);
 // - pictures are traced as a logo (dark = solid) or made into a lithophane (thickness = darkness).
 
 import { meshHash, type Feature } from "@/lib/workshop/cad";
-import { importMesh } from "@/lib/workshop/mesh-import";
+import { importMesh, IMPORT_LIMITS } from "@/lib/workshop/mesh-import";
 import { fitOutline, lithophane, outlineSize, traceBitmap, type Poly } from "@/lib/workshop/outline";
 import { MESH_LIMIT_TRIANGLES, wid } from "@/lib/workshop/project";
+import { stepFeatures, type StepDetail, type StepResult } from "@/lib/workshop/step-import";
 
 export const MESH_TYPES = /\.(stl|3mf|obj|glb|gltf)$/i;
 export const IMAGE_TYPES = /\.(png|jpe?g|webp|gif|bmp)$/i;
-export const ACCEPT = ".stl,.3mf,.obj,.glb,.gltf,.svg,.png,.jpg,.jpeg,.webp,.gif,.bmp";
+export const ACCEPT = ".step,.stp,.stl,.3mf,.obj,.glb,.gltf,.svg,.png,.jpg,.jpeg,.webp,.gif,.bmp";
 /** Fonts every computer has; the browser falls back sensibly if one is missing. */
 export const FONTS = ["Arial", "Verdana", "Georgia", "Times New Roman", "Courier New", "Trebuchet MS", "Impact", "Comic Sans MS"];
 
@@ -110,5 +112,21 @@ export async function meshFeature(file: File): Promise<{ feature: Feature; notes
   if (m.triangles > MESH_LIMIT_TRIANGLES) throw new Error(`${file.name} has ${m.triangles.toLocaleString()} triangles. Parts are stored in this browser, which holds meshes up to ${MESH_LIMIT_TRIANGLES.toLocaleString()} triangles: simplify (decimate) the mesh in your CAD or mesh program and import it again.`);
   const positions = Array.from(m.positions, (v) => Math.round(v * 1e4) / 1e4), indices = Array.from(m.indices);
   return { feature: { id: wid("f"), type: "mesh", name: file.name.slice(0, 80), hash: meshHash(positions, indices), positions, indices, at: [0, 0, 0], rot: [0, 0, 0], op: "add" }, notes: [`${m.triangles.toLocaleString()} triangles, units: ${m.units}.`, ...m.warnings] };
+}
+/** STEP → one mesh feature per body. The reader (8 MB) is loaded for this import and closed after it. */
+export async function stepFileFeatures(file: File): Promise<{ features: Feature[]; notes: string[] }> {
+  if (file.size > IMPORT_LIMITS.bytes) throw new Error(`${file.name} is ${(file.size / 2 ** 20).toFixed(0)} MB; the importer accepts up to ${IMPORT_LIMITS.bytes / 2 ** 20} MB.`);
+  let worker: Worker | null = null, id = 0;
+  const read = (bytes: Uint8Array, d: StepDetail) => new Promise<StepResult>((resolve, reject) => {
+    const w = worker ??= new Worker("/workshop/step-worker.js"), mine = ++id;
+    w.onmessage = (e: MessageEvent<{ id: number; result?: StepResult; error?: string }>) => {
+      if (e.data.id !== mine) return;
+      if (e.data.result) resolve(e.data.result); else reject(new Error(`The STEP reader stopped on ${file.name}: ${e.data.error}. Export the file again, or as STL.`));
+    };
+    w.onerror = (e) => { e.preventDefault(); reject(new Error("The STEP reader could not be loaded. Check your internet connection and try again.")); };
+    w.postMessage({ id: mine, bytes, ...d });
+  });
+  try { return await stepFeatures(file.name, new Uint8Array(await file.arrayBuffer()), read); }
+  finally { (worker as Worker | null)?.terminate(); }
 }
 export { outlineSize };

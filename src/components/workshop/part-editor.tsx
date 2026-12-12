@@ -6,7 +6,8 @@
 import { useState } from "react";
 import { DEFAULT_COLOUR, splitPart, type Axis, type EvalResult, type Feature, type Mount, type PartDef, type V3 } from "@/lib/workshop/cad";
 import { FILAMENTS, filamentName, MAX_TOOLS } from "@/lib/workshop/filament";
-import { ACCEPT, FONTS, IMAGE_TYPES, imagePolys, lithophaneFeature, MESH_TYPES, meshFeature, outlineFeature, outlineSize, svgPolys, textFeature, textPolys } from "./file-import";
+import { STEP_TYPES } from "@/lib/workshop/step-import";
+import { ACCEPT, FONTS, IMAGE_TYPES, imagePolys, lithophaneFeature, MESH_TYPES, meshFeature, outlineFeature, outlineSize, stepFileFeatures, svgPolys, textFeature, textPolys } from "./file-import";
 import { SharePart } from "./share-part";
 import { AiDesigner } from "./ai-designer";
 import { SketchBoard } from "./sketch-board";
@@ -122,7 +123,16 @@ export function PartEditor({ part, onChange, result, error, onSave, onPlace, onS
     setPending(null);
     if (/\.svg$/i.test(file.name)) { setPending({ kind: "svg", file, width: 60, h: 3 }); setImportNote(null); return; }
     if (IMAGE_TYPES.test(file.name)) { setPending({ kind: "image", file, mode: "logo", width: 60, h: 3, threshold: 128, invert: false, min: 0.8, max: 3 }); setImportNote(null); return; }
-    if (!MESH_TYPES.test(file.name)) { setImportNote({ ok: false, text: `${file.name}: choose a 3D model (STL, 3MF, OBJ, GLB, glTF), a drawing (SVG) or a picture (PNG, JPG).` }); return; }
+    if (STEP_TYPES.test(file.name)) {
+      setImportNote({ ok: true, text: `Reading ${file.name}… The first STEP file takes longer: the reader is 8 MB.` });
+      try {
+        const { features, notes } = await stepFileFeatures(file);
+        onChange({ ...part, features: [...part.features, ...features] });
+        setImportNote({ ok: true, text: `Imported ${file.name}: ${notes.join(" ")}` });
+      } catch (e) { setImportNote({ ok: false, text: (e as Error).message }); }
+      return;
+    }
+    if (!MESH_TYPES.test(file.name)) { setImportNote({ ok: false, text: `${file.name}: choose a 3D model (STEP, STL, 3MF, OBJ, GLB, glTF), a drawing (SVG) or a picture (PNG, JPG).` }); return; }
     setImportNote({ ok: true, text: `Reading ${file.name}…` });
     try {
       const { feature, notes } = await meshFeature(file);
@@ -256,7 +266,7 @@ export function PartEditor({ part, onChange, result, error, onSave, onPlace, onS
         <label className="pcb-file-open ws-import">Import a file…<input type="file" accept={ACCEPT} data-testid="import-mesh" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void importFile(f); }} /></label>
         <button type="button" className="kit-clear" onClick={() => { setImportNote(null); setPending({ kind: "text", value: "STEMBuild", font: "Arial", bold: true, size: 10, h: 3 }); }} data-testid="add-text">Add 3D text</button>
       </div>
-      <p className="pcb-muted">3D models: STL, 3MF, OBJ, GLB, glTF. Drawings: SVG. Pictures: PNG, JPG (as a logo, or as a lithophane photo).</p>
+      <p className="pcb-muted">CAD files: STEP. 3D models: STL, 3MF, OBJ, GLB, glTF. Drawings: SVG. Pictures: PNG, JPG (as a logo, or as a lithophane photo).</p>
       {pending ? <div className="ws-pending" data-testid="import-options">
         {pending.kind === "text" ? <>
           <b>3D text</b>

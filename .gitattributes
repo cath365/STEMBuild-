@@ -7,3 +7,6 @@
 *.jpg binary
 *.webp binary
 *.woff2 binary
+# Third-party files kept exactly as published (a test compares them with the package).
+public/workshop/occt-import-js* -text
+public/workshop/opencascade-LICENSE.txt -text
