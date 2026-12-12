@@ -6,22 +6,22 @@
 // A closed shape that is trimmed is open afterwards, so it no longer encloses an area and becomes a flat
 // drawing line: `opened` says so, for the board to warn about it.
 
-import { corners, dist, isHiddenShape, shapeProblem, arcGeom, type SkDim, type SkPt, type SkShape, type Sketch } from "./sketch";
+import { arcGeom, bulgeArc, dist, isHiddenShape, pathPieces, shapeProblem, type PathPiece, type SkDim, type SkPt, type SkShape, type Sketch } from "./sketch";
 import { editable, visibleSketch } from "./layers";
 import { curveCurve, drawnPieces, segCurve, segSeg, type Curve } from "./snaps";
 
-const TAU = 2 * Math.PI;
+export const TAU = 2 * Math.PI;
 /** Clears floating-point noise without moving a point off its curve. */
-const r9 = (n: number) => { const v = Math.round(n * 1e9) / 1e9; return Object.is(v, -0) ? 0 : v; };
-const rp = (p: SkPt): SkPt => [r9(p[0]), r9(p[1])];
+export const r9 = (n: number) => { const v = Math.round(n * 1e9) / 1e9; return Object.is(v, -0) ? 0 : v; };
+export const rp = (p: SkPt): SkPt => [r9(p[0]), r9(p[1])];
 /** Two points closer than this (mm) are the same point. */
-const SAME = 1e-6;
+export const SAME = 1e-6;
 
-/** A piece of a shape's path. `edge`: the straight edge it is on; `corner`: the rounded corner it is. */
-type Piece = { kind: "seg"; a: SkPt; b: SkPt; edge: number } | { kind: "arc"; c: SkPt; r: number; a0: number; sweep: number; corner?: number };
-type Path = { pieces: Piece[]; closed: boolean; /** Straight-edged shapes: the corner points. */ pts?: SkPt[]; radii?: number[] };
+type Piece = PathPiece;
+export type Path = { pieces: Piece[]; closed: boolean; /** Rectangles, lines and polylines: the corner points. */ pts?: SkPt[]; radii?: number[]; bulges?: number[] };
 
-function pathOf(s: SkShape): Path | null {
+/** The exact path of a shape (null for a wall, or a shape that cannot be drawn). */
+export function pathOf(s: SkShape): Path | null {
   if (s.kind === "circle") {
     const r = dist(s.pts[0], s.pts[1]);
     return r > 1e-9 ? { pieces: [{ kind: "arc", c: s.pts[0], r, a0: 0, sweep: TAU }], closed: true } : null;
@@ -34,25 +34,18 @@ function pathOf(s: SkShape): Path | null {
   const closed = s.kind === "rect" || (s.kind === "poly" && !s.open);
   let pts = s.pts;
   if (s.kind === "rect") { const [[x1, y1], [x2, y2]] = s.pts; pts = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]; }
-  const n = pts.length;
-  if (n < 2) return null;
-  const cs = s.kind === "poly" ? corners(pts, s.radii, closed) : [];
-  if (!cs) return null;
-  const by = new Map(cs.map((c) => [c.at, c])), pieces: Piece[] = [];
-  for (let i = 0; i < (closed ? n : n - 1); i++) {
-    const j = (i + 1) % n, end = by.get(j);
-    pieces.push({ kind: "seg", a: by.get(i)?.t2 ?? pts[i], b: end?.t1 ?? pts[j], edge: i });
-    if (end) pieces.push({ kind: "arc", c: end.c, r: end.r, a0: end.a0, sweep: end.sweep, corner: j });
-  }
-  return { pieces, closed, pts, radii: s.kind === "poly" ? s.radii : undefined };
+  if (pts.length < 2) return null;
+  const radii = s.kind === "poly" ? s.radii : undefined, bulges = s.kind === "poly" ? s.bulges : undefined;
+  const pieces = pathPieces(pts, closed, radii, bulges);
+  return pieces && { pieces, closed, pts, radii, bulges };
 }
 
-const pieceAt = (p: Piece, t: number): SkPt => (p.kind === "seg"
+export const pieceAt = (p: Piece, t: number): SkPt => (p.kind === "seg"
   ? [p.a[0] + (p.b[0] - p.a[0]) * t, p.a[1] + (p.b[1] - p.a[1]) * t]
   : [p.c[0] + p.r * Math.cos(p.a0 + p.sweep * t), p.c[1] + p.r * Math.sin(p.a0 + p.sweep * t)]);
 
 /** How far along a piece (0 to 1) the point nearest to p is. */
-function nearestT(pc: Piece, p: SkPt): number {
+export function nearestT(pc: Piece, p: SkPt): number {
   if (pc.kind === "seg") {
     const dx = pc.b[0] - pc.a[0], dy = pc.b[1] - pc.a[1], l2 = dx * dx + dy * dy;
     return l2 < 1e-18 ? 0 : Math.max(0, Math.min(1, ((p[0] - pc.a[0]) * dx + (p[1] - pc.a[1]) * dy) / l2));
@@ -64,7 +57,7 @@ function nearestT(pc: Piece, p: SkPt): number {
   return TAU - rel < rel - span ? 0 : 1;
 }
 /** The place on a path nearest to p: `u` is the piece's number plus how far along it. */
-function nearestOn(path: Path, p: SkPt): { u: number; d: number } {
+export function nearestOn(path: Path, p: SkPt): { u: number; d: number } {
   let best = { u: 0, d: Infinity };
   path.pieces.forEach((pc, i) => {
     const t = nearestT(pc, p), d = dist(pieceAt(pc, t), p);
@@ -73,32 +66,42 @@ function nearestOn(path: Path, p: SkPt): { u: number; d: number } {
   return best;
 }
 
-type Cut = { u: number; pt: SkPt; /** The straight edge it is on; null inside a rounded corner or on an arc. */ edge: number | null };
-
-/** Where the other shapes shown cross the path, in order along it. */
-function cutsOn(sk: Sketch, s: SkShape, path: Path): Cut[] {
+/** What trims and stops other shapes: exact segments and curves. */
+export type Cutters = Pick<ReturnType<typeof drawnPieces>, "segs" | "curves">;
+/** Every edge shown that shape `id` can be trimmed or extended to. */
+export function cuttersFor(sk: Sketch, id: string): Cutters {
   // Everything shown cuts, except a part's port and keep-out zones (they are not edges of anything real)
   // and the middle line of a wall (its two faces cut).
   const walls = new Set(sk.shapes.filter((x) => x.kind === "wall").map((x) => x.id));
-  const others = visibleSketch(sk).shapes.filter((x) => x.id !== s.id && x.comp?.role !== "port" && x.comp?.role !== "keepout");
+  const others = visibleSketch(sk).shapes.filter((x) => x.id !== id && x.comp?.role !== "port" && x.comp?.role !== "keepout");
   const d = drawnPieces({ ...sk, shapes: others });
-  const segs = d.segs.filter((x) => !walls.has(x.owner)), n = path.pts?.length ?? 0;
-  const found: Cut[] = [];
+  return { segs: d.segs.filter((x) => !walls.has(x.owner)), curves: d.curves };
+}
+/** Every place the cutters cross a piece. */
+export function crossings(pc: Piece, by: Cutters): SkPt[] {
+  const pts: SkPt[] = [];
+  if (pc.kind === "seg") {
+    if (dist(pc.a, pc.b) < 1e-9) return pts;
+    for (const g of by.segs) { const q = segSeg(pc.a, pc.b, g.a, g.b); if (q) pts.push(q); }
+    for (const c of by.curves) pts.push(...segCurve(pc.a, pc.b, c));
+  } else {
+    const full = Math.abs(pc.sweep) >= TAU - 1e-12;
+    const cv: Curve = { c: pc.c, r: pc.r, owner: "", ...(full ? {} : { a0: pc.a0, sweep: pc.sweep }) };
+    for (const g of by.segs) pts.push(...segCurve(g.a, g.b, cv));
+    for (const c of by.curves) pts.push(...curveCurve(cv, c));
+  }
+  return pts;
+}
+
+type Cut = { u: number; pt: SkPt; /** The edge it is on; null inside a rounded corner or on a circle or arc. */ edge: number | null };
+
+/** Where the other shapes shown cross the path, in order along it. */
+function cutsOn(sk: Sketch, s: SkShape, path: Path): Cut[] {
+  const by = cuttersFor(sk, s.id), n = path.pts?.length ?? 0, found: Cut[] = [];
   path.pieces.forEach((pc, i) => {
-    const pts: SkPt[] = [];
-    if (pc.kind === "seg") {
-      if (dist(pc.a, pc.b) < 1e-9) return;
-      for (const g of segs) { const q = segSeg(pc.a, pc.b, g.a, g.b); if (q) pts.push(q); }
-      for (const c of d.curves) pts.push(...segCurve(pc.a, pc.b, c));
-    } else {
-      const full = path.closed && path.pieces.length === 1;
-      const cv: Curve = { c: pc.c, r: pc.r, owner: s.id, ...(full ? {} : { a0: pc.a0, sweep: pc.sweep }) };
-      for (const g of segs) pts.push(...segCurve(g.a, g.b, cv));
-      for (const c of d.curves) pts.push(...curveCurve(cv, c));
-    }
-    for (const q of pts) {
+    for (const q of crossings(pc, by)) {
       const t = nearestT(pc, q);
-      const edge = pc.kind === "seg" ? pc.edge : pc.corner === undefined ? null
+      const edge = pc.edge !== undefined ? pc.edge : pc.kind === "seg" || pc.corner === undefined ? null
         // The very ends of a rounded corner are on the straight edges it joins.
         : dist(q, pieceAt(pc, 0)) < SAME ? (pc.corner - 1 + n) % n : dist(q, pieceAt(pc, 1)) < SAME ? pc.corner : null;
       found.push({ u: i + t, pt: q, edge });
@@ -113,7 +116,7 @@ function cutsOn(sk: Sketch, s: SkShape, path: Path): Cut[] {
 }
 
 /** Points along the path from u0 to u1 (going on past the end of a closed one), for drawing. */
-function along(path: Path, u0: number, u1: number): SkPt[] {
+export function along(path: Path, u0: number, u1: number): SkPt[] {
   const n = path.pieces.length, out: SkPt[] = [];
   for (let i = Math.floor(u0); i < u1 - 1e-12; i++) {
     const pc = path.pieces[i % n], t0 = Math.max(0, u0 - i), t1 = Math.min(1, u1 - i);
@@ -126,7 +129,7 @@ function along(path: Path, u0: number, u1: number): SkPt[] {
 /** A kept part of the shape, with the original edge each of its edges came from. */
 type Kept = { shape: SkShape; edges: number[] };
 
-/** The part of a straight-edged shape from one place to another, through `steps` corners. */
+/** The part of a rectangle, line or polyline from one place to another, through `steps` corners. */
 function keepEdges(s: SkShape, path: Path, from: { pt: SkPt; edge: number }, to: { pt: SkPt; edge: number }, steps: number): Kept | null {
   const P = path.pts!, n = P.length;
   let at = [{ p: rp(from.pt), r: 0, edge: from.edge }];
@@ -138,9 +141,18 @@ function keepEdges(s: SkShape, path: Path, from: { pt: SkPt; edge: number }, to:
   if (at.length < 2 || at.every((q) => dist(q.p, at[0].p) < 0.001)) return null;
   const { radii: _r, open: _o, closed: _c, ...rest } = s; void _r; void _o; void _c;
   const pts = at.map((q) => q.p), radii = at.map((q, i) => (i === 0 || i === at.length - 1 ? 0 : q.r)), edges = at.slice(0, -1).map((q) => q.edge);
-  // One straight piece is a line (so F can join it to another line).
-  if (pts.length === 2) return { shape: { ...rest, kind: "line", pts, op: "add" }, edges };
-  return { shape: { ...rest, kind: "poly", pts, open: true, op: "add", ...(radii.some((r) => r > 0) ? { radii } : {}) }, edges };
+  // A curved edge that was cut keeps its circle: its bulge is for the part that is left.
+  const bend = edges.map((e, i) => {
+    const b = path.bulges?.[e], g = b ? bulgeArc(P[e], P[(e + 1) % n], b) : null;
+    if (!g) return null;
+    const pc: Piece = { kind: "arc", ...g };
+    return { pc, t0: i === 0 ? nearestT(pc, pts[0]) : 0, t1: i === edges.length - 1 ? nearestT(pc, pts[i + 1]) : 1 };
+  });
+  const bulges = [...bend.map((b) => (b ? Math.tan((b.pc.sweep * (b.t1 - b.t0)) / 4) : 0)), 0], { bulges: _b, ...plain } = rest; void _b;
+  // One curved piece is an arc; one straight piece is a line (so F can join it to another line).
+  if (pts.length === 2 && bend[0]) return { shape: { ...plain, kind: "arc", pts: [pts[0], rp(pieceAt(bend[0].pc, (bend[0].t0 + bend[0].t1) / 2)), pts[1]], op: "add" }, edges };
+  if (pts.length === 2) return { shape: { ...plain, kind: "line", pts, op: "add" }, edges };
+  return { shape: { ...plain, kind: "poly", pts, open: true, op: "add", ...(radii.some((r) => r > 0) ? { radii } : {}), ...(bulges.some((b) => b) ? { bulges } : {}) }, edges };
 }
 /** The part of a circle or arc from u0 to u1 (parts of its sweep), as an arc. */
 function keepArc(s: SkShape, pc: Piece, u0: number, u1: number): Kept | null {
@@ -200,17 +212,20 @@ export function trimAt(sk: Sketch, id: string, p: SkPt, newId: () => string): Tr
 
 /** A dimension of a trimmed shape follows its edge (or rim) to the part that kept it, or goes with the piece removed. */
 function moveDim(d: SkDim, parts: Kept[]): SkDim[] {
-  if (d.kind === "radius" || d.kind === "diameter") return [{ ...d, kind: "radius" }];
-  for (const k of parts) { const edge = k.edges.indexOf(d.edge ?? -1); if (edge >= 0) return [{ ...d, shape: k.shape.id, edge }]; }
+  if ((d.kind === "radius" || d.kind === "diameter") && d.edge === undefined) return [{ ...d, kind: "radius" }];
+  for (const k of parts) {
+    const edge = k.edges.indexOf(d.edge ?? -1), { edge: _e, ...rest } = d; void _e;
+    if (edge >= 0) return [{ ...rest, shape: k.shape.id, ...(k.shape.kind === "arc" ? {} : { edge }) }];
+  }
   return [];
 }
 
 /**
- * The shape whose edge is nearest to p, within `reach` mm: what TRIM picks. One that can be trimmed is
- * preferred; another (a wall, a placed part, a locked shape) only when nothing else is there, so the
+ * The shape whose edge is nearest to p, within `reach` mm: what TRIM and EXTEND pick. One that can be
+ * changed (and that `fits`) is preferred; another (a wall, a placed part, a locked shape) only when nothing else is there, so the
  * board can say why not.
  */
-export function trimPick(sk: Sketch, p: SkPt, reach: number): string | undefined {
+export function trimPick(sk: Sketch, p: SkPt, reach: number, fits: (s: SkShape) => boolean = () => true): string | undefined {
   let best: { id: string; d: number } | undefined, other: { id: string; d: number } | undefined;
   for (const s of sk.shapes) {
     if (isHiddenShape(sk, s)) continue;
@@ -218,7 +233,7 @@ export function trimPick(sk: Sketch, p: SkPt, reach: number): string | undefined
     if (!path) continue;
     const d = nearestOn(path, p).d - (s.kind === "wall" ? (s.thick ?? 4) / 2 : 0);
     if (d > reach) continue;
-    if (s.kind !== "wall" && !s.comp && editable(sk, s)) { if (!best || d < best.d) best = { id: s.id, d }; }
+    if (s.kind !== "wall" && !s.comp && editable(sk, s) && fits(s)) { if (!best || d < best.d) best = { id: s.id, d }; }
     else if (!other || d < other.d) other = { id: s.id, d };
   }
   return (best ?? other)?.id;

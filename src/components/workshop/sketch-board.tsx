@@ -15,7 +15,7 @@ import { emptyHistory, record, redo as redoHistory, undo as undoHistory, type Hi
 import { wid } from "@/lib/workshop/project";
 import { isHiddenShape, isLockedShape, layerOf } from "@/lib/workshop/sketch";
 import { angleOf, applySketch, arcFromCentre, arcGeom, arcPoints, dist, edgeLengths, holeHasPlate, isFlat, outlinePolys, polyArea, resolveSketch, shapeLines, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
-import { cancel, COMMAND_OF, dimPick, drawing, editPick, EDITS, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, textInput, trimClick, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
+import { cancel, COMMAND_OF, dimPick, drawing, editPick, EDITS, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, extendClick, textInput, trimClick, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
 import { offsetShape } from "@/lib/workshop/offset";
 import { canRound, cornerPoints } from "@/lib/workshop/fillet";
 import { plateAround } from "@/lib/workshop/plate";
@@ -24,6 +24,8 @@ import { addLayer, deleteLayer, editable, layerList, layerNewShapes, lockedWhy, 
 import { dimGeom, driveDim, liveDims, offsetThrough, pickDimTarget, pruneDims, type SkDim } from "@/lib/workshop/dims";
 import { mirrorShapes, regularPolygon, rotateShapes, withGroups } from "@/lib/workshop/transform";
 import { trimAt, trimPick } from "@/lib/workshop/trim";
+import { canExtend, extendAt } from "@/lib/workshop/extend";
+import { canJoin } from "@/lib/workshop/join";
 import { COMPONENT_DATA, unverified } from "@/lib/workshop/component-data";
 import { footprintShapes, MOUNTS, PART_LIST, partData, plateHole, setGroupMount, type Mount } from "@/lib/workshop/footprints";
 import { findSnap, SNAP_KINDS, SNAP_NAME, snapPoints, type SnapHit, type SnapKind } from "@/lib/workshop/snaps";
@@ -54,6 +56,8 @@ const TOOLS: { id: Tool; key: string; label: string; hint: string }[] = [
   { id: "scale", key: COMMAND_OF.scale, label: "Scale", hint: "Click the shapes, Enter, then the point that stays put and the factor (2 doubles). R: type a length you measured and the length it should be. Heights stay; placed parts keep their real size." },
   { id: "mirror", key: COMMAND_OF.mirror, label: "Mirror", hint: "Click the shapes, Enter, then two points of the mirror line (it can be any line, not only one that is drawn). Then Enter keeps the originals, or Y erases them. Draw half of a plate and mirror it. A placed part is a real board, so it cannot be mirrored." },
   { id: "trim", key: COMMAND_OF.trim, label: "Trim", hint: "Click the piece to remove: it goes up to the nearest lines that cross it, shown in red before you click. Every shape shown cuts. Keeps going until Enter or Esc. A rectangle, circle or closed outline that is trimmed becomes a flat drawing line." },
+  { id: "extend", key: COMMAND_OF.extend, label: "Extend", hint: "Click a line, an arc or an open polyline near one end: that end grows to the nearest shape ahead of it, shown in green before you click. A line keeps its direction and an arc its circle. Keeps going until Enter or Esc." },
+  { id: "join", key: COMMAND_OF.join, label: "Join", hint: "Make one shape of lines, arcs and open polylines whose ends meet: click them, then Enter. Or click one and Enter, and everything touching it end to end goes with it. When the ends go all the way round it is a closed outline: solid in 3D, or a hole inside another shape. Use it after Trim." },
   { id: "erase", key: COMMAND_OF.erase, label: "Erase", hint: "Click the shapes to erase, then Enter (or choose one and press Delete)." },
   { id: "plate", key: COMMAND_OF.plate, label: "Plate", hint: "A plate under your placed parts in one step: type the margin beyond their boards (Enter keeps the last one, 5 mm at first), then Enter for all parts, or click the parts first. Their mounting holes go through it. It warns when a hole is closer than 1.2 mm to the edge. Round the corners afterwards with F, then P." },
 ];
@@ -291,6 +295,11 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     const lp = lastPlace.current;
     if (d?.kind === "insert" && lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) < 5 && e.timeStamp - lp.t < 500) return;
     if (d?.kind === "insert") lastPlace.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+    // And the second click of a double-click while extending: it would go on to the shape after that.
+    if (d?.kind === "extend") {
+      if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) < 5 && e.timeStamp - lp.t < 500) return;
+      lastPlace.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+    }
     // And a click on the very spot of the same part placed earlier.
     if (d?.kind === "insert" && b.sk.shapes.some((s) => s.comp?.role === "outline" && s.comp.id === d.part && dist([Math.min(s.pts[0][0], s.pts[1][0]), Math.min(s.pts[0][1], s.pts[1][1])], p) < 1e-6)) return;
     // Offset: a click first picks the shape (exactly where it is, not snapped), then shows the side.
@@ -314,7 +323,10 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     if (d?.kind === "dim") { run(d.dimT ? pointInput(b, raw, next, newId) : dimPick(b, pickDimTarget(visibleSketch(b.sk), raw, 10 / k))); return; }
     // Trim: the piece under the pointer, exactly where clicked.
     if (d?.kind === "trim") { run(trimClick(b, raw, 10 / k, newId)); return; }
+    // Extend: the end nearest to the pointer.
+    if (d?.kind === "extend") { run(extendClick(b, raw, 10 / k)); return; }
     // Edits: while picking, a click picks the shape under the pointer (or leaves it out again).
+    if (d?.kind === "join") { run(editPick(b, (hitShape(raw, canJoin) ?? hitShape(raw))?.id)); return; }
     if (d && EDITS.includes(d.kind as never) && !d.chosen) { run(editPick(b, hitShape(raw)?.id)); return; }
     run(pointInput(b, p, next, newId));
   };
@@ -330,7 +342,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       setSk({ ...drag.before, grid: sk.grid, shapes: drag.before.shapes.map((s) => (moves(s) ? { ...s, pts: s.pts.map((q, i) => (drag.vertex < 0 || drag.vertex === i ? mv(q) : q)) } : s)) });
       return;
     }
-    if (tool === "select" || tool === "trim") { setCursor(raw); setSnapHit(null); return; }
+    if (tool === "select" || tool === "trim" || tool === "extend") { setCursor(raw); setSnapHit(null); return; }
     const at = snapAt(raw, draft?.pts.at(-1) ?? null);
     setCursor(at.p); setSnapHit(at.hit);
   };
@@ -508,6 +520,11 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         <line x1={ax} y1={ay} x2={bx} y2={by} className="ws-sk-rubber" />
         {"error" in r && dist(a, b) > 1e-6 ? <text x={bx + 12} y={by + 18} className="ws-sk-live">{r.error}</text> : null}
       </g>;
+    }
+    if (draft?.kind === "extend" && cursor) {
+      // What a click here would add.
+      const id = trimPick(sk, cursor, 10 / k, canExtend), r = id && editable(sk, sk.shapes.find((x) => x.id === id)!) ? extendAt(sk, id, cursor) : null;
+      return r && "sketch" in r ? <polyline points={r.added.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} fill="none" stroke="#4ade80" strokeWidth={4} strokeLinecap="round" pointerEvents="none" data-testid="sk-extend-ghost" /> : null;
     }
     if (draft?.kind === "trim" && cursor) {
       // The piece a click would remove, in red.

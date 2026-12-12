@@ -5,7 +5,7 @@
 // A component's outline or hole offsets into an ordinary shape: offsetting a part's outline outwards
 // is the quick way to draw a plate round it.
 
-import { arcGeom, corners, dist, polyArea, type SkPt, type SkShape } from "./sketch";
+import { arcGeom, corners, dist, hasBends, polyArea, type SkPt, type SkShape } from "./sketch";
 import { cross, offsetPath } from "./path-offset";
 
 export { offsetPath };
@@ -38,6 +38,7 @@ export const canOffset = (s: SkShape) => s.kind !== "wall";
 export function offsetShape(s: SkShape, d: number, side: SkPt, newId: () => string): { shape: SkShape } | { error: string } {
   if (!(d > 0)) return { error: "The offset distance must be above 0." };
   if (!canOffset(s)) return { error: "Walls cannot be offset: draw a line or polyline along the wall and offset that." };
+  if (hasBends(s)) return { error: "An outline with curved edges cannot be offset yet. Offset its lines and arcs before joining them (J), then join the copies." };
   const base = (kind: SkShape["kind"], pts: SkPt[], extra: Partial<SkShape> = {}): { shape: SkShape } => {
     const flat = kind === "line" || kind === "arc" || !!extra.open;
     const op: SkShape["op"] = flat ? "add" : s.guide || s.comp ? "auto" : s.op;

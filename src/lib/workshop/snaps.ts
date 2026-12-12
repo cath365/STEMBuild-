@@ -4,7 +4,7 @@
 // switched on or off. All geometry here is exact (no display approximation): arcs and circles are
 // handled as true curves.
 
-import { arcGeom, corners, dist, outlinePolys, type SkPt, type SkShape, type Sketch } from "./sketch";
+import { arcGeom, dist, hasBends, outlinePolys, pathPieces, type SkPt, type SkShape, type Sketch } from "./sketch";
 
 export type SnapKind = "end" | "mid" | "cen" | "int";
 export const SNAP_KINDS: SnapKind[] = ["end", "mid", "cen", "int"];
@@ -51,19 +51,20 @@ export function drawnPieces(sk: Sketch): { segs: Seg[]; curves: Curve[]; ends: S
       }
       case "line": if (s.pts.length === 2) addPath(s.pts, false, s.id); return;
       case "poly": {
-        const cs = s.radii?.some((r) => r > 0) ? corners(s.pts, s.radii, !s.open) : null;
-        if (!cs?.length) { addPath(s.pts, !s.open, s.id); return; }
-        // Rounded corners: the straight parts run between the arcs' ends; each arc has its centre and middle.
-        const n = s.pts.length, closed = !s.open, by = new Map(cs.map((c) => [c.at, c]));
-        for (let i = 0; i < (closed ? n : n - 1); i++) {
-          const a = by.get(i)?.t2 ?? s.pts[i], b = by.get((i + 1) % n)?.t1 ?? s.pts[(i + 1) % n];
-          ends.push(a, b);
-          if (dist(a, b) > 1e-9) { segs.push({ a, b, owner: s.id }); mids.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); }
-        }
-        for (const c of cs) {
-          const m = c.a0 + c.sweep / 2;
-          cens.push(c.c); mids.push([c.c[0] + c.r * Math.cos(m), c.c[1] + c.r * Math.sin(m)]);
-          curves.push({ c: c.c, r: c.r, a0: c.a0, sweep: c.sweep, owner: s.id });
+        const ps = s.radii?.some((r) => r > 0) || hasBends(s) ? pathPieces(s.pts, !s.open, s.radii, s.bulges) : null;
+        if (!ps?.some((q) => q.kind === "arc")) { addPath(s.pts, !s.open, s.id); return; }
+        // Rounded corners and curved edges: the straight parts run between the arcs' ends; each arc has its centre and middle.
+        for (const q of ps) {
+          if (q.kind === "seg") {
+            const { a, b } = q;
+            ends.push(a, b);
+            if (dist(a, b) > 1e-9) { segs.push({ a, b, owner: s.id }); mids.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); }
+            continue;
+          }
+          const m = q.a0 + q.sweep / 2;
+          if (q.edge !== undefined) ends.push(s.pts[q.edge], s.pts[(q.edge + 1) % s.pts.length]);
+          cens.push(q.c); mids.push([q.c[0] + q.r * Math.cos(m), q.c[1] + q.r * Math.sin(m)]);
+          curves.push({ c: q.c, r: q.r, a0: q.a0, sweep: q.sweep, owner: s.id });
         }
         return;
       }

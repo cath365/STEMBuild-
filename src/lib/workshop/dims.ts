@@ -1,7 +1,8 @@
 // Dimensions on the drawing board (DIM): measurements attached to a shape that move with it and can
 // drive it. A dimension is one of:
 // - aligned: an edge's true length; "h" / "v": its horizontal / vertical extent (linear);
-// - radius / diameter: of a circle (radius also of an arc).
+// - radius / diameter: of a circle (radius also of an arc, or of a polyline's curved edge, where it is
+//   measured only: a curved edge is not changed by typing).
 // Driving: typing a new value changes the shape. A length is changed by stretching the shape along the
 // measured direction: the edge's left (or, straight up and down, bottom) end stays put, and every point
 // at or beyond its other end moves, so an L-bracket's leg gets longer and the rest keeps its shape. A
@@ -9,7 +10,7 @@
 // The measured value is always computed from the geometry, never stored, so a dimension can never
 // show a number the shape does not have.
 
-import { arcGeom, dist, shapeProblem, type DimKind, type SkDim, type Sketch, type SkPt, type SkShape } from "./sketch";
+import { arcGeom, bulgeArc, dist, isBent, shapeProblem, type DimKind, type SkDim, type Sketch, type SkPt, type SkShape } from "./sketch";
 
 export type { DimKind, SkDim };
 
@@ -18,7 +19,7 @@ const dot = (a: SkPt, b: SkPt) => a[0] * b[0] + a[1] * b[1];
 /** The default stand-off of a new dimension line (mm). */
 export const DIM_OFF = 8;
 
-/** The straight edges a dimension can measure: rectangle sides, polyline and wall segments, a line. */
+/** The edges of a shape in order: rectangle sides, polyline and wall segments, a line. (Curved ones too, as their chords: see isBent.) */
 export function dimEdges(s: SkShape): [SkPt, SkPt][] {
   let p: SkPt[], closed: boolean;
   if (s.kind === "rect") { const [[x1, y1], [x2, y2]] = s.pts; p = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]; closed = true; }
@@ -52,6 +53,7 @@ export function dimGeom(sk: Sketch, d: SkDim): DimGeom | null {
   if (d.kind === "radius" || d.kind === "diameter") {
     let c: SkPt, r: number;
     if (s.kind === "circle") { c = s.pts[0]; r = dist(s.pts[0], s.pts[1]); }
+    else if (d.kind === "radius" && isBent(s, d.edge ?? -1)) { const i = d.edge!, g = bulgeArc(s.pts[i], s.pts[(i + 1) % s.pts.length], s.bulges![i]); if (!g) return null; c = g.c; r = g.r; }
     else if (s.kind === "arc" && d.kind === "radius") { const g = arcGeom(s.pts[0], s.pts[1], s.pts[2]); if (!g) return null; c = g.c; r = g.r; }
     else return null;
     const t = ((d.ang ?? 45) * Math.PI) / 180, u: SkPt = [Math.cos(t), Math.sin(t)];
@@ -62,7 +64,7 @@ export function dimGeom(sk: Sketch, d: SkDim): DimGeom | null {
     return { kind: "radial", value, c, r, from, to: rim, text: `${d.kind === "diameter" ? "Ø" : "R"}${fmt(value)}`, textAt: [rim[0] + u[0] * 3, rim[1] + u[1] * 3], angle };
   }
   const e = dimEdges(s)[d.edge ?? -1];
-  if (!e) return null;
+  if (!e || isBent(s, d.edge!)) return null;
   const [a, b] = e, u = axisOf(d, a, b);
   if (!u) return null;
   const n: SkPt = [-u[1], u[0]];
@@ -88,9 +90,9 @@ export function pruneDims(sk: Sketch): Sketch {
 }
 
 /** Which kinds of dimension fit a shape's edge or rim. */
-export function dimKindsFor(s: SkShape): DimKind[] {
+export function dimKindsFor(s: SkShape, edge?: number): DimKind[] {
   if (s.kind === "circle") return ["diameter", "radius"];
-  if (s.kind === "arc") return ["radius"];
+  if (s.kind === "arc" || (edge !== undefined && isBent(s, edge))) return ["radius"];
   return dimEdges(s).length ? ["aligned", "h", "v"] : [];
 }
 
@@ -106,6 +108,7 @@ export function driveDim(sk: Sketch, d: SkDim, value: number): { sketch: Sketch 
   if (!(value > 0) || !Number.isFinite(value)) return { error: "A dimension must be above 0 mm." };
   if (value > 100000) return { error: "That is too big: under 100000 mm." };
   let next: SkShape;
+  if (g.kind === "radial" && s.kind === "poly") return { error: "The radius of a curved edge is measured only. To change it, draw the arc again at the right size and join it (J)." };
   if (g.kind === "radial") {
     const r = d.kind === "diameter" ? value / 2 : value, k = r / g.r;
     // Every point keeps its direction from the centre (the circle's rim point, the arc's three points).
@@ -119,6 +122,8 @@ export function driveDim(sk: Sketch, d: SkDim, value: number): { sketch: Sketch 
     // Stretch: points at or beyond the edge's end move along u.
     const move = (p: SkPt): SkPt => (dot(p, u) >= end - 1e-6 ? [r3(p[0] + u[0] * delta), r3(p[1] + u[1] * delta)] : p);
     next = { ...s, pts: s.pts.map(move) };
+    // A curved edge with one end moved would become a different arc.
+    if (s.pts.some((p, i) => { const j = (i + 1) % s.pts.length; return isBent(s, i) && (next.pts[i] === p) !== (next.pts[j] === s.pts[j]); })) return { error: "That would bend a curved edge out of shape. Change it with the lines and arcs apart, then join them again (J)." };
   }
   const problem = shapeProblem(next);
   if (problem) return { error: problem };
@@ -142,6 +147,14 @@ export function pickDimTarget(sk: Sketch, p: SkPt, tol: number): { shape: string
       continue;
     }
     dimEdges(s).forEach(([a, b], i) => {
+      if (isBent(s, i)) {
+        const g = bulgeArc(a, b, s.bulges![i]);
+        if (!g) return;
+        const t = Math.atan2(p[1] - g.c[1], p[0] - g.c[0]), TAU = 2 * Math.PI, rel = (((g.sweep > 0 ? t - g.a0 : g.a0 - t) % TAU) + TAU) % TAU;
+        const e = rel <= Math.abs(g.sweep) ? Math.abs(dist(p, g.c) - g.r) : Math.min(dist(p, a), dist(p, b));
+        if (e < bd) { bd = e; best = { shape: s.id, edge: i, kind: "radius", ang: r3((t * 180) / Math.PI) }; }
+        return;
+      }
       const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
       const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
       const e = Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);

@@ -6,7 +6,7 @@
 //   part of each line on the side clicked is kept. Radius 0 joins them in a sharp corner.
 // A radius that does not fit (the edges are too short for it) is refused with a message.
 
-import { corners, dist, outlinePolys, type SkPt, type SkShape } from "./sketch";
+import { corners, dist, isBent, outlinePolys, type SkPt, type SkShape } from "./sketch";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000 + 0;
 const r9 = (n: number) => Math.round(n * 1e9) / 1e9 + 0;
@@ -41,16 +41,20 @@ export function filletCorner(src: SkShape, vertex: number, r: number): Out {
   const s = asPoly(src), n = s.pts.length;
   const i = s.open ? vertex + 1 : vertex;
   if (!(i >= 0 && i < n) || (s.open && (i === 0 || i === n - 1))) return { error: "The ends of an open polyline have no corner to round." };
+  if (r > 0 && besideArc(s, i)) return { error: "This corner is next to a curved edge: only corners between two straight edges can be rounded." };
   const radii = s.radii?.length === n ? s.radii.slice() : new Array<number>(n).fill(0);
   radii[i] = r3(r);
   return withRadii(s, radii, r);
 }
-/** Rounds every corner of a rectangle or polyline with radius r (0: all sharp). */
+/** Is corner i at the end of a curved edge? */
+const besideArc = (s: SkShape, i: number) => isBent(s, i) || isBent(s, (i - 1 + s.pts.length) % s.pts.length);
+/** Rounds every corner between straight edges of a rectangle or polyline with radius r (0: all sharp). */
 export function filletAll(src: SkShape, r: number): Out {
   if (!canRound(src)) return { error: "Only rectangles and polylines can have all their corners rounded." };
   if (!(r >= 0)) return { error: "The radius cannot be negative." };
   const s = asPoly(src), n = s.pts.length;
-  const radii = s.pts.map((_, i) => (s.open && (i === 0 || i === n - 1) ? 0 : r3(r)));
+  const radii = s.pts.map((_, i) => ((s.open && (i === 0 || i === n - 1)) || besideArc(s, i) ? 0 : r3(r)));
+  if (r > 0 && !radii.some((x) => x > 0)) return { error: "This shape has no corner between two straight edges to round." };
   return withRadii(s, radii, r);
 }
 

@@ -263,7 +263,8 @@
 .ws-sk-live { fill: #fde68a; font: 600 12px system-ui, sans-serif; paint-order: stroke; stroke: #0f1724; stroke-width: 3px; pointer-events: none; }
 .ws-sk-close { fill: none; stroke: #34d399; stroke-width: 2; }
 .ws-sk-cursor line { stroke: #fde68a; stroke-width: 1; pointer-events: none; }
-.ws-sk-status { margin: 0; padding: 3px 8px; font-size: 11px; background: #0b111b; color: #9fb0c8; }
+/* Always one line: if it wrapped for longer coordinates, the plan would change size and slide under the pointer. */
+.ws-sk-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; padding: 3px 8px; font-size: 11px; background: #0b111b; color: #9fb0c8; }
 .ws-sk-welcome { position: absolute; left: 12px; top: 12px; max-width: 360px; background: #111c2ccc; border: 1px solid #2b3b52; border-radius: 6px; padding: 10px 12px; font-size: 12px; pointer-events: none; }
 .ws-sk-welcome ol { margin: 6px 0; padding-left: 18px; }
 .ws-sk-side { display: grid; grid-template-rows: minmax(220px, 1fr) auto minmax(0, auto) auto; gap: 6px; min-height: 0; }

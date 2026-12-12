@@ -99,7 +99,8 @@ export function mirrorShapes(sk: Sketch, ids: string[], a: SkPt, b: SkPt, keep: 
   const flip = (s: SkShape): SkShape => {
     if (s.kind === "circle") { const c = f(s.pts[0]); return { ...s, pts: [c, [c[0] + s.pts[1][0] - s.pts[0][0], c[1] + s.pts[1][1] - s.pts[0][1]]] }; }
     if (s.kind === "rect" && !level && !diagonal) { const [[x1, y1], [x2, y2]] = s.pts; return { ...s, kind: "poly", pts: ([[x1, y1], [x2, y1], [x2, y2], [x1, y2]] as SkPt[]).map(f) }; }
-    return { ...s, pts: s.pts.map(f) };
+    // Curved edges bend the other way in a mirror image.
+    return { ...s, pts: s.pts.map(f), ...(s.bulges ? { bulges: s.bulges.map((b) => (b ? -b : 0)) } : {}) };
   };
   if (keep) {
     const made = sk.shapes.filter((s) => set.has(s.id)).map((s) => ({ ...flip(s), id: newId() }));

@@ -14,7 +14,7 @@
 
 import { dimGeom, liveDims } from "./dims";
 import { visibleSketch } from "./layers";
-import { arcGeom, corners, DEFAULT_LAYER, dist, isFlat, layerOf, resolveSketch, shapeProblem, wallPolys, type Sketch, type SkPt, type SkShape } from "./sketch";
+import { arcGeom, bulgeArc, corners, DEFAULT_LAYER, dist, isFlat, layerOf, resolveSketch, shapeProblem, wallPolys, type Sketch, type SkPt, type SkShape } from "./sketch";
 
 /** What a piece is (its colour, and its DXF layer on the Default drawing layer). */
 export type PlanLayer = "OUTLINE" | "HOLES" | "LINES" | "GUIDES" | "DIMS";
@@ -43,8 +43,10 @@ const DIM_TEXT = 2.5, ARROW = 2;
 const deg = (rad: number) => ((((rad * 180) / Math.PI) % 360) + 360) % 360;
 const same = (a: SkPt, b: SkPt) => dist(a, b) < 1e-9;
 
-/** A path with rounded corners as polyline vertices with bulges (the arcs exact). */
-export function bulgePath(pts: SkPt[], radii: number[] | undefined, closed: boolean): PlanVertex[] {
+export { bulgeArc };
+
+/** A path with rounded corners and curved edges as polyline vertices with bulges (the arcs exact). */
+export function bulgePath(pts: SkPt[], radii: number[] | undefined, closed: boolean, bulges?: number[]): PlanVertex[] {
   const by = new Map((corners(pts, radii, closed) ?? []).map((c) => [c.at, c]));
   const out: PlanVertex[] = [];
   const push = (v: PlanVertex) => {
@@ -54,7 +56,7 @@ export function bulgePath(pts: SkPt[], radii: number[] | undefined, closed: bool
   };
   pts.forEach((p, i) => {
     const c = by.get(i);
-    if (!c) push({ p, bulge: 0 });
+    if (!c) push({ p, bulge: (closed || i < pts.length - 1 ? bulges?.[i] : 0) ?? 0 });
     else { push({ p: c.t1, bulge: Math.tan(c.sweep / 4) }); push({ p: c.t2, bulge: 0 }); }
   });
   if (closed && out.length > 1 && same(out[0].p, out[out.length - 1].p)) out.pop();
@@ -80,7 +82,7 @@ export function shapeEntities(s: SkShape, layer: string): PlanEntity[] {
       return [{ type: "poly", layer, v: straight([[x1, y1], [x2, y1], [x2, y2], [x1, y2]]), closed: true }];
     }
     case "wall": return wallPolys(s.pts, s.thick ?? 4, !!s.closed).map((p) => ({ type: "poly", layer, v: straight(p), closed: true }));
-    case "poly": return [{ type: "poly", layer, v: bulgePath(s.pts, s.radii, !s.open), closed: !s.open }];
+    case "poly": return [{ type: "poly", layer, v: bulgePath(s.pts, s.radii, !s.open, s.bulges), closed: !s.open }];
   }
 }
 
@@ -156,18 +158,6 @@ export function planBounds(es: PlanEntity[]): { min: SkPt; max: SkPt } | null {
     });
   }
   return x0 <= x1 ? { min: [x0, y0], max: [x1, y1] } : null;
-}
-
-/** The arc a bulge draws from a to b: centre, radius, start angle and signed sweep (radians). */
-export function bulgeArc(a: SkPt, b: SkPt, bulge: number): { c: SkPt; r: number; a0: number; sweep: number } | null {
-  const d = dist(a, b);
-  if (!bulge || d < 1e-12) return null;
-  const sweep = 4 * Math.atan(bulge), r = d / (2 * Math.abs(Math.sin(sweep / 2)));
-  // The centre is on the chord's perpendicular, to the left of a→b for an anticlockwise arc under 180°.
-  const m: SkPt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], h = (d / 2) / Math.tan(sweep / 2);
-  const nx = -(b[1] - a[1]) / d, ny = (b[0] - a[0]) / d;
-  const c: SkPt = [m[0] + nx * h, m[1] + ny * h];
-  return { c, r, a0: Math.atan2(a[1] - c[1], a[0] - c[0]), sweep };
 }
 
 const num = (n: number) => { const s = (Math.round(n * 1e6) / 1e6).toString(); return s === "-0" ? "0" : s; };
