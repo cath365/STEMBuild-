@@ -35,6 +35,8 @@ import { MachineAudio } from "@/lib/workshop/audio";
 import { WorkshopViewport, type ViewBody } from "./viewport";
 import { PartEditor } from "./part-editor";
 import { PrinterPanel } from "./printer-panel";
+import { ComparePanel, CompareRig, CompareStage } from "./compare-lab";
+import { POWDER_FOR, type Estimate } from "@/lib/print/compare";
 import { PowderPanel, PowderRig, PowderStage } from "./powder-lab";
 import { ResinPanel, ResinRig, ResinStage } from "./resin-lab";
 import { PrinterRig } from "./printer-rig";
@@ -78,10 +80,12 @@ export function Workshop() {
   const [quality, setQuality] = useState<Quality>(() => (typeof window !== "undefined" && lowPowerGraphics() ? "low" : "high"));
   const printerHost = useRef<HTMLDivElement>(null);
   // 3D print technology: filament (FDM, the 3D printer rig) resin (SLA / MSLA / DLP) or powder (SLS, metal, binder jetting).
-  const [printTech, setPrintTech] = useState<"fdm" | "resin" | "powder">("fdm");
+  const [printTech, setPrintTech] = useState<"compare" | "fdm" | "resin" | "powder">("fdm");
+  const [compareRig] = useState(() => new CompareRig());
+  const [fdmPart, setFdmPart] = useState<string | undefined>(undefined);
   const [resinRig] = useState(() => new ResinRig());
   const [powderRig] = useState(() => new PowderRig());
-  useEffect(() => () => { resinRig.dispose(); powderRig.dispose(); }, [resinRig, powderRig]);
+  useEffect(() => () => { resinRig.dispose(); powderRig.dispose(); compareRig.dispose(); }, [resinRig, powderRig, compareRig]);
   const project = useMemo(() => (raw ? parseProject(raw) : null), [raw]);
   // Undo / redo: each step keeps the project and the part being designed (saved or not), so one
   // Ctrl+Z reverses one command wherever it was made.
@@ -465,6 +469,15 @@ export function Workshop() {
     </details>
   </div>;
 
+  // Open the process chosen in the comparison, with the same part, number and printer.
+  const openProcess = (e: Estimate, part: PartDef) => {
+    const tech = e.process === "fdm" ? "fdm" : e.process === "resin" ? "resin" : "powder", key = `${part.id}@${part.revision}`;
+    const opened = e.process === "fdm" ? !rig?.machine.printing : e.process === "resin" ? resinRig.openFor(resinRig.printerId, key)
+      : powderRig.openWith(POWDER_FOR[e.process], key, { layerHeight: e.layerHeight, copies: Math.max(1, Math.min(compareRig.made, e.perBuild)) });
+    if (opened && e.process === "fdm") setFdmPart(part.id);
+    if (!opened) note("warn", "That printer is still printing another part. Cancel or finish it first, then open this one.");
+    setPrintTech(tech);
+  };
   let right: React.ReactNode = null;
   if (mode === "part" && editing) right = <PartEditor part={editing} onChange={(p) => editPart(p, `part:${groupKey(changedPath(editing, p))}`)} result={editMesh?.result} error={editMesh?.error} onSave={(d) => { const next = { ...d, revision: (project.parts.find((p) => p.id === d.id)?.revision ?? d.revision - 1) + 1 }; setEditing(next); savePart(next); }} onPlace={(d) => addCustom(d)}
     onSplit={(pieces, assemble) => {
@@ -484,9 +497,10 @@ export function Workshop() {
       note("info", `${editing.name} cut into ${pieces.length} pieces.${assemble ? " They are put together and glued in the assembly (use Explode to see them apart)." : ""} Print them one by one from Print…, then glue them with pegs or 3 mm filament in the peg holes.`);
       setEditing(pieces[0]);
     }} />;
+  else if (mode === "print" && printTech === "compare") right = rig ? <ComparePanel rig={compareRig} parts={project.parts} printer={rig.printer} resinPrinterId={resinRig.printerId} onOpen={openProcess} /> : null;
   else if (mode === "print" && printTech === "resin") right = <ResinPanel rig={resinRig} parts={project.parts} onLog={note} />;
   else if (mode === "print" && printTech === "powder") right = <PowderPanel rig={powderRig} parts={project.parts} onLog={note} />;
-  else if (mode === "print") right = rig ? <PrinterPanel key={rig.printer.id} rig={rig} onGcode={(name, text, printer) => setGcodes((g) => [{ name, text, printer, at: Date.now() }, ...g.filter((x) => x.name !== name)].slice(0, 5))} parts={project.parts} quality={quality} onQuality={setQuality} onLog={note}
+  else if (mode === "print") right = rig ? <PrinterPanel key={rig.printer.id} startPart={fdmPart} rig={rig} onGcode={(name, text, printer) => setGcodes((g) => [{ name, text, printer, at: Date.now() }, ...g.filter((x) => x.name !== name)].slice(0, 5))} parts={project.parts} quality={quality} onQuality={setQuality} onLog={note}
       onPrinter={(id) => { if (rig.machine.printing) return; rig.dispose(); setRig(new PrinterRig(PRINTER_BY_ID[id])); }}
       onSavePrinted={(def, printed) => savePart(def, { printed })}
       onPrinted={(def, record) => recordPrint(def, record)}
@@ -527,7 +541,7 @@ export function Workshop() {
       left={mode === "print" ? { title: "Project files", content: files, defaultSize: 230 } : { title: "Engineering library", content: library, defaultSize: 270 }}
       right={{ title: mode === "print" ? "Printer" : "Properties", content: mode === "print" ? <>
         <div className="pcb-seg ws-print-tech" role="radiogroup" aria-label="Printing technology" data-testid="print-tech">
-          {([["fdm", "Filament (FDM)"], ["resin", "Resin (SLA / MSLA / DLP)"], ["powder", "Powder (SLS / metal / binder)"]] as const).map(([t, l]) => <button key={t} type="button" role="radio" aria-checked={printTech === t} className={printTech === t ? "active" : ""} onClick={() => setPrintTech(t)}>{l}</button>)}
+          {([["compare", "Compare all"], ["fdm", "Filament (FDM)"], ["resin", "Resin (SLA / MSLA / DLP)"], ["powder", "Powder (SLS / metal / binder)"]] as const).map(([t, l]) => <button key={t} type="button" role="radio" aria-checked={printTech === t} className={printTech === t ? "active" : ""} onClick={() => setPrintTech(t)}>{l}</button>)}
         </div>{right}</> : right, defaultSize: 340 }}
       bottom={{ title: "Console", content: bottom, defaultSize: mode === "print" ? 120 : 150, defaultOpen: true }}>
       <div ref={host} className="ws-viewport" data-testid="workshop-viewport" style={mode === "print" ? { display: "none" } : undefined}
@@ -543,6 +557,7 @@ export function Workshop() {
           else { const m = myParts.find((x) => x.def.id === item.id); if (m) addCustom(structuredClone(m.def), at); }
         }} />
       {mode === "print" ? <div ref={printerHost} className="ws-viewport ws-printer-stage" data-printer-stage data-testid="printer-stage" style={printTech !== "fdm" ? { display: "none" } : undefined} /> : null}
+      {mode === "print" && printTech === "compare" && rig ? <CompareStage rig={compareRig} parts={project.parts} printer={rig.printer} resinPrinterId={resinRig.printerId} onOpen={openProcess} /> : null}
       {mode === "print" && printTech === "resin" ? <ResinStage rig={resinRig} /> : null}
       {mode === "print" && printTech === "powder" ? <PowderStage rig={powderRig} /> : null}
       {mode === "print" && rig && printTech === "fdm" ? <MachineControls rig={rig} parts={project.parts}

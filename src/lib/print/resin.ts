@@ -81,9 +81,9 @@ export const DEFAULT_RESIN: ResinSettings = { layerHeight: 0.05, tilt: 30, suppo
 
 // ---------- kernel subset (manifold-3d) ----------
 export type CS = { area(): number; isEmpty(): boolean; offset(d: number, join: string, miter?: number, seg?: number): CS; subtract(o: CS): CS; intersect(o: CS): CS; simplify(eps: number): CS; toPolygons(): Pt[][]; extrude(h: number): M; translate(v: number[]): CS; delete(): void };
-export type M = { subtract(o: M): M; decompose(): M[]; slice(z: number): CS; boundingBox(): { min: number[]; max: number[] }; rotate(v: number[]): M; scale(v: number[]): M; translate(v: number[]): M; volume(): number; delete(): void };
+export type M = { getMesh(): { numProp: number; vertProperties: Float32Array; triVerts: Uint32Array; mergeFromVert?: Uint32Array; mergeToVert?: Uint32Array }; subtract(o: M): M; decompose(): M[]; slice(z: number): CS; boundingBox(): { min: number[]; max: number[] }; rotate(v: number[]): M; scale(v: number[]): M; translate(v: number[]): M; volume(): number; delete(): void };
 export type ResinKernel = {
-  Manifold: { cylinder(h: number, r1: number, r2?: number, seg?: number): M; union(ms: M[]): M };
+  Manifold: { cylinder(h: number, r1: number, r2?: number, seg?: number): M; union(ms: M[]): M; compose(ms: M[]): M };
   CrossSection: { new (p: Pt[][], fill?: string): CS; hull(cs: (CS | Pt[][])[]): CS; circle(r: number, seg?: number): CS };
 };
 
@@ -166,22 +166,20 @@ export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: Res
   const partMl = placed.volume() / 1000;
 
   // Supports: from the part's own layers, every island and every overhang beyond the self-supporting angle.
-  const supports: SupportPoint[] = [];
-  let build = placed;
+  const supports: SupportPoint[] = [], tip = Math.min(1.5, s.liftHeight / 2);
+  let sectionAt: ReturnType<typeof supportedSections> | null = null, raft: { polys: Pt[][]; area: number } | null = null, top = pb.max[2];
   if (s.supports) {
     supports.push(...findSupports(placed, { h, lag, selfSupportDeg: s.selfSupportDeg, spacing: s.spacing, base: s.raftThickness,
       keep: (p) => !blocksDrain(drains, p.x, p.y, p.base, p.z, s.shaftDiameter) }));   // the roof of a small hole holds itself
-    const solids: M[] = [placed, ...supportSolids(k, supports, h, Math.min(1.5, s.liftHeight / 2), s.shaftDiameter, s.tipDiameter)];
+    if (supports.length) sectionAt = supportedSections(k, placed, supports, h, tip, s.shaftDiameter, s.tipDiameter);
+    for (const p of supports) top = Math.max(top, p.z + h);
     // Raft: the outline around every support that stands on it, 2 mm wider.
     const feet = supports.filter((p) => !p.onPart).map((p) => k.CrossSection.circle(s.shaftDiameter / 2, 12).translate([p.x, p.y]));
     if (feet.length) {
-      const hull = k.CrossSection.hull(feet);
-      const wide = hull.offset(2, "Round", 2, 16); hull.delete();
-      solids.push(wide.extrude(s.raftThickness)); wide.delete();
+      const hull = k.CrossSection.hull(feet), wide = hull.offset(2, "Round", 2, 16); hull.delete();
+      raft = { polys: wide.toPolygons(), area: wide.area() }; wide.delete();
     }
     for (const f of feet) f.delete();
-    build = k.Manifold.union(solids);
-    for (const m of solids) if (m !== placed) m.delete();
     const unheld = supports.length === 0;
     if (unheld) issues.push({ severity: "warning", message: "No supports were needed, so nothing holds the part above the plate: lower it onto the plate (supports off) or tilt it." });
   } else if (s.tilt !== 0) {
@@ -199,17 +197,22 @@ export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: Res
     if (!s.supports) issues.push({ severity: "warning", message: "The inside ceiling of the cavity hangs unsupported and may sag or tear: turn supports on, or tilt the part." });
     else if (insideSupports) issues.push({ severity: "info", message: `${insideSupports} supports stand inside the cavity. They hold its ceiling and stay in the finished part.` });
   }
-  // Resin shut in: measured on the finished build, so it also catches cavities designed into the part.
-  const voids = sealedVoids(build), trappedMl = voids.volume / 1000;
+  // Resin shut in, also in cavities designed into the part. Columns that stand on the part are fused with it for
+  // this, as they could plug a hole; those from the raft only touch it from below.
+  const onPart = supports.filter((p) => p.onPart);
+  let checked = placed;
+  if (onPart.length) { const solids = supportSolids(k, onPart, h, tip, s.shaftDiameter, s.tipDiameter); checked = k.Manifold.union([placed, ...solids]); for (const m of solids) m.delete(); }
+  const voids = sealedVoids(checked), trappedMl = voids.volume / 1000;
+  if (checked !== placed) checked.delete();
   if (voids.count) issues.push({ severity: "warning", message: `${voids.count === 1 ? "A closed cavity has" : `${voids.count} closed cavities have`} no way out: ${trappedMl.toFixed(2)} ml of liquid resin stays inside. It can leak or crack the part later, and washing cannot reach it. ${cavities ? "Add drain holes." : "Add a hole to it in the part editor."}` });
-  const totalMl = build.volume() / 1000;
 
   // Slice the whole build at the middle of each layer.
-  const top = build.boundingBox().max[2];
+  let supportMl = 0;
   const layers: ResinLayer[] = [];
   for (let i = 0, z = h / 2; z < top; i++, z += h) {
-    const cs = build.slice(z);
-    const polys = cs.toPolygons(), area = cs.area(); cs.delete();
+    const under = s.supports && z < s.raftThickness, at = sectionAt && !under ? sectionAt(z) : null;
+    const { polys, area } = at ?? (under ? raft ?? { polys: [], area: 0 } : whole(placed, z));
+    supportMl += ((at ? at.extra : under ? area : 0) * Math.min(h, top - z + h / 2)) / 1000;
     const layer: ResinLayer = { index: i, z: Math.round((z + h / 2) * 1e6) / 1e6, polys, area, exposure: printer.tech === "sla" ? 0 : i < printer.timing.bottomLayers ? printer.timing.bottomExposure : printer.timing.exposure, seconds: 0 };
     if (printer.tech === "sla") {
       // The laser traces the outlines, then fills with hatch lines one spot apart, turned 90° each layer.
@@ -220,7 +223,6 @@ export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: Res
     layer.seconds = layerSeconds(printer, i, layer.vectorMm);
     layers.push(layer);
   }
-  if (build !== placed) build.delete();
   placed.delete();
   // Peel force scales with the largest layer; a first layer much smaller than that tears off the plate.
   // Anything cured with nothing under it (supports off, or a piece the supports missed) is lost.
@@ -231,7 +233,7 @@ export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: Res
   const cup = suction(k, layers);
   if (cup) issues.push({ severity: "warning", message: `Suction cup from ${cup.fromZ.toFixed(1)} to ${cup.toZ.toFixed(1)} mm: a ${cup.area.toFixed(0)} mm² hollow opens only towards the film, so each peel can pull on it with up to ${cup.force.toFixed(0)} N. ${cavities && !s.drains ? "Add drain holes" : "Add a vent hole near the plate end"}, or turn the part over.` });
   const seconds = layers.reduce((t, l) => t + l.seconds, 0);
-  return { printer, settings: s, layers, supports, issues, height: top, partMl, supportMl: Math.max(0, totalMl - partMl), seconds, footprint, solidMl, cavities, drains, insideSupports, trappedMl, suction: cup };
+  return { printer, settings: s, layers, supports, issues, height: top, partMl, supportMl, seconds, footprint, solidMl, cavities, drains, insideSupports, trappedMl, suction: cup };
 }
 
 /**
@@ -284,24 +286,83 @@ export function findSupports(part: M, o: { h: number; lag: number; selfSupportDe
   return supports;
 }
 
+/** Marks every column closer to another than their width, so that they touch. `all` must be sorted by x. */
+function crowd(all: { x: number; y: number; crowded: boolean }[], width: number) {
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length && all[j].x - all[i].x <= width; j++)
+    if (Math.hypot(all[j].x - all[i].x, all[j].y - all[i].y) <= width) all[i].crowded = all[j].crowded = true;
+}
 /** The support columns: a straight shaft and a cone to the contact, reaching one layer into the part. */
 export function supportSolids(k: ResinKernel, supports: SupportPoint[], h: number, tip: number, shaftDiameter: number, tipDiameter: number): M[] {
-  const solids: M[] = [];
-  for (const p of supports) {
-    const shaftTop = p.z - tip;
-    if (shaftTop > p.base + 0.05) solids.push(k.Manifold.cylinder(shaftTop - p.base, shaftDiameter / 2, shaftDiameter / 2, 12).translate([p.x, p.y, p.base]));
-    const tipStart = Math.max(p.base, shaftTop);
-    solids.push(k.Manifold.cylinder(p.z + h - tipStart, shaftDiameter / 2, tipDiameter / 2, 12).translate([p.x, p.y, tipStart]));
+  const solids: M[] = [], shafts: M[] = [], cones: M[] = [];
+  const all = supports.map((p) => ({ ...p, crowded: false })).sort((a, b) => a.x - b.x);
+  crowd(all, shaftDiameter + 0.01);
+  for (const p of all) {
+    const put = (m: M, z: number, list: M[]) => { (p.crowded ? solids : list).push(m.translate([p.x, p.y, z])); m.delete(); };
+    const shaftTop = p.z - tip, tipStart = Math.max(p.base, shaftTop);
+    if (shaftTop > p.base + 0.05) put(k.Manifold.cylinder(shaftTop - p.base, shaftDiameter / 2, shaftDiameter / 2, 12), p.base, shafts);
+    put(k.Manifold.cylinder(p.z + h - tipStart, shaftDiameter / 2, tipDiameter / 2, 12), tipStart, cones);
   }
+  // Columns that stand apart go in as one body each for shafts and cones: fusing a thousand one by one takes a minute.
+  for (const list of [shafts, cones]) if (list.length) { solids.push(k.Manifold.compose(list)); for (const m of list) m.delete(); }
   return solids;
 }
 
+/**
+ * Sections through a part and its supports, the same as slicing them fused into one solid. With hundreds of
+ * supports nearly every outline is a plain column, so only the part is sliced, each column's outline is made
+ * once and shared by all its layers, and only columns that touch the part (or each other) are merged with it.
+ */
+export function supportedSections(k: ResinKernel, part: M, supports: SupportPoint[], h: number, tip: number, shaftDiameter: number, tipDiameter: number) {
+  const R = shaftDiameter / 2, r = tipDiameter / 2, unit = k.CrossSection.circle(1, 12), ring = unit.toPolygons()[0], unitArea = unit.area(); unit.delete();
+  const all = supports.map((p) => {
+    const tipStart = Math.max(p.base, p.z - tip), top = p.z + h, shaft = p.z - tip > p.base + 0.05;
+    return { ...p, tipStart, top, from: shaft ? p.base : tipStart, loop: ring.map(([x, y]): Pt => [p.x + x * R, p.y + y * R]), crowded: false, hit: -1 };
+  }).sort((a, b) => a.x - b.x);
+  crowd(all, 2 * R + 0.01);
+  const firstFrom = (x: number) => { let a = 0, b = all.length; while (a < b) { const m = (a + b) >> 1; if (all[m].x < x) a = m + 1; else b = m; } return a; };
+  let mark = 0;
+  return (z: number): { polys: Pt[][]; area: number; extra: number } => {
+    const cs = part.slice(z), own = cs.toPolygons(); mark++;
+    for (const loop of own) for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+      const [x1, y1] = loop[j], [x2, y2] = loop[i], hi = Math.max(x1, x2) + R, dx = x2 - x1, dy = y2 - y1, len = dx * dx + dy * dy;
+      for (let n = firstFrom(Math.min(x1, x2) - R); n < all.length && all[n].x <= hi; n++) {
+        const p = all[n], t = len ? Math.max(0, Math.min(1, ((p.x - x1) * dx + (p.y - y1) * dy) / len)) : 0;
+        if (Math.hypot(p.x - x1 - t * dx, p.y - y1 - t * dy) <= R + 1e-6) p.hit = mark;
+      }
+    }
+    const alone: Pt[][] = [], merge: Pt[][] = [];
+    const bare = cs.area(); let area = bare;
+    cs.delete();
+    for (const p of all) {
+      if (z < p.from || z >= p.top) continue;
+      const q = z < p.tipStart ? R : R + ((r - R) * (z - p.tipStart)) / (p.top - p.tipStart);
+      const loop = q === R ? p.loop : ring.map(([x, y]): Pt => [p.x + x * q, p.y + y * q]);
+      // Between its ends a column's middle is outside the part by construction (see findSupports).
+      if (p.crowded || p.hit === mark || ((z < p.base + 2 * h || z > p.z - 2 * h) && inside(own, p.x, p.y))) merge.push(loop);
+      else { alone.push(loop); area += unitArea * q * q; }
+    }
+    if (!merge.length) return { polys: alone.length ? [...own, ...alone] : own, area, extra: area - bare };
+    const one = new k.CrossSection([...own, ...merge], "Positive"), polys = one.toPolygons(), before = own.reduce((t, l) => t + signedArea(l), 0);
+    area += one.area() - before; one.delete();
+    return { polys: [...polys, ...alone], area, extra: area - bare };
+  };
+}
+
+type Box = [number, number, number, number];
+const boxes = new WeakMap<Pt[][], { box: Box[]; same: Set<Pt[]> }>();
+function boxOf(o: Pt[]): Box {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of o) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return [x0, x1, y0, y1];
+}
 /** Nothing of `below` touches this outline: no vertex of either lies inside the other. */
 function isIsland(outline: Pt[], below: Pt[][]) {
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-  for (const [x, y] of outline) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-  // Usually the first corner already rests on the layer below; corners outside the outline's box cannot be in it.
-  return !outline.some(([x, y]) => inside(below, x, y)) && !below.some((p) => p.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inside([outline], x, y)));
+  let all = boxes.get(below);
+  if (!all) boxes.set(below, all = { box: below.map(boxOf), same: new Set(below) });
+  if (all.same.has(outline)) return false;   // the same support column, one layer up
+  // A loop whose box is clear of the outline's cannot matter. With hundreds of supports that is nearly all of them.
+  const [x0, x1, y0, y1] = boxOf(outline), close = below.filter((_, i) => { const b = all.box[i]; return b[1] >= x0 && b[0] <= x1 && b[3] >= y0 && b[2] <= y1; });
+  return !outline.some(([x, y]) => inside(close, x, y)) && !close.some((p) => p.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inside([outline], x, y)));
 }
 /** A point inside the outline: its centroid if that is inside, else the middle of a horizontal chord. */
 function interiorPoint(o: Pt[]): Pt {
@@ -314,6 +375,8 @@ function interiorPoint(o: Pt[]): Pt {
   xs.sort((p, q) => p - q);
   return [(xs[0] + xs[1]) / 2, y];
 }
+/** One plain slice of a solid. */
+function whole(m: M, z: number) { const cs = m.slice(z), polys = cs.toPolygons(), area = cs.area(); cs.delete(); return { polys, area }; }
 function signedArea(p: Pt[]) { let a = 0; for (let i = 0; i < p.length; i++) { const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length]; a += x1 * y2 - x2 * y1; } return a / 2; }
 
 /**

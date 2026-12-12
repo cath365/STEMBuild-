@@ -22,6 +22,8 @@ export class LayerRig<P, M extends Machine> {
   getSnapshot = () => this.version;
   emit() { this.version++; for (const f of this.listeners) f(); }
   setPrinter(id: string) { if (this.printing) return; this.stop(); this.printerId = id; this.plan = null; this.machine = null; this.emit(); }
+  /** Set up a printer for a part chosen elsewhere (the comparison). Refused while it is printing. */
+  openFor(id: string, key: string) { if (this.printing) return false; this.setPrinter(id); this.partKey = key; this.emit(); return true; }
   setPlan(plan: P, name: string, key: string) { this.stop(); this.plan = plan; this.partName = name; this.partKey = key; this.machine = this.makeMachine(plan); this.view = 0; this.emit(); }
   setView(i: number) { this.view = i; this.emit(); }
   setSpeed(s: number) { this.speed = s; this.emit(); }

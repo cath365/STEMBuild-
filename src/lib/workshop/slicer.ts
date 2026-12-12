@@ -130,16 +130,20 @@ export function hatch(polys: Pt[][], spacing: number, angle: number): Pt[][] {
   const rot = ([x, y]: Pt): Pt => [x * c + y * s, -x * s + y * c];      // into the hatch frame
   const back = ([u, v]: Pt): Pt => [u * c - v * s, u * s + v * c];
   const rp = polys.map((p) => p.map(rot));
-  const vs = rp.flat().map((p) => p[1]);
-  const v0 = Math.min(...vs), v1 = Math.max(...vs);
-  const out: Pt[][] = [];
+  let v0 = Infinity, v1 = -Infinity;
+  for (const p of rp) for (const [, y] of p) { v0 = Math.min(v0, y); v1 = Math.max(v1, y); }
+  const out: Pt[][] = [], lines: number[] = [];
+  for (let v = Math.ceil(v0 / spacing) * spacing + spacing / 2; v < v1; v += spacing) lines.push(v);
+  // Each edge visits only the lines it crosses (one spare on each side for rounding).
+  const crossings: number[][] = lines.map(() => []);
+  for (const p of rp) for (let i = 0; i < p.length; i++) {
+    const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length];
+    const from = Math.max(0, Math.floor((Math.min(y1, y2) - lines[0]) / spacing) - 1), to = Math.min(lines.length - 1, Math.ceil((Math.max(y1, y2) - lines[0]) / spacing) + 1);
+    for (let j = from; j <= to; j++) { const v = lines[j]; if ((y1 > v) !== (y2 > v)) crossings[j].push(x1 + ((v - y1) * (x2 - x1)) / (y2 - y1)); }
+  }
   let flip = false;
-  for (let v = Math.ceil(v0 / spacing) * spacing + spacing / 2; v < v1; v += spacing) {
-    const xs: number[] = [];
-    for (const p of rp) for (let i = 0; i < p.length; i++) {
-      const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length];
-      if ((y1 > v) !== (y2 > v)) xs.push(x1 + ((v - y1) * (x2 - x1)) / (y2 - y1));
-    }
+  for (let j = 0; j < lines.length; j++) {
+    const v = lines[j], xs = crossings[j];
     xs.sort((m, n) => m - n);
     const segs: Pt[][] = [];
     for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > spacing * 0.2) segs.push([back([xs[i], v]), back([xs[i + 1], v])]);

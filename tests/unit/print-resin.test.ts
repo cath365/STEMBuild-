@@ -1,7 +1,7 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import Module from "manifold-3d";
-import { DEFAULT_RESIN, finishSteps, RESIN_BY_ID, layerMask, layerSeconds, planResin, type ResinKernel, type ResinPlan } from "../../src/lib/print/resin";
+import { DEFAULT_RESIN, finishSteps, RESIN_BY_ID, layerMask, findSupports, layerSeconds, planResin, supportedSections, supportSolids, type ResinKernel, type ResinPlan } from "../../src/lib/print/resin";
 import type { Pt } from "../../src/lib/workshop/slicer";
 
 type Solid = Parameters<typeof planResin>[1];
@@ -235,4 +235,32 @@ test("a part too thin to hollow prints solid and says so", () => {
   const r = plan(box(20, 10, 3), form4, { ...flat, wall: 2 });
   assert.equal(r.cavities, 0); assert.ok(Math.abs(r.partMl - 0.6) < 1e-9);
   assert.equal(errorsAnd(r, /Nothing to hollow/).length, 1);
+});
+
+test("layers built from the part and its columns equal slices of the solid with every column fused in", () => {
+  // A table over a block, tilted: columns from the raft, columns standing on the part, and some crowded together.
+  const pieces = [box(30, 30, 3), box(4, 4, 20).translate([13, 13, 0]), box(26, 30, 3).translate([2, 0, 18])];
+  const raw = k.Manifold.union(pieces), turned = raw.rotate([20, 10, 0]), part = turned.translate([0, 0, 5 - turned.boundingBox().min[2]]);
+  const sup = findSupports(part, { h: 0.1, lag: 1, selfSupportDeg: 45, spacing: 3, base: 1 });
+  sup.push({ ...sup[5], x: sup[5].x + 0.6 });
+  assert.ok(sup.some((p) => p.onPart) && sup.some((p) => !p.onPart), String(sup.length));
+  const columns = supportSolids(k, sup, 0.1, 1.5, 1, 0.4), fused = k.Manifold.union([part, ...columns]);
+  const at = supportedSections(k, part, sup, 0.1, 1.5, 1, 0.4);
+  let extra = 0;
+  for (let z = 1.05; z < fused.boundingBox().max[2]; z += 0.1) {
+    const cs = fused.slice(z), got = at(z), sum = got.polys.reduce((t, p) => t + area(p), 0);
+    // Within 0.01 mm² or 0.1 %: the fused solid's corners are rounded to the kernel's own tolerance.
+    const tol = Math.max(0.01, cs.area() * 1e-3);
+    assert.ok(Math.abs(cs.area() - got.area) < tol, `z ${z}: ${got.area} should be ${cs.area()}`);
+    assert.ok(Math.abs(sum - got.area) < tol, `z ${z}: outlines ${sum}, area ${got.area}`);
+    cs.delete(); extra += got.extra * 0.1;
+  }
+  assert.ok(Math.abs(extra - (fused.volume() - part.volume())) < 0.01 * extra, `${extra} mm³ of supports, fused ${fused.volume() - part.volume()}`);
+  for (const m of [...pieces, raw, turned, part, fused, ...columns]) m.delete();
+});
+
+test("a 100 × 100 mm plate, with about a thousand supports, is planned and fully held", () => {
+  const r = plan(box(100, 100, 5), form4, DEFAULT_RESIN);
+  assert.ok(r.supports.length > 500 && r.layers.length > 1000);
+  assert.equal(r.issues.filter((i) => i.severity === "error").length, 0, JSON.stringify(r.issues));
 });

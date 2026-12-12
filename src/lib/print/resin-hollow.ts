@@ -105,9 +105,20 @@ export const blocksDrain = (drains: Drain[], x: number, y: number, base: number,
 
 /** Spaces completely closed in by the solid (they come out of the kernel as inside-out pieces): how many, and their volume, mm³. */
 export function sealedVoids(solid: M) {
-  const pieces = solid.decompose();
-  const v = pieces.map((p) => p.volume()).filter((x) => x < -0.5); for (const p of pieces) p.delete();
-  return { count: v.length, volume: v.reduce((a, b) => a - b, 0) };
+  // Group the triangles into separate shells (what decompose() does, which takes a minute with 1000 supports).
+  const m = solid.getMesh(), n = m.numProp, v = m.vertProperties, t = m.triVerts;
+  const up = Int32Array.from({ length: v.length / n }, (_, i) => i);
+  const root = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  const join = (a: number, b: number) => { up[root(a)] = root(b); };
+  for (let i = 0; i < (m.mergeFromVert?.length ?? 0); i++) join(m.mergeFromVert![i], m.mergeToVert![i]);
+  for (let i = 0; i < t.length; i += 3) { join(t[i], t[i + 1]); join(t[i], t[i + 2]); }
+  const shells = new Map<number, number>();
+  for (let i = 0; i < t.length; i += 3) {
+    const [a, b, c] = [t[i] * n, t[i + 1] * n, t[i + 2] * n], r = root(t[i]);
+    shells.set(r, (shells.get(r) ?? 0) + (v[a] * (v[b + 1] * v[c + 2] - v[b + 2] * v[c + 1]) + v[a + 1] * (v[b + 2] * v[c] - v[b] * v[c + 2]) + v[a + 2] * (v[b] * v[c + 1] - v[b + 1] * v[c])) / 6);
+  }
+  const inner = [...shells.values()].filter((x) => x < -0.5);
+  return { count: inner.length, volume: inner.reduce((x, y) => x - y, 0) };
 }
 
 /** Air pressure, N/mm²: the most a cavity closed against the film can pull back when the layer is peeled. */

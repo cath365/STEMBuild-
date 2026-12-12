@@ -26,6 +26,8 @@ import type { PrinterRig } from "./printer-rig";
 import { componentsFor, type ComponentId, type Quality } from "./printer-scene";
 
 type Props = {
+  /** The part to show first, when opened from the comparison. */
+  startPart?: string;
   rig: PrinterRig;
   parts: PartDef[];
   quality: Quality;
@@ -46,10 +48,10 @@ const download = (data: BlobPart, type: string, name: string) => { const a = doc
 export const fmtTime = (s: number) => (s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 type Sliced = { out: SliceOutput; check: GcodeCheck; issues: SliceIssue[]; partId: string; heat: number; motion: number; lineWidth: number };
 
-export function PrinterPanel({ rig, parts, quality, onQuality, onPrinter, onLog, onSavePrinted, onPrinted, onAssemble, printedIds, onGcode }: Props) {
+export function PrinterPanel({ startPart, rig, parts, quality, onQuality, onPrinter, onLog, onSavePrinted, onPrinted, onAssemble, printedIds, onGcode }: Props) {
   const snap = useSyncExternalStore(rig.subscribe, rig.getSnapshot, rig.getSnapshot);
   const printer = rig.printer;
-  const [partId, setPartId] = useState(parts[0]?.id ?? "");
+  const [partId, setPartId] = useState(startPart ?? parts[0]?.id ?? "");
   const [material, setMaterial] = useState<Material>("PLA");
   const [settings, setSettings] = useState<SliceSettings>(DEFAULT_SETTINGS);
   const [nozzle, setNozzle] = useState(printer.nozzle);

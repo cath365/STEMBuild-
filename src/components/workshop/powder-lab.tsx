@@ -22,14 +22,19 @@ const ABOUT = {
 const grams = (g: number) => (g >= 1000 ? `${(g / 1000).toFixed(2)} kg` : `${g.toFixed(1)} g`);
 const mm = (v: number[]) => v.map((x) => x.toFixed(1)).join(" × ");
 
-export class PowderRig extends LayerRig<PowderPlan, PowderMachine> { constructor() { super("formlabs-fuse-1-30w", (p) => new PowderMachine(p)); } }
+export class PowderRig extends LayerRig<PowderPlan, PowderMachine> {
+  /** Settings to start from when opened from the comparison. */
+  opening: Partial<PowderSettings> = {};
+  constructor() { super("formlabs-fuse-1-30w", (p) => new PowderMachine(p)); }
+  openWith(id: string, key: string, opening: Partial<PowderSettings>) { if (!this.printing) this.opening = opening; return this.openFor(id, key); }
+}
 
 export function PowderPanel({ rig, parts, onLog }: { rig: PowderRig; parts: PartDef[]; onLog: (kind: "info" | "warn" | "error", text: string) => void }) {
   useSyncExternalStore(rig.subscribe, rig.getSnapshot, rig.getSnapshot);
   const printer = POWDER_BY_ID[rig.printerId], tech = printer.tech;
   const [partId, setPartId] = useState(parts.find((p) => rig.partKey === keyOf(p))?.id ?? parts[0]?.id ?? "");
   const part = parts.find((p) => p.id === partId) ?? parts[0];
-  const [s, setS] = useState<PowderSettings>(() => rig.plan?.settings ?? { ...DEFAULT_POWDER, layerHeight: printer.layerHeights[0] });
+  const [s, setS] = useState<PowderSettings>(() => rig.plan?.settings ?? { ...DEFAULT_POWDER, layerHeight: printer.layerHeights[0], ...(printer.layerHeights.includes(rig.opening.layerHeight ?? 0) ? rig.opening : {}) });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const plan = rig.plan, m = rig.machine, state = m?.state ?? "idle";

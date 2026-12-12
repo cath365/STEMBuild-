@@ -10,7 +10,7 @@
 // Sections come from the manifold-3d kernel, laser lines from the same hatch the machine would scan.
 
 import { hatch, type Pt } from "@/lib/workshop/slicer";
-import { findSupports, supportSolids, type FinishStep, type M, type ResinIssue, type ResinKernel, type SupportPoint } from "./resin";
+import { findSupports, supportedSections, type FinishStep, type M, type ResinIssue, type ResinKernel, type SupportPoint } from "./resin";
 import { sealedVoids } from "./resin-hollow";
 
 export type PowderTech = "sls" | "lpbf" | "bj";
@@ -114,6 +114,22 @@ export function powderLayerSeconds(p: PowderPrinter, h: number, vectorMm: number
 /** Laser energy put into the melted or sintered volume, J/mm³: too little leaves gaps, too much boils the metal. */
 export const energyDensity = (p: PowderPrinter, h: number) => (p.laser ? p.laser.watts / (p.laser.speed * p.laser.hatch * h) : 0);
 
+/**
+ * The height (above the part's own base) where a wall thinner than `wall` starts, or null: what is lost when
+ * the section is shrunk and grown back by half the least wall, if that goes on for 1 mm of height (a sharp
+ * edge lying flat is not a wall). Upright walls only; a thin flat plate is not found.
+ */
+export function thinWallAt(part: M, wall: number): number | null {
+  const { min, max } = part.boundingBox(), w = wall / 2 - Math.min(0.005, wall / 50);
+  for (let z = min[2] + 0.05, from = -1; z < max[2]; z += 0.25) {
+    const own = part.slice(z), small = own.offset(-w, "Miter", 2), back = small.offset(w + 0.01, "Miter", 2), lost = own.subtract(back);
+    const thin = lost.toPolygons().some((p) => polyArea(p) > wall * wall);
+    for (const c of [own, small, back, lost]) c.delete();
+    if (!thin) from = -1; else if (from < 0) from = z; else if (z - from >= 1) return Math.max(0, from - min[2] - 0.05);
+  }
+  return null;
+}
+
 export function planPowder(k: ResinKernel, part: M, printer: PowderPrinter, s: PowderSettings): PowderPlan {
   const issues: ResinIssue[] = [], h = s.layerHeight, metal = printer.tech === "lpbf", bj = printer.tech === "bj";
   const shrink = [s.shrinkX, s.shrinkY, s.shrinkZ];
@@ -154,39 +170,27 @@ export function planPowder(k: ResinKernel, part: M, printer: PowderPrinter, s: P
   });
 
   // Metal: supports between the plate and the part, and under every overhang.
-  let build = one, supports: SupportPoint[] = [];
+  let supports: SupportPoint[] = [];
   if (metal) {
     supports = findSupports(one, { h, lag: Math.max(1, Math.round(0.1 / h)), selfSupportDeg: s.selfSupportDeg, spacing: s.spacing, base: 0, onPlate: lift === 0 });
     if (!s.supports) {
       if (supports.length) issues.push({ severity: "error", message: `${supports.length} places overhang more than ${s.selfSupportDeg}° from vertical with nothing under them. Melted metal there curls up as it cools and the powder blade hits it: turn supports on, or turn the part.` });
       supports = [];
-    } else if (supports.length) {
-      const solids = [one, ...supportSolids(k, supports, h, 1, 0.8, 0.5)];
-      build = k.Manifold.union(solids);
-      for (const m of solids) if (m !== one) m.delete();
     }
   }
-  const supportMm3 = Math.max(0, build.volume() - partMm3);
 
-  const n = Math.ceil(tall / h - 1e-6), every = Math.max(1, Math.round(0.25 / h));
+  const n = Math.ceil(tall / h - 1e-6), thin = thinWallAt(one, printer.minWall);
   const sections: Pt[][][] = [], areas: number[] = [];
-  let thinFrom = -1, thin = -1, widest = 0;
+  const sectionAt = supports.length ? supportedSections(k, one, supports, h, 1, 0.8, 0.5) : null;
+  let widest = 0, supportMm3 = 0;
   for (let i = 0; i < n; i++) {
-    const z = Math.min((i + 0.5) * h, tall - 1e-4), cs = build.slice(z);
-    sections.push(cs.toPolygons()); areas.push(cs.area()); widest = Math.max(widest, cs.area());
-    // Thin walls of the part itself: what is lost when its section is shrunk and grown back by half the
-    // least wall, if that goes on for 1 mm of height (a sharp edge lying flat is not a wall).
-    if (thin < 0 && z > lift && i % every === 0) {
-      const own = build === one ? cs : one.slice(z), w = printer.minWall / 2 - 0.005;
-      const small = own.offset(-w, "Miter", 2), back = small.offset(w + 0.01, "Miter", 2), lost = own.subtract(back);
-      if (lost.toPolygons().some((p) => polyArea(p) > printer.minWall * printer.minWall)) { if (thinFrom < 0) thinFrom = i; if ((i - thinFrom) * h >= 1) thin = thinFrom; } else thinFrom = -1;
-      for (const c of [small, back, lost]) c.delete();
-      if (own !== cs) own.delete();
-    }
-    cs.delete();
+    const z = Math.min((i + 0.5) * h, tall - 1e-4), cs = sectionAt ? null : one.slice(z);
+    const at = cs ? { polys: cs.toPolygons(), area: cs.area() } : sectionAt!(z);
+    if ("extra" in at) supportMm3 += at.extra * h;
+    sections.push(at.polys); areas.push(at.area); widest = Math.max(widest, at.area);
+    cs?.delete();
   }
   const voids = sealedVoids(one), trappedG = (voids.volume / 1000) * printer.powderFill * printer.density;
-  if (build !== one) build.delete();
   one.delete();
 
   // Build layers: every copy's section at that height, the laser's path through them, and the time.
@@ -211,7 +215,7 @@ export function planPowder(k: ResinKernel, part: M, printer: PowderPrinter, s: P
   const toSolid = bj ? shrink.reduce((v, x) => v * (1 - x), 1) : 1;
   const partCm3 = (partMm3 * toSolid * s.copies) / 1000, supportCm3 = (supportMm3 * s.copies) / 1000;
 
-  if (thin >= 0) issues.push({ severity: "warning", message: `A wall ${Math.max(0, thin * h - lift).toFixed(1)} mm up is thinner than ${printer.minWall} mm, the least for ${printer.name}. ${bj ? "It can break while the part is still only glued powder" : "It may warp or not form"}: make it thicker.` });
+  if (thin !== null) issues.push({ severity: "warning", message: `A wall ${thin.toFixed(1)} mm up is thinner than ${printer.minWall} mm, the least for ${printer.name}. ${bj ? "It can break while the part is still only glued powder" : "It may warp or not form"}: make it thicker.` });
   if (voids.count) issues.push({ severity: "warning", message: `${voids.count === 1 ? "A closed cavity keeps" : `${voids.count} closed cavities keep`} ${trappedG.toFixed(1)} g of loose powder inside each part, for good. Add at least two holes of 3.5 mm or more to it in the part editor, so the powder can be blown out.` });
   if (metal && lift === 0 && areas[0] < 0.1 * widest) issues.push({ severity: "warning", message: `Only ${areas[0].toFixed(1)} mm² is welded to the plate, against ${widest.toFixed(0)} mm² in the widest layer: the part can pull itself loose. Turn supports on or give it a wider base.` });
   if (metal && widest > 2500) issues.push({ severity: "warning", message: `The widest layer is ${widest.toFixed(0)} mm² of solid metal. Large solid layers build up stress that bends the part or cracks it: hollow it out, tilt it, and stress-relieve it before it comes off the plate. (Rule of thumb: over 2500 mm².)` });
