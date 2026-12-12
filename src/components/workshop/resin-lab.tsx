@@ -10,7 +10,7 @@ import type { PartDef } from "@/lib/workshop/cad";
 import { planResinPrint } from "@/lib/workshop/kernel-client";
 import { forPrinting } from "@/lib/workshop/sketch";
 import { hatch, type Pt } from "@/lib/workshop/slicer";
-import { DEFAULT_RESIN, layerMask, RESIN_BY_ID, RESIN_PRINTERS, type ResinPlan, type ResinSettings } from "@/lib/print/resin";
+import { DEFAULT_RESIN, finishSteps, layerMask, RESIN_BY_ID, RESIN_PRINTERS, type ResinPlan, type ResinSettings } from "@/lib/print/resin";
 import { PHASE_TEXT, ResinMachine } from "@/lib/print/resin-machine";
 
 const fmt = (s: number) => (s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
@@ -131,14 +131,25 @@ export function ResinPanel({ rig, parts, onLog }: { rig: ResinRig; parts: PartDe
           <Num label="Self-supporting to (° from vertical)" value={s.selfSupportDeg} min={20} max={70} step={5} onChange={(v) => change({ ...s, selfSupportDeg: v })} />
         </div>
       </> : null}
+      <label className="pcb-check"><input type="checkbox" checked={s.wall > 0} onChange={(e) => change({ ...s, wall: e.target.checked ? 2 : 0 })} data-testid="resin-hollow" /> Hollow inside (saves resin, pulls less at each peel)</label>
+      {s.wall > 0 ? <>
+        <div className="ws-row">
+          <Num label="Wall (mm)" value={s.wall} min={0.8} max={10} step={0.2} onChange={(v) => change({ ...s, wall: v })} testid="resin-wall" />
+          <Num label="Drain hole Ø (mm)" value={s.drainDiameter} min={1.5} max={10} step={0.5} onChange={(v) => change({ ...s, drainDiameter: v })} testid="resin-drain-d" />
+        </div>
+        <label className="pcb-field"><span>Drain holes</span><select value={s.drains} onChange={(e) => change({ ...s, drains: Number(e.target.value) })} data-testid="resin-drains">
+          <option value={2}>Two: a vent and a drain (best)</option><option value={1}>One: the vent only</option><option value={0}>None: sealed</option></select></label>
+        <p className="pcb-muted">The holes go sideways through the nearest wall: a vent near the plate, so the hollow does not stick to the film like a suction cup, and a drain at the other end, its lowest point while it hangs, so the liquid resin runs out.</p>
+      </> : null}
       <p className="pcb-muted">Resin parts hang upside down from the plate and are peeled off the vat&apos;s film after every layer. Tilting (15–45°) makes each layer smaller, so the peel pulls less; supports hold every overhang and every piece that would otherwise start in mid-air. Holes come out at the drawn size (no FDM hole compensation).</p>
       <button type="button" onClick={() => void doSlice()} disabled={busy || rig.printing || !part} data-testid="resin-slice">{busy ? "Slicing…" : "Slice for resin"}</button>
       {error ? <p className="pcb-bad">{error}</p> : null}
     </details>
 
-    {plan ? <div data-testid="resin-result" data-layers={plan.layers.length} data-seconds={plan.seconds.toFixed(2)} data-supports={plan.supports.length}>
+    {plan ? <div data-testid="resin-result" data-layers={plan.layers.length} data-seconds={plan.seconds.toFixed(2)} data-supports={plan.supports.length} data-part-ml={plan.partMl.toFixed(4)} data-trapped-ml={plan.trappedMl.toFixed(4)} data-drains={plan.drains.length}>
       {stale && !rig.printing ? <p className="pcb-warn" data-testid="resin-stale">The part or settings changed since this was sliced. Slice again before printing.</p> : null}
       <p><b>{plan.layers.length}</b> layers of {Math.round(plan.settings.layerHeight * 1000)} µm · {plan.height.toFixed(2)} mm tall · <b>{fmt(plan.seconds)}</b> (estimate) · {plan.partMl.toFixed(2)} ml part + {plan.supportMl.toFixed(2)} ml supports and raft{plan.supports.length ? ` · ${plan.supports.length} supports` : ""}</p>
+      {plan.cavities ? <p data-testid="resin-hollow-result">Hollowed: {plan.partMl.toFixed(2)} ml instead of {plan.solidMl.toFixed(2)} ml ({Math.round((1 - plan.partMl / plan.solidMl) * 100)} % less resin in the part){plan.drains.length ? `, with ${plan.drains.map((d) => `a ${2 * d.r} mm ${d.kind} at ${d.z.toFixed(1)} mm from the plate`).join(" and ")}` : ", no drain holes"}.</p> : null}
       {plan.issues.length ? <ul className="ws-issues" data-testid="resin-issues">{plan.issues.map((i, k) => <li key={k} className={i.severity === "error" ? "pcb-bad" : i.severity === "warning" ? "pcb-warn" : "pcb-muted"} data-severity={i.severity}>{i.message}</li>)}</ul> : <p className="pcb-ok">✓ No problems found.</p>}
       <p className="pcb-muted">Time = for every layer: exposure{printer.tech === "sla" ? " (the laser's path length ÷ its scan speed)" : ` (${printer.timing.bottomExposure} s for the first ${printer.timing.bottomLayers}, then ${printer.timing.exposure} s; the whole layer at once, so it does not depend on how much is on the plate)`} + lift {printer.timing.liftMm} mm + lower + rest {printer.timing.restS} s. Resin printers take their own file (.ctb, .form, …) made by the maker&apos;s slicer; this lab shows what that file asks the machine to do.</p>
 
@@ -158,6 +169,11 @@ export function ResinPanel({ rig, parts, onLog }: { rig: ResinRig; parts: PartDe
         <label className="pcb-field"><span>Playback</span><select value={rig.speed} onChange={(e) => rig.setSpeed(Number(e.target.value))} data-testid="resin-speed">{SPEEDS.map((v) => <option key={v} value={v}>{v === 1 ? "Real time" : `${v}× faster`}</option>)}</select></label>
       </div>
       {plan.issues.some((i) => i.severity === "error") ? <p className="pcb-bad">Fix the errors above before printing.</p> : null}
+
+      <details key={state === "done" ? "after" : "before"} open={state === "done"}><summary>After the print: wash and cure</summary>
+        <ol className="ws-guide" data-testid="resin-finish">{finishSteps(plan).map((f) => <li key={f.title}><b>{f.title}.</b> {f.detail}</li>)}</ol>
+        <p className="pcb-muted">Times are typical for standard resin. Follow your resin&apos;s own data sheet where it differs.</p>
+      </details>
     </div> : null}
   </div>;
 }

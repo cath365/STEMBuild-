@@ -1,7 +1,7 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import Module from "manifold-3d";
-import { DEFAULT_RESIN, RESIN_BY_ID, layerMask, layerSeconds, planResin, type ResinKernel, type ResinPlan } from "../../src/lib/print/resin";
+import { DEFAULT_RESIN, finishSteps, RESIN_BY_ID, layerMask, layerSeconds, planResin, type ResinKernel, type ResinPlan } from "../../src/lib/print/resin";
 import type { Pt } from "../../src/lib/workshop/slicer";
 
 type Solid = Parameters<typeof planResin>[1];
@@ -153,4 +153,86 @@ test("the virtual resin printer: cure, lift, lower, rest per layer; a full run t
   // A plan with an error cannot start.
   const bad = plan(box(300, 10, 5));
   assert.equal(new ResinMachine(bad).start(), false);
+});
+
+const errorsAnd = (r: ResinPlan, re: RegExp) => r.issues.filter((i) => re.test(i.message));
+
+test("hollowing a 20 mm cube with 2 mm walls leaves exactly a 16 mm cavity; sealed, it traps 4.096 ml", () => {
+  const r = plan(box(20, 20, 20), form4, { ...flat, wall: 2, drains: 0 });
+  assert.ok(Math.abs(r.solidMl - 8) < 1e-9);
+  assert.ok(Math.abs(r.partMl - (8 - 4.096)) < 0.002, String(r.partMl));
+  assert.ok(Math.abs(r.trappedMl - 4.096) < 0.002, String(r.trappedMl));
+  assert.equal(r.cavities, 1);
+  // Layers: 2 mm of solid floor, then a 2 mm thick ring of 400 - 256 = 144 mm².
+  assert.ok(Math.abs(r.layers[39].area - 400) < 1e-6 && Math.abs(r.layers[40].area - 144) < 0.01, `${r.layers[39].area} ${r.layers[40].area}`);
+  assert.ok(Math.abs(r.layers[359].area - 144) < 0.01 && Math.abs(r.layers[361].area - 400) < 0.01);
+  assert.equal(errorsAnd(r, /no way out: 4\.10 ml/).length, 1, JSON.stringify(r.issues));
+  // And it sucks on the film: 256 mm² at 0.101 N/mm² = 26 N.
+  assert.ok(r.suction && Math.abs(r.suction.area - 256) < 0.1 && Math.abs(r.suction.force - 25.9) < 0.1, JSON.stringify(r.suction));
+  assert.ok(finishSteps(r).some((x) => /trapped/.test(x.title)));
+});
+
+test("a vent and a drain open the cavity: nothing trapped, no suction, holes through one wall at its two ends", () => {
+  const r = plan(box(20, 20, 20), form4, { ...flat, wall: 2 });
+  assert.equal(r.trappedMl, 0); assert.equal(r.suction, null);
+  assert.deepEqual(r.drains.map((d) => [d.kind, Math.round(d.z * 100) / 100]), [["vent", 3.5], ["drain", 16.5]]);
+  // Each hole takes π·1.5²·2 = 14.1 mm³ out of the 2 mm wall.
+  assert.ok(Math.abs(r.partMl * 1000 - (3904 - 2 * 14.1)) < 2.5, String(r.partMl));
+  assert.ok(finishSteps(r).some((x) => /through the drain holes/.test(x.detail)));
+});
+
+test("the wall is never thinner than asked, also on a tilted part and a round one with a hole through it", () => {
+  const ball = (k.Manifold as unknown as { sphere(r: number, n: number): Solid }).sphere(12, 48), bar = k.Manifold.cylinder(40, 4, 4, 32).translate([0, 0, -20]);
+  const bead = ball.subtract(bar); ball.delete(); bar.delete();
+  for (const part of [box(24, 16, 14), bead]) {
+    const r = plan(part, form4, { ...flat, tilt: 30, wall: 2, layerHeight: 0.1, drains: 0 });
+    assert.ok(r.cavities >= 1 && r.partMl < 0.8 * r.solidMl, `${r.partMl} of ${r.solidMl}`);
+    // In each layer, every point of the cavity's outline is at least 2 mm from the part's own outline.
+    const solid = plan2(part === bead ? "bead" : "box");
+    let least = Infinity;
+    for (let i = 0; i < r.layers.length; i += 7) {
+      const own = solid.layers[i].polys, all = r.layers[i].polys;
+      const cav = all.filter((p) => !own.some((o) => Math.abs(Math.abs(area(o)) - Math.abs(area(p))) < 0.01));
+      for (const [x, y] of cav.flat()) for (const o of own) for (let a = 0; a < o.length; a++) least = Math.min(least, segDist([x, y], o[a], o[(a + 1) % o.length]));
+    }
+    assert.ok(least > 1.95 && least < 2.5, String(least));
+  }
+});
+const segDist = ([x, y]: Pt, [ax, ay]: Pt, [bx, by]: Pt) => { const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - ax - t * dx, y - ay - t * dy); };
+function plan2(which: "bead" | "box") {
+  let part: Solid;
+  if (which === "box") part = box(24, 16, 14);
+  else { const ball = (k.Manifold as unknown as { sphere(r: number, n: number): Solid }).sphere(12, 48), bar = k.Manifold.cylinder(40, 4, 4, 32).translate([0, 0, -20]); part = ball.subtract(bar); ball.delete(); bar.delete(); }
+  return plan(part, form4, { ...flat, tilt: 30, layerHeight: 0.1 });
+}
+
+test("hollow, tilted and supported: drains stay open, the ceiling is held from inside, nothing is lost", () => {
+  const r = plan(box(24, 20, 20), form4, { ...DEFAULT_RESIN, wall: 2, layerHeight: 0.1 });
+  assert.equal(r.trappedMl, 0); assert.equal(r.suction, null, JSON.stringify(r.suction));
+  assert.equal(r.drains.length, 2);
+  assert.ok(r.insideSupports > 0 && r.insideSupports < r.supports.length);
+  assert.deepEqual(islands(r), []);
+  assert.equal(r.issues.filter((i) => i.severity === "error").length, 0, JSON.stringify(r.issues));
+});
+
+test("cavities designed into the part are caught too; a cup is vented by a hole near the plate, not by one at the rim", () => {
+  const block = box(20, 20, 20), room = box(10, 10, 10).translate([5, 5, 5]);
+  const closed = block.subtract(room); block.delete(); room.delete();
+  assert.ok(Math.abs(plan(closed).trappedMl - 1) < 1e-6);
+  const cup = (holeZ: number | null) => {
+    const b = box(20, 20, 20), c = box(16, 16, 30).translate([2, 2, 2]);
+    let s = b.subtract(c); b.delete(); c.delete();
+    if (holeZ !== null) { const d = box(6, 3, 3).translate([-2, 8, holeZ]); const n = s.subtract(d); s.delete(); d.delete(); s = n; }
+    return plan(s);
+  };
+  assert.equal(cup(null).trappedMl, 0);
+  assert.ok(Math.abs(cup(null).suction!.area - 256) < 0.1);
+  assert.equal(cup(2).suction, null);
+  assert.ok(cup(15).suction, "open at the rim end only: it has sucked for 13 mm before the hole comes");
+});
+
+test("a part too thin to hollow prints solid and says so", () => {
+  const r = plan(box(20, 10, 3), form4, { ...flat, wall: 2 });
+  assert.equal(r.cavities, 0); assert.ok(Math.abs(r.partMl - 0.6) < 1e-9);
+  assert.equal(errorsAnd(r, /Nothing to hollow/).length, 1);
 });

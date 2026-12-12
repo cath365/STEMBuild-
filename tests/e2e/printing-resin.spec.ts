@@ -126,5 +126,36 @@ test('import an STL → resin printer → slice → inspect the masks → the pr
   expect(vmm).toBeGreaterThan(90 + 6500);
   expect(vmm).toBeLessThan(90 + 7200);
   await page.screenshot({ path: test.info().outputPath('resin-laser.png') });
+
+  // 8. Hollow with 2 mm walls: 8 mm of height is left for the cavity, a hexagon moved in by 2 mm.
+  //    Its apothem is 15·cos30° - 2, its area 2√3·a², so the cavity is 8 × that.
+  await page.getByTestId('resin-printer').selectOption('formlabs-form-4');
+  await page.getByTestId('resin-hollow').check();
+  await page.getByTestId('resin-drains').selectOption('0');
+  await page.getByTestId('resin-slice').click();
+  await expect(res).toHaveAttribute('data-layers', '240', { timeout: 120_000 });
+  const apothem = 15 * Math.cos(Math.PI / 6) - 2, cavity = 8 * 2 * Math.sqrt(3) * apothem * apothem / 1000;
+  expect(Math.abs(Number(await res.getAttribute('data-trapped-ml')) - cavity)).toBeLessThan(0.01);
+  await expect(page.getByTestId('resin-issues')).toContainText('liquid resin stays inside');
+  await expect(page.getByTestId('resin-issues')).toContainText('Suction cup');
+  //    A vent and a drain: nothing trapped, no suction cup, less resin than the solid part.
+  await page.getByText('Part, orientation and supports').click();
+  await page.getByTestId('resin-drains').selectOption('2');
+  await page.getByTestId('resin-slice').click();
+  await expect(res).toHaveAttribute('data-drains', '2', { timeout: 120_000 });
+  expect(Number(await res.getAttribute('data-trapped-ml'))).toBe(0);
+  await expect(page.getByTestId('resin-issues')).not.toContainText('Suction cup');
+  expect(Math.abs(Number(await res.getAttribute('data-part-ml')) - (hexArea * 12 / 1000 - cavity))).toBeLessThan(0.05);
+  await page.getByTestId('resin-layer-slider').fill('120');
+  await expect(info).toContainText('Layer 121 of 240');
+
+  // 9. Print it: at the end the wash and cure guide opens, with rinsing through the drain holes.
+  await page.getByTestId('resin-start').click();
+  await expect(status).toHaveAttribute('data-state', 'done', { timeout: 120_000 });
+  await expect(page.getByTestId('resin-finish')).toBeVisible();
+  await expect(page.getByTestId('resin-finish')).toContainText('through the drain holes');
+  await page.getByTestId('resin-layer-slider').fill('120');
+  await page.getByTestId('resin-finish').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath('resin-hollow.png') });
   expect(errors).toEqual([]);
 });

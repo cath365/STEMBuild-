@@ -9,6 +9,7 @@
 // Geometry comes from the manifold-3d kernel: the part, its supports and the raft are one solid, sliced.
 
 import { hatch, type Pt } from "@/lib/workshop/slicer";
+import { blocksDrain, hollow, sealedVoids, suction, type Drain, type Suction } from "./resin-hollow";
 
 export type ResinTech = "msla" | "dlp" | "sla";
 export type ResinPrinter = {
@@ -71,12 +72,16 @@ export type ResinSettings = {
   selfSupportDeg: number;
   tipDiameter: number; shaftDiameter: number;
   raftThickness: number;
+  /** Hollow the part, leaving walls this thick, mm (0: solid). */
+  wall: number;
+  /** Holes per cavity: 2 = a vent at the plate end and a drain at the vat end, 1 = the vent only, 0 = none. */
+  drains: number; drainDiameter: number;
 };
-export const DEFAULT_RESIN: ResinSettings = { layerHeight: 0.05, tilt: 30, supports: true, liftHeight: 5, spacing: 3, selfSupportDeg: 45, tipDiameter: 0.4, shaftDiameter: 1, raftThickness: 1 };
+export const DEFAULT_RESIN: ResinSettings = { layerHeight: 0.05, tilt: 30, supports: true, liftHeight: 5, spacing: 3, selfSupportDeg: 45, tipDiameter: 0.4, shaftDiameter: 1, raftThickness: 1, wall: 0, drains: 2, drainDiameter: 3 };
 
 // ---------- kernel subset (manifold-3d) ----------
-type CS = { area(): number; isEmpty(): boolean; offset(d: number, join: string, miter?: number, seg?: number): CS; subtract(o: CS): CS; toPolygons(): Pt[][]; extrude(h: number): M; translate(v: number[]): CS; delete(): void };
-type M = { slice(z: number): CS; boundingBox(): { min: number[]; max: number[] }; rotate(v: number[]): M; translate(v: number[]): M; volume(): number; delete(): void };
+export type CS = { area(): number; isEmpty(): boolean; offset(d: number, join: string, miter?: number, seg?: number): CS; subtract(o: CS): CS; intersect(o: CS): CS; simplify(eps: number): CS; toPolygons(): Pt[][]; extrude(h: number): M; translate(v: number[]): CS; delete(): void };
+export type M = { subtract(o: M): M; decompose(): M[]; slice(z: number): CS; boundingBox(): { min: number[]; max: number[] }; rotate(v: number[]): M; translate(v: number[]): M; volume(): number; delete(): void };
 export type ResinKernel = {
   Manifold: { cylinder(h: number, r1: number, r2?: number, seg?: number): M; union(ms: M[]): M };
   CrossSection: { new (p: Pt[][], fill?: string): CS; hull(cs: (CS | Pt[][])[]): CS; circle(r: number, seg?: number): CS };
@@ -100,6 +105,12 @@ export type ResinPlan = {
   /** Height of the whole build (raft + supports + part), mm. */
   height: number;
   partMl: number; supportMl: number; seconds: number;
+  /** The part's volume before hollowing, ml. */
+  solidMl: number;
+  /** Cavities made by hollowing, their drain holes, and supports standing inside them (these cannot be taken out). */
+  cavities: number; drains: Drain[]; insideSupports: number;
+  /** Liquid resin shut inside closed cavities, ml, and the worst suction cup. */
+  trappedMl: number; suction: Suction | null;
   /** Where the part sits on the plate: its footprint size, mm. */
   footprint: [number, number];
 };
@@ -134,13 +145,23 @@ export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: Res
   const bb = tilted.boundingBox();
   const base = s.supports ? s.raftThickness + s.liftHeight : 0;
   const cx = printer.volume[0] / 2 - (bb.min[0] + bb.max[0]) / 2, cy = printer.volume[1] / 2 - (bb.min[1] + bb.max[1]) / 2;
-  const placed = tilted.translate([cx, cy, base - bb.min[2]]); tilted.delete();
+  let placed = tilted.translate([cx, cy, base - bb.min[2]]); tilted.delete();
   const pb = placed.boundingBox();
   const footprint: [number, number] = [pb.max[0] - pb.min[0], pb.max[1] - pb.min[1]];
   if (pb.max[0] - pb.min[0] > printer.volume[0] || pb.max[1] - pb.min[1] > printer.volume[1] || pb.max[2] > printer.volume[2]) {
     issues.push({ severity: "error", message: `Tilted ${s.tilt}° and raised, the build is ${footprint.map((v) => v.toFixed(1)).join(" × ")} × ${pb.max[2].toFixed(1)} mm; ${printer.name} builds up to ${printer.volume.join(" × ")} mm. Tilt it less, scale it, or cut it into pieces.` });
     placed.delete();
-    return { printer, settings: s, layers: [], supports: [], issues, height: pb.max[2], partMl: 0, supportMl: 0, seconds: 0, footprint };
+    return { printer, settings: s, layers: [], supports: [], issues, height: pb.max[2], partMl: 0, supportMl: 0, seconds: 0, footprint, solidMl: 0, cavities: 0, drains: [], insideSupports: 0, trappedMl: 0, suction: null };
+  }
+  const solidMl = placed.volume() / 1000;
+  // Hollow it in the position it prints in, in slabs of 0.2 mm (more for a tall part), each a whole number of layers.
+  let drains: Drain[] = [], cavity: M | null = null, cavities = 0;
+  const lag = s.wall > 0 ? Math.max(1, Math.ceil(0.2 / h - 1e-6), Math.ceil((pb.max[2] - pb.min[2]) / h / 600)) : 1;
+  if (s.wall > 0) {
+    const r = hollow(k, placed, lag * h, s.wall, s.drains, s.drainDiameter, interiorPoint);
+    if (r) { placed.delete(); placed = r.solid; cavity = r.cavity; drains = r.drains; cavities = r.cavities; }
+    else issues.push({ severity: "warning", message: `Nothing to hollow: with ${s.wall} mm walls there is no room inside this part, so it prints solid. Use thinner walls, or leave it solid.` });
+    if (s.wall < 1.2) issues.push({ severity: "warning", message: `${s.wall} mm walls are thin for a hollow resin part: they can tear during the peel. 2 mm is a good start, 1.2 mm the least.` });
   }
   const partMl = placed.volume() / 1000;
 
@@ -154,18 +175,21 @@ export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: Res
     const polysOf = sections.map((c) => c.toPolygons());
     const allowance = h * Math.tan((s.selfSupportDeg * Math.PI) / 180);
     for (let i = 0; i < sections.length; i++) {
-      const fresh = i === 0 ? sections[0] : (() => { const below = sections[i - 1].offset(allowance, "Round", 2, 16); const o = sections[i].subtract(below); below.delete(); return o; })();
+      const fresh = i === 0 ? sections[0] : (() => { const below = sections[Math.max(0, i - lag)].offset(lag * allowance, "Round", 2, 16); const o = sections[i].subtract(below); below.delete(); return o; })();
       if (fresh.area() > 0.01) {
         // Overhangs: support contacts on a fixed XY grid. A grid point gets one at the layer that first
         // covers it, if that spot is part of an overhang (within reach of the region beyond the
         // self-supporting allowance). On a slope the overhang band is thinner than a layer's step, so
         // testing only points inside it would miss most of them; a flat ceiling gets a full grid.
-        const near = i === 0 ? fresh : fresh.offset(allowance + 1e-3, "Round", 2, 16);
+        const near = i === 0 ? fresh : fresh.offset(lag * allowance + 1e-3, "Round", 2, 16);
         const polys = near.toPolygons(); if (i > 0) near.delete();
         const xs = polys.flat().map((p) => p[0]), ys = polys.flat().map((p) => p[1]);
         for (let gx = Math.ceil(Math.min(...xs) / s.spacing) * s.spacing; gx <= Math.max(...xs); gx += s.spacing)
           for (let gy = Math.ceil(Math.min(...ys) / s.spacing) * s.spacing; gy <= Math.max(...ys); gy += s.spacing) {
-            if (inside(polys, gx, gy) && inside(polysOf[i], gx, gy) && (i === 0 || !inside(polysOf[i - 1], gx, gy))) supports.push(support(gx, gy, zs[i], i));
+            if (inside(polys, gx, gy) && inside(polysOf[i], gx, gy) && (i === 0 || !inside(polysOf[i - 1], gx, gy))) {
+              const p = support(gx, gy, zs[i], i);
+              if (!blocksDrain(drains, gx, gy, p.base, p.z, s.shaftDiameter)) supports.push(p);   // the roof of a small hole holds itself
+            }
           }
       }
       if (i > 0) fresh.delete();
@@ -209,6 +233,21 @@ export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: Res
   } else if (s.tilt !== 0) {
     issues.push({ severity: "warning", message: `A part tilted ${s.tilt}° without supports touches the plate only along an edge, and its lower side hangs unsupported. Turn supports on, or print it flat (tilt 0°).` });
   }
+  let insideSupports = 0;
+  if (cavity) {
+    const at = new Map<number, Pt[][]>();
+    for (const p of supports) {
+      if (!p.onPart) continue;
+      if (!at.has(p.z)) { const c = cavity.slice(p.z - h); at.set(p.z, c.toPolygons()); c.delete(); }
+      if (inside(at.get(p.z)!, p.x, p.y)) insideSupports++;
+    }
+    cavity.delete();
+    if (!s.supports) issues.push({ severity: "warning", message: "The inside ceiling of the cavity hangs unsupported and may sag or tear: turn supports on, or tilt the part." });
+    else if (insideSupports) issues.push({ severity: "info", message: `${insideSupports} supports stand inside the cavity. They hold its ceiling and stay in the finished part.` });
+  }
+  // Resin shut in: measured on the finished build, so it also catches cavities designed into the part.
+  const voids = sealedVoids(build), trappedMl = voids.volume / 1000;
+  if (voids.count) issues.push({ severity: "warning", message: `${voids.count === 1 ? "A closed cavity has" : `${voids.count} closed cavities have`} no way out: ${trappedMl.toFixed(2)} ml of liquid resin stays inside. It can leak or crack the part later, and washing cannot reach it. ${cavities ? "Add drain holes." : "Add a hole to it in the part editor."}` });
   const totalMl = build.volume() / 1000;
 
   // Slice the whole build at the middle of each layer.
@@ -235,13 +274,18 @@ export function planResin(k: ResinKernel, part: M, printer: ResinPrinter, s: Res
   if (loose > 0) issues.push({ severity: "error", message: `At layer ${loose + 1} (${layers[loose].z.toFixed(2)} mm) a piece starts with nothing under it: it would cure onto the vat's film and be lost. ${s.supports ? "Add supports there or tilt the part." : "Turn supports on."}` });
   const widest = layers.reduce((a, l) => Math.max(a, l.area), 0);
   if (layers.length && layers[0].area < Math.max(1, 0.1 * widest)) issues.push({ severity: "error", message: `Only ${layers[0]?.area.toFixed(1)} mm² touches the build plate, against ${widest.toFixed(0)} mm² in the widest layer: peeling would pull the print off the plate (it would fall off). Turn supports on (with the raft) or put a flat face on the plate.` });
+  const cup = suction(k, layers);
+  if (cup) issues.push({ severity: "warning", message: `Suction cup from ${cup.fromZ.toFixed(1)} to ${cup.toZ.toFixed(1)} mm: a ${cup.area.toFixed(0)} mm² hollow opens only towards the film, so each peel can pull on it with up to ${cup.force.toFixed(0)} N. ${cavities && !s.drains ? "Add drain holes" : "Add a vent hole near the plate end"}, or turn the part over.` });
   const seconds = layers.reduce((t, l) => t + l.seconds, 0);
-  return { printer, settings: s, layers, supports, issues, height: top, partMl, supportMl: Math.max(0, totalMl - partMl), seconds, footprint };
+  return { printer, settings: s, layers, supports, issues, height: top, partMl, supportMl: Math.max(0, totalMl - partMl), seconds, footprint, solidMl, cavities, drains, insideSupports, trappedMl, suction: cup };
 }
 
 /** Nothing of `below` touches this outline: no vertex of either lies inside the other. */
 function isIsland(outline: Pt[], below: Pt[][]) {
-  return !below.some((p) => p.some(([x, y]) => inside([outline], x, y))) && !outline.some(([x, y]) => inside(below, x, y));
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of outline) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  // Usually the first corner already rests on the layer below; corners outside the outline's box cannot be in it.
+  return !outline.some(([x, y]) => inside(below, x, y)) && !below.some((p) => p.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inside([outline], x, y)));
 }
 /** A point inside the outline: its centroid if that is inside, else the middle of a horizontal chord. */
 function interiorPoint(o: Pt[]): Pt {
@@ -285,4 +329,23 @@ export function layerMask(polys: Pt[][], printer: ResinPrinter): { rows: Map<num
     if (runs.length) rows.set(r, runs);
   }
   return { rows, lit };
+}
+
+export type FinishStep = { title: string; detail: string };
+/** What to do after the print: drain, wash, dry, supports, cure. Times are typical for standard resin, not a maker's. */
+export function finishSteps(plan: ResinPlan): FinishStep[] {
+  const holes = plan.drains.length, steps: FinishStep[] = [
+    { title: "Protect yourself", detail: "Nitrile gloves, eye protection and fresh air. Liquid resin irritates skin and eyes." },
+    { title: "Let it drip", detail: `Leave the plate hanging over the vat for about 10 minutes${holes ? " so the cavity empties through its drain holes" : ""}.` },
+    { title: "Take it off the plate", detail: `Slide a scraper under the ${plan.supports.some((p) => !p.onPart) ? "raft" : "part"}, away from your hand.` },
+    { title: "Wash twice", detail: `About 3 minutes in used isopropyl alcohol (IPA), then 3 minutes in clean IPA. Water only for water-washable resin.${holes ? ` Squirt IPA through the ${holes === 1 ? "drain hole" : "drain holes"} until it runs clear.` : ""}` },
+    { title: "Dry it", detail: `At least 30 minutes, until no shiny wet resin or IPA is left${holes ? ", inside as well" : ""}.` },
+  ];
+  if (plan.supports.length) steps.push({ title: "Remove the supports", detail: `Snap or cut off the supports and raft before curing, while they are still soft (${plan.supports.length - plan.insideSupports} to remove).` });
+  steps.push(
+    { title: "Cure it", detail: `In a 405 nm curing box or sunlight, turning it: typically 5–15 minutes. Your resin's data sheet gives its own time and temperature.${plan.cavities ? " Light reaches the inside only through the walls and holes, so cure longer." : ""}` },
+    { title: "Clean up", detail: "Cure paper towels and leftover resin in the sun before binning them. Never pour resin or used IPA down the drain." },
+  );
+  if (plan.trappedMl > 0) steps.splice(5, 0, { title: "Let the trapped resin out", detail: `${plan.trappedMl.toFixed(2)} ml is shut inside. Drill a hole, drain it and wash the inside, or print again with drain holes.` });
+  return steps;
 }
