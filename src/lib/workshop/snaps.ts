@@ -13,13 +13,14 @@ export type SnapHit = { pt: SkPt; kind: SnapKind };
 
 /** Pieces of the drawing that snaps are found on. */
 type Seg = { a: SkPt; b: SkPt; owner: string };
-type Curve = { c: SkPt; r: number; /** Arcs: start angle and signed sweep (radians); circles: none. */ a0?: number; sweep?: number; owner: string };
+export type Curve = { c: SkPt; r: number; /** Arcs: start angle and signed sweep (radians); circles: none. */ a0?: number; sweep?: number; owner: string };
 
 /** More pieces than this and intersections are not looked for (they are found pair by pair). */
 const MAX_INT_PIECES = 800;
 const TAU = 2 * Math.PI;
 
-function pieces(sk: Sketch): { segs: Seg[]; curves: Curve[]; ends: SkPt[]; mids: SkPt[]; cens: SkPt[] } {
+/** The exact segments, arcs and circles of a drawing, with its end, middle and centre points. */
+export function drawnPieces(sk: Sketch): { segs: Seg[]; curves: Curve[]; ends: SkPt[]; mids: SkPt[]; cens: SkPt[] } {
   const segs: Seg[] = [], curves: Curve[] = [], ends: SkPt[] = [], mids: SkPt[] = [], cens: SkPt[] = [];
   const addPath = (pts: SkPt[], closed: boolean, owner: string) => {
     const n = pts.length;
@@ -124,7 +125,7 @@ export function curveCurve(p: Curve, q: Curve): SkPt[] {
 export type SnapPoints = Record<SnapKind, SkPt[]>;
 /** Every snap point of a drawing (worked out once per change of the drawing, not per pointer move). */
 export function snapPoints(sk: Sketch): SnapPoints {
-  const { segs, curves, ends, mids, cens } = pieces(sk);
+  const { segs, curves, ends, mids, cens } = drawnPieces(sk);
   const ints: SkPt[] = [];
   if (segs.length + curves.length <= MAX_INT_PIECES) {
     for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {

@@ -38,7 +38,8 @@ test('drawing board: holes on their own layer, hidden and shown; a locked plate 
   await expect(page.getByTestId('sk-layer-Holes')).toContainText('2 shapes');
   await expect(page.getByTestId('sk-layer-of-1')).toHaveValue('Holes');
   await expect(holes).toHaveCount(2);
-  await expect(facts).toContainText('watertight', { timeout: 60_000 });
+  // Both holes built (60 × 40 × 10 less two Ø3.4 holes), not the plate with only the first one.
+  await expect(facts).toContainText('23.82 cm³ · watertight', { timeout: 60_000 });
   const volume = (await facts.innerText()).match(/([\d.]+) cm³/)![1];
 
   // Hidden: off the plan and out of the DXF, but the part is the same.
