@@ -5,6 +5,7 @@ import Module from "manifold-3d";
 import { evaluatePart, type Kernel, type PartDef } from "./cad";
 import { clearance, interference, sweepJoint, type InterferenceKernel, type SolidSpec } from "./interference";
 import type { WorkshopProject } from "./project";
+import { planResin, RESIN_BY_ID, type ResinKernel, type ResinSettings } from "../print/resin";
 import { slice, sliceColours, toGcode, type Material, type PrinterProfile, type SliceKernel, type SliceMesh, type SliceSettings } from "./slicer";
 
 type Wasm = Kernel & SliceKernel & { Manifold: { new (mesh: unknown): SliceMesh & { delete(): void } }; Mesh: new (o: { numProp: number; vertProperties: Float32Array; triVerts: Uint32Array }) => unknown };
@@ -15,7 +16,8 @@ export type KernelRequest =
   | { id: number; op: "slice"; part: PartDef; printer: PrinterProfile; settings: SliceSettings; material: Material; rot?: [number, number, number] }
   | { id: number; op: "interference"; project: WorkshopProject; specs: SolidSpec[]; values?: Record<string, number> }
   | { id: number; op: "clearance"; project: WorkshopProject; specs: SolidSpec[]; a: string; b: string }
-  | { id: number; op: "sweep"; project: WorkshopProject; specs: SolidSpec[]; joint: string };
+  | { id: number; op: "sweep"; project: WorkshopProject; specs: SolidSpec[]; joint: string }
+  | { id: number; op: "resin"; part: PartDef; printerId: string; settings: ResinSettings };
 
 const post = (msg: unknown, transfer: Transferable[] = []) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
 
@@ -31,6 +33,18 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
     if (req.op === "interference") { post({ id: req.id, ok: true, result: interference(k as unknown as InterferenceKernel, req.project, req.specs, { values: req.values }) }); return; }
     if (req.op === "clearance") { post({ id: req.id, ok: true, result: clearance(k as unknown as InterferenceKernel, req.project, req.specs, req.a, req.b) }); return; }
     if (req.op === "sweep") { post({ id: req.id, ok: true, result: sweepJoint(k as unknown as InterferenceKernel, req.project, req.specs, req.joint, { steps: 36 }) }); return; }
+    if (req.op === "resin") {
+      // Resin: plan the whole build (tilt, supports, raft, layers). Laser vectors stay here (the page
+      // draws a layer's own on demand); their length and the times come back.
+      const r = evaluatePart(k, req.part);
+      const solid = new k.Manifold(new k.Mesh({ numProp: 3, vertProperties: r.mesh.positions, triVerts: r.mesh.indices }));
+      try {
+        const plan = planResin(k as unknown as ResinKernel, solid as unknown as Parameters<typeof planResin>[1], RESIN_BY_ID[req.printerId], req.settings);
+        for (const l of plan.layers) delete l.vectors;
+        post({ id: req.id, ok: true, result: { plan, watertight: r.watertight } });
+      } finally { solid.delete(); }
+      return;
+    }
     const r = evaluatePart(k, req.part);
     // Turn the part to the chosen orientation, then lay it on the bed: lowest point at z = 0.
     const asDesigned = new k.Manifold(new k.Mesh({ numProp: 3, vertProperties: r.mesh.positions, triVerts: r.mesh.indices }));

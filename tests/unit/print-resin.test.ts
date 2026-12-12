@@ -126,3 +126,31 @@ test("errors and warnings: too big for the printer, tilt without supports, a lay
   const odd = plan(box(5, 5, 1), form4, { ...flat, layerHeight: 0.07 });
   assert.ok(odd.issues.some((i) => /70 µm is not one of them/.test(i.message)));
 });
+
+test("the virtual resin printer: cure, lift, lower, rest per layer; a full run takes exactly the plan's time", async () => {
+  const { ResinMachine } = await import("../../src/lib/print/resin-machine");
+  const r = plan(box(20, 10, 1));   // 20 layers on a Form 4
+  const m = new ResinMachine(r);
+  assert.equal(m.start(), true);
+  assert.equal(m.snapshot().phase, "expose");
+  assert.ok(Math.abs(m.plateZ() - 0.05) < 1e-9, "curing layer 1: the plate sits one layer above the film");
+  m.tick(10);      // bottom exposure is 10 s
+  assert.equal(m.phase, "lift");
+  m.tick(0.3);     // half of the 0.6 s lift (3 mm at 300 mm/min)
+  assert.ok(Math.abs(m.plateZ() - (0.05 + 1.5)) < 1e-9, String(m.plateZ()));
+  m.tick(0.3 + 0.3);  // lift done, half of the lowering: from 3.05 towards 0.10
+  assert.equal(m.phase, "retract");
+  assert.ok(Math.abs(m.plateZ() - (3.05 + (0.1 - 3.05) / 2)) < 1e-9);
+  m.tick(0.3 + 1.8);  // lowered, rested: layer 2 starts at 0.10 mm
+  assert.equal(m.layer, 1); assert.equal(m.phase, "expose");
+  assert.ok(Math.abs(m.plateZ() - 0.1) < 1e-9);
+  m.pause(); m.tick(100); assert.equal(m.layer, 1, "paused: nothing moves");
+  m.resume();
+  m.tick(1e6);
+  assert.equal(m.state, "done");
+  assert.equal(m.layer, 19);
+  assert.ok(Math.abs(m.elapsed - r.seconds) < 1e-6, `${m.elapsed} vs ${r.seconds}`);
+  // A plan with an error cannot start.
+  const bad = plan(box(300, 10, 5));
+  assert.equal(new ResinMachine(bad).start(), false);
+});

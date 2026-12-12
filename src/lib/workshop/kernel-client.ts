@@ -3,6 +3,7 @@
 // Talks to the geometry worker. One worker per page, created on first use.
 
 import type { EvalResult, PartDef } from "./cad";
+import type { ResinPlan, ResinSettings } from "../print/resin";
 import type { GcodeResult, Material, PrinterProfile, SliceResult, SliceSettings } from "./slicer";
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
@@ -40,6 +41,8 @@ export type SliceOutput = { sliced: SliceResult; gcode: GcodeResult | null; volu
 export const slicePart = (part: PartDef, printer: PrinterProfile, settings: SliceSettings, material: Material, rot?: [number, number, number]) => request<SliceOutput>({ op: "slice", part, printer, settings, material, rot });
 
 export type { Clash, SolidSpec } from "./interference";
+/** Plan a resin print of a part (tilt, supports, raft, layers, time) in the worker. */
+export const planResinPrint = (part: PartDef, printerId: string, settings: ResinSettings) => request<{ plan: ResinPlan; watertight: boolean }>({ op: "resin", part, printerId, settings });
 import type { Clash, SolidSpec } from "./interference";
 import type { WorkshopProject } from "./project";
 /** Parts sharing volume in the assembly (real geometry for custom parts, outline boxes for stock parts). */
