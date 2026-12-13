@@ -201,7 +201,7 @@
 .ws-bp-help { margin: 0; font-size: 11px; }
 
 /* Drawing board: 2D plan → 3D */
-.ws-sk { width: min(1500px, 100%); height: min(960px, 100%); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+.ws-sk { position: relative; width: min(1500px, 100%); height: min(960px, 100%); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
 .ws-sk .ws-bp-bar label { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; }
 .ws-sk .ws-bp-bar input { width: 52px; border: 1px solid var(--ide-line, #333); background: transparent; color: inherit; border-radius: 4px; padding: 3px 4px; font-size: 12px; }
 /* Wraps onto a second line in a narrow window, so no tool is ever off the edge. */
@@ -269,7 +269,7 @@
 .ws-sk-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; padding: 3px 8px; font-size: 11px; background: #0b111b; color: #9fb0c8; }
 .ws-sk-welcome { position: absolute; left: 12px; top: 12px; max-width: 360px; background: #111c2ccc; border: 1px solid #2b3b52; border-radius: 6px; padding: 10px 12px; font-size: 12px; pointer-events: none; }
 .ws-sk-welcome ol { margin: 6px 0; padding-left: 18px; }
-.ws-sk-side { display: grid; grid-template-rows: minmax(220px, 1fr) auto minmax(0, auto) auto; gap: 6px; min-height: 0; }
+.ws-sk-side { display: grid; grid-template-rows: minmax(150px, 1fr) auto minmax(64px, auto) auto; gap: 6px; min-height: 0; }
 .ws-sk-3d { position: relative; min-height: 0; border-radius: 4px; overflow: hidden; }
 .ws-sk-3d canvas { display: block; width: 100%; height: 100%; }
 .ws-sk-fit3d { position: absolute; right: 6px; top: 6px; z-index: 1; border: 1px solid #4a5568; background: #1b2230cc; color: inherit; border-radius: 4px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
@@ -284,6 +284,28 @@
 .ws-sk-list small { flex-basis: 100%; }
 .ws-sk-note { margin: 0; font-size: 11px; }
 @media (max-width: 900px) { .ws-sk-body { grid-template-columns: 1fr; grid-template-rows: minmax(260px, 1fr) minmax(300px, 1fr); } }
+/* Open DXF: a window over the drawing board */
+.ws-dxf-back { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 12px; background: #0009; border-radius: inherit; }
+.ws-dxf { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 10px; width: min(820px, 100%); max-height: 100%; padding: 14px; border: 1px solid #2b3b52; border-radius: 8px; background: #16202f; color: #e6edf7; font-size: 13px; }
+.ws-dxf-title { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-dxf-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-height: 0; }
+.ws-dxf-pic { width: 100%; height: 320px; max-height: 100%; background: #0f1724; border-radius: 4px; }
+.ws-dxf-pic .area { fill: #60a5fa33; stroke: #60a5fa; stroke-width: 1.5; }
+.ws-dxf-pic .line { fill: none; stroke: #fbbf24; stroke-width: 1.5; }
+.ws-dxf-key { font-size: 12px; } .ws-dxf-key.area { color: #93c5fd; } .ws-dxf-key.line { color: #fcd34d; }
+.ws-dxf-set { display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; }
+.ws-dxf-set p, .ws-dxf > p { margin: 0; }
+.ws-dxf fieldset { margin: 0; padding: 4px 8px; border: 1px solid #2b3b52; border-radius: 4px; max-height: 140px; overflow: auto; }
+.ws-dxf fieldset label { display: block; }
+.ws-dxf input[type="checkbox"] { width: auto; margin: 0 4px 0 0; }
+.ws-dxf input[type="number"] { width: 70px; }
+.ws-dxf input[type="number"], .ws-dxf select { border: 1px solid #3b4a61; background: #0f1724; color: inherit; border-radius: 4px; padding: 3px 6px; font-size: 13px; }
+.ws-dxf-notes { margin: 0; padding-left: 18px; font-size: 12px; color: #fcd34d; }
+.ws-dxf-end { display: flex; justify-content: flex-end; gap: 8px; }
+.ws-dxf-end button { border: 1px solid #3b4a61; background: transparent; color: inherit; border-radius: 4px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+.ws-dxf-end .go { background: #1f7a4d; border-color: #2ea56a; color: #fff; font-weight: 600; }
+.ws-dxf-end button:disabled { opacity: .45; cursor: default; }
+@media (max-width: 700px) { .ws-dxf-body { grid-template-columns: minmax(0, 1fr); overflow: auto; } .ws-dxf-pic { height: 180px; } .ws-dxf-set { overflow: visible; } }
 .ws-draw-it { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
 .ws-draw-it button { border: 1px solid #4f8fd6; background: #1d3557; color: inherit; border-radius: 4px; padding: 6px 8px; font-weight: 600; cursor: pointer; text-align: left; }
 

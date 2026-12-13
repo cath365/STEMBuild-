@@ -30,7 +30,9 @@ import { COMPONENT_DATA, unverified } from "@/lib/workshop/component-data";
 import { footprintShapes, MOUNTS, PART_LIST, partData, plateHole, setGroupMount, type Mount } from "@/lib/workshop/footprints";
 import { findSnap, SNAP_KINDS, SNAP_NAME, snapPoints, type SnapHit, type SnapKind } from "@/lib/workshop/snaps";
 import { useStoredValue } from "@/lib/use-stored-value";
+import { addDxf, DXF_LIMIT, parseDxf, type DxfDoc, type DxfPlan } from "@/lib/workshop/dxf-import";
 import { SketchPreview } from "./sketch-3d";
+import { DxfOpen } from "./dxf-open";
 
 type SnapMode = "free" | "ortho" | "angle";
 /** `group`: a placed component, dragged as one piece. */
@@ -107,6 +109,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const [polyN, setPolyN] = useState<number | undefined>(undefined);
   /** Put the dimensions in the DXF too (off: a cutting file, so a laser cutter never cuts them). */
   const [dxfDims, setDxfDims] = useState(false);
+  /** A DXF file being opened: its window is over the board until it is added or cancelled. */
+  const [dxfFile, setDxfFile] = useState<{ name: string; doc: DxfDoc } | null>(null);
+  const dxfInput = useRef<HTMLInputElement>(null);
   /** The layer new shapes go on (none: Default). */
   const [curLayer, setCurLayer] = useState<string | undefined>(undefined);
   const [newLayer, setNewLayer] = useState("");
@@ -213,6 +218,8 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   // Esc cancels, Ctrl+Z undoes, F8 toggles ortho. Number fields in the toolbar keep their own typing.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      // The Open DXF window has the keyboard while it is there.
+      if (dxfFile) { if (e.key === "Escape") { e.preventDefault(); setDxfFile(null); } return; }
       if (e.key === "Shift") setShift(true);
       // While a shape is being dragged, nothing else changes the drawing (the drag is one undo step).
       if (drag) { e.preventDefault(); return; }
@@ -364,8 +371,27 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     setMsg({ kind: "info", text: `Saved ${a.download}: 1:1 in millimetres, holes exactly as drawn.` });
   };
-  const fitPlan = () => {
-    const pts = sk.shapes.flatMap((s) => shapeLines(s).flatMap((l) => l.pts));
+  const openDxf = async (file: File | undefined) => {
+    if (!file) return;
+    setMsg({ kind: "info", text: `Reading ${file.name}…` });
+    let doc: ReturnType<typeof parseDxf>;
+    try { doc = file.size > DXF_LIMIT ? { error: "This file is too big to open here (over 25 MB). Save only the part you need as its own DXF." } : parseDxf(await file.text()); }
+    catch { doc = { error: "The file could not be read. Is it still there?" }; }
+    if ("error" in doc) { setMsg({ kind: "error", text: doc.error }); return; }
+    setMsg(null); setDxfFile({ name: file.name, doc });
+  };
+  /** Puts the opened file on the board: one undo step. */
+  const addFile = (plan: DxfPlan, h: number): string | null => {
+    const r = addDxf(latest().board.sk, plan, h, newId);
+    if ("error" in r) return r.error;
+    run(cancel(latest().board));
+    commit(r.sketch); setSel(null); fitPlan(r.sketch.shapes);
+    setMsg({ kind: "info", text: `${dxfFile?.name ?? "DXF"} added: ${r.made.length} ${r.made.length === 1 ? "shape" : "shapes"}. Undo takes it all off again.` });
+    setDxfFile(null);
+    return null;
+  };
+  const fitPlan = (shapes: SkShape[]) => {
+    const pts = shapes.flatMap((s) => shapeLines(s).flatMap((l) => l.pts));
     if (!pts.length) { setView(null); return; }
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
@@ -648,10 +674,12 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         <select value={next.op} onChange={(e) => setNext({ ...next, op: e.target.value as SkShape["op"] })} aria-label="Next shape: solid or hole" title="Automatic: a shape drawn inside another is a hole through it; a shape inside a hole is solid again" data-testid="sk-next-op"><option value="auto">Auto: inside = hole</option><option value="add">Always solid</option><option value="cut">Always a hole</option></select>
         <button type="button" onClick={() => setMsg(undoMsg(undo()))} disabled={!hist.past.length && !draft} title="Undo (Ctrl+Z, or type U)" data-testid="sk-undo">Undo</button>
         <button type="button" onClick={() => setMsg(redoMsg(redo()))} disabled={!hist.future.length || drawing(draft)} title="Redo (Ctrl+Y, or type REDO)" data-testid="sk-redo">Redo</button>
-        <button type="button" onClick={fitPlan} title="Show the whole plan" data-testid="sk-fit">Fit</button>
-        <button type="button" onClick={() => exportPlan("dxf")} disabled={!sk.shapes.length} title="Download the plan as DXF (millimetres, 1:1) for a laser cutter, CNC router or other CAD. Holes are exactly as drawn (no print compensation); placed parts' outlines are left out." data-testid="sk-export-dxf">DXF</button>
+        <button type="button" onClick={() => fitPlan(sk.shapes)} title="Show the whole plan" data-testid="sk-fit">Fit</button>
+        <button type="button" onClick={() => dxfInput.current?.click()} title="Open a DXF drawing (AutoCAD, LibreCAD, Fusion 360, laser-cutting sites) and add it to this plan" data-testid="sk-open-dxf">Open DXF</button>
+        <input ref={dxfInput} type="file" accept=".dxf" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void openDxf(f); }} aria-label="DXF file" data-testid="sk-dxf-file" />
+        <button type="button" onClick={() => exportPlan("dxf")} disabled={!sk.shapes.length} title="Download the plan as DXF (millimetres, 1:1) for a laser cutter, CNC router or other CAD. Holes are exactly as drawn (no print compensation); placed parts' outlines are left out." data-testid="sk-export-dxf">Save DXF</button>
         <label title="Put the dimensions in the DXF (on their own DIMS layer). Leave off for a laser cutter or CNC, so they are not cut."><input type="checkbox" checked={dxfDims} onChange={(e) => setDxfDims(e.target.checked)} data-testid="sk-dxf-dims" /> Dims</label>
-        <button type="button" onClick={() => exportPlan("svg")} disabled={!sk.shapes.length} title="Download the plan as SVG at 1:1 in millimetres" data-testid="sk-export-svg">SVG</button>
+        <button type="button" onClick={() => exportPlan("svg")} disabled={!sk.shapes.length} title="Download the plan as SVG at 1:1 in millimetres" data-testid="sk-export-svg">Save SVG</button>
         <button type="button" className="ws-sk-done" onClick={done} disabled={!solids.length} title={solids.length ? undefined : "Draw a closed shape (rectangle, circle, closed polyline or wall) to make a solid"} data-testid="sk-done">Done: make 3D</button>
         <button type="button" onClick={onClose} aria-label="Close without saving" className="ws-bp-close">✕</button>
       </div>
@@ -747,6 +775,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
           <p className="pcb-muted ws-sk-note">Shapes are built in list order: a <i>hole</i> takes away from the shapes above it. An <i>auto</i> shape inside another is a hole right through it; one inside a hole is solid again. Holes, fillets and other features added in the part editor stay after you change the sketch.</p>
         </div>
       </div>
+      {dxfFile ? <DxfOpen name={dxfFile.name} doc={dxfFile.doc} has={sk.shapes.length} height={next.h} onAdd={addFile} onClose={() => setDxfFile(null)} /> : null}
     </div>
   </div>, document.body);
 }
