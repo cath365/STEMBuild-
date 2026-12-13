@@ -1,9 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
 
-export function Brand() {
+export function Brand({ label = "STEMBuild home" }: { label?: string }) {
   return (
-    <Link href="/" className="brand" aria-label="STEMBuild home">
+    <Link href="/" className="brand" aria-label={label}>
       <Image
         className="brand-icon"
         src="/brand/stembuild-icon-64x64.png"

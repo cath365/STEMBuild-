@@ -26,6 +26,9 @@ import "./developer.css";
 import "./theme-ide.css";
 import { PwaRegister } from "@/components/pwa-register";
 import { ConnectivityStatus } from "@/components/connectivity-status";
+import { I18nProvider } from "@/components/i18n-provider";
+import { getMessages } from "@/lib/i18n/server";
+import { clientMessages } from "@/lib/i18n/messages";
 
 // IBM Plex (SIL Open Font License, see ./fonts/OFL.txt), committed to the repo so builds never
 // depend on Google Fonts and learners never request third-party font files.
@@ -48,19 +51,24 @@ const plexMono = localFont({
   variable: "--font-mono",
 });
 
-export const metadata: Metadata = {
-  title: { default: "STEMBuild: Robotics & IoT", template: "%s | STEMBuild" },
-  description: "Practical robotics, electronics and IoT learning with measurable hands-on assessment.",
-  applicationName: "STEMBuild",
-  icons: {
-    icon: [
-      { url: "/brand/stembuild-icon-32x32.png", sizes: "32x32", type: "image/png" },
-      { url: "/brand/stembuild-icon-192x192.png", sizes: "192x192", type: "image/png" },
-    ],
-    apple: [{ url: "/brand/stembuild-icon-192x192.png", sizes: "192x192", type: "image/png" }],
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getMessages();
+  return {
+    title: { default: "STEMBuild: Robotics & IoT", template: "%s | STEMBuild" },
+    description: t.home.metaDescription,
+    applicationName: "STEMBuild",
+    icons: {
+      icon: [
+        { url: "/brand/stembuild-icon-32x32.png", sizes: "32x32", type: "image/png" },
+        { url: "/brand/stembuild-icon-192x192.png", sizes: "192x192", type: "image/png" },
+      ],
+      apple: [{ url: "/brand/stembuild-icon-192x192.png", sizes: "192x192", type: "image/png" }],
+    },
+    };
+}
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`}><body><PwaRegister /><ConnectivityStatus />{children}</body></html>;
+// The page is in the visitor's language (see src/lib/i18n): <html lang> tells browsers and screen readers which one.
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const { locale, t } = await getMessages();
+  return <html lang={locale} className={`${plexSans.variable} ${plexMono.variable}`}><body><I18nProvider locale={locale} messages={clientMessages(t)}><PwaRegister /><ConnectivityStatus />{children}</I18nProvider></body></html>;
 }
