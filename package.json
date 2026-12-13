@@ -26,6 +26,7 @@
     "verify:lab": "npm run build && node scripts/verify-lab.mjs"
   },
   "dependencies": {
+    "@dimforge/rapier2d-compat": "0.21.0",
     "@prisma/adapter-pg": "7.10.0",
     "@prisma/client": "7.10.0",
     "@vercel/blob": "2.8.0",

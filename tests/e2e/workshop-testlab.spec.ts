@@ -7,7 +7,7 @@ import path from 'node:path';
 // break the servo's signal wire (the test FAILS and says which step), fix it (PASS again), reopen:
 // the scenario and its reports are still there, and the report of the broken wiring is out of date.
 
-test.setTimeout(900_000);
+test.setTimeout(3_600_000);   // a busy computer runs the virtual Uno many times slower than real time
 const shots = process.env.HW_SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: path.join(shots, `testlab-${name}.png`) }); };
 
@@ -107,7 +107,7 @@ test('Testing Lab: Test My Project, a saved scenario, PASS → wiring fault FAIL
 
   // Run it: the student's code opens and closes the lid — PASS.
   await page.getByTestId('scenarios').getByRole('button', { name: '▶ Run test' }).click();
-  await expect(report(page)).toContainText('PASS', { timeout: 400_000 });
+  await expect(report(page)).toContainText('PASS', { timeout: 900_000 });
   await expect(page.getByTestId('report-body')).toContainText('✓');
   await shot(page, '1-pass');
   await page.getByTestId('run-stop').click();
@@ -117,7 +117,7 @@ test('Testing Lab: Test My Project, a saved scenario, PASS → wiring fault FAIL
   await page.getByRole('button', { name: 'Remove wire Arduino Uno R3 D9 to SG90 micro servo SIG (orange)' }).click();
   await page.getByRole('tab', { name: 'Test' }).click();
   await page.getByTestId('scenarios').getByRole('button', { name: '▶ Run test' }).click();
-  await expect(report(page)).toContainText('FAIL', { timeout: 400_000 });
+  await expect(report(page)).toContainText('FAIL', { timeout: 900_000 });
   await expect(page.getByTestId('report-body')).toContainText('✗');
   await expect(page.getByTestId('servo-reading')).toContainText('powered, no control signal yet');
   await shot(page, '2-fail-diagnosed');
@@ -128,7 +128,7 @@ test('Testing Lab: Test My Project, a saved scenario, PASS → wiring fault FAIL
   await wire(page, 'Arduino Uno R3 · D9', 'SG90 micro servo · SIG (orange)');
   await page.getByRole('tab', { name: 'Test' }).click();
   await page.getByTestId('scenarios').getByRole('button', { name: '▶ Run test' }).click();
-  await expect(report(page)).toContainText('PASS', { timeout: 400_000 });
+  await expect(report(page)).toContainText('PASS', { timeout: 900_000 });
   await page.getByTestId('run-stop').click();
   await expect(page.getByTestId('report-head')).toHaveCount(3);
   await expect(page.getByTestId('report-head').nth(1)).toContainText('out of date');

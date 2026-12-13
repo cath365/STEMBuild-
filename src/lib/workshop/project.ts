@@ -40,6 +40,8 @@ export type WorkshopProject = {
   /** Saved test scenarios and the reports of their runs (older project files have none). */
   tests: TestScenario[];
   reports: TestReport[];
+  /** A square walled floor for a driving robot, side in mm (older project files have none). */
+  arena?: { size: number };
 };
 
 /** Imported meshes are stored inside the project in the browser, whose storage is about 5 MB in all. */
@@ -199,5 +201,6 @@ export function parseProject(raw: unknown): WorkshopProject | null {
       return steps.length ? [{ id: q.id, name: str(q.name, 80) || "Test", steps }] : [];
     }),
     reports: (Array.isArray(d.reports) ? d.reports.slice(-20) : []).map(cleanReport).filter((r): r is TestReport => !!r),
+    ...(d.arena && typeof d.arena === "object" && num((d.arena as Record<string, unknown>).size, 600, 4000) ? { arena: { size: (d.arena as { size: number }).size } } : {}),
   };
 }

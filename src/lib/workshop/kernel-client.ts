@@ -8,21 +8,34 @@ import type { PowderPlan, PowderSettings } from "../print/powder";
 import type { ResinPlan, ResinSettings } from "../print/resin";
 import type { GcodeResult, Material, PrinterProfile, SliceResult, SliceSettings } from "./slicer";
 
-type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
+type Pending = { msg: Record<string, unknown>; resolve: (v: unknown) => void; reject: (e: Error) => void };
 let worker: Worker | null = null;
 let nextId = 1;
+/** How often the engine failed before it ever answered: usually a download that dropped. */
+let failedStarts = 0;
+let restart: ReturnType<typeof setTimeout> | null = null;
+const MAX_STARTS = 3;
 const pending = new Map<number, Pending>();
 
 function getWorker() {
   if (worker) return worker;
   worker = new Worker(new URL("./kernel.worker.ts", import.meta.url), { type: "module" });
+  let answered = false;
   worker.onmessage = (e: MessageEvent<{ id: number; ok: boolean; result?: unknown; error?: string }>) => {
+    answered = true; failedStarts = 0;
     const p = pending.get(e.data.id);
     if (!p) return;
     pending.delete(e.data.id);
     if (e.data.ok) p.resolve(e.data.result); else p.reject(new Error(e.data.error ?? "Geometry error"));
   };
   worker.onerror = (e) => {
+    // It never started: a weak connection dropped one of its files. Start again and repeat the waiting work.
+    if (!answered && ++failedStarts < MAX_STARTS) {
+      worker?.terminate(); worker = null;
+      restart = setTimeout(() => { restart = null; const w = getWorker(); for (const p of pending.values()) w.postMessage(p.msg); }, 1000 * failedStarts);
+      return;
+    }
+    failedStarts = 0;
     for (const p of pending.values()) p.reject(new Error(`The geometry engine stopped: ${e.message || "unknown error"}`));
     pending.clear();
     worker?.terminate(); worker = null;
@@ -32,8 +45,9 @@ function getWorker() {
 function request<T>(msg: Record<string, unknown>): Promise<T> {
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
-    pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
-    getWorker().postMessage({ ...msg, id });
+    const full = { ...msg, id };
+    pending.set(id, { msg: full, resolve: resolve as (v: unknown) => void, reject });
+    if (!restart) getWorker().postMessage(full);   // otherwise it is sent when the engine restarts
   });
 }
 

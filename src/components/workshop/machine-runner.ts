@@ -9,10 +9,11 @@
 import { compileUnoFirmware, startUnoStudio, type StudioSnapshot, type UnoStudioSimulation } from "@/lib/avr-browser-engine";
 import { buildNets, IDLE_BOARD, simulate, type PartView, type SimResult, type StudioDoc } from "@/lib/studio/circuit";
 import { parseCompilerErrors, type Diagnostic } from "@/lib/studio/compile-errors";
-import { rpm, stepMotors, TT_MOTOR, type DriveResult, type MotorDrive } from "@/lib/robotics/drivetrain";
+import { packOhms, rpm, stepMotors, TT_MOTOR, type DriveResult, type MotorDrive } from "@/lib/robotics/drivetrain";
+import { ARENA, Arena, arenaWalls, loadRapier, type ArenaReading } from "@/lib/robotics/arena";
+import { drivenPoses, findRobot, type Meshes, type Motion, type Robot } from "@/lib/robotics/robot";
 import { MachineAudio } from "@/lib/workshop/audio";
-import type { MeshData } from "@/lib/workshop/cad";
-import { posedBodies } from "@/lib/workshop/kinematics";
+import { posedBodies, type Pose } from "@/lib/workshop/kinematics";
 import type { WorkshopProject } from "@/lib/workshop/project";
 import { driveJoints, heldMotors, sceneOf, sonarReadings, turnJoints } from "@/lib/workshop/run";
 
@@ -34,22 +35,33 @@ export type RunnerSnapshot = {
   /** DC motors: speed at the shaft, current and torque now; and what each battery is giving. */
   motors: DriveResult["motors"];
   batteries: DriveResult["batteries"];
+  /** The robot in its arena (null: no arena, the wheels turn off the ground). */
+  drive: (ArenaReading & { x: number; y: number; heading: number }) | null;
   /** Servos that have received a valid control pulse since the run started. */
   commanded: string[];
   /** Every sound source heard since the run started (sounds follow motion, so this records motion). */
   heard: string[];
 };
-type Meshes = Record<string, { result?: { mesh: MeshData } } | undefined>;
+/** Where everything is right now while a robot drives, for the 3D view. */
+export type LiveScene = { poses: Map<string, Pose>; robot: Motion };
 
 export class MachineRunner {
   readonly audio = new MachineAudio();
   private sim: UnoStudioSimulation | null = null;
-  private snap: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [], motors: {}, batteries: {} };
+  private snap: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [], motors: {}, batteries: {}, drive: null };
   private listeners = new Set<() => void>();
   private lastCycles = 0;
   private lastEmit = 0;
   private angles: Record<string, number> = {};
   private burnt = new Set<string>();
+  private arena: Arena | null = null;
+  private robot: Robot | null = null;
+  private readings: ArenaReading | null = null;
+  private onLive: ((s: LiveScene | null) => void) | null = null;
+  /** `fn` is called every emulator frame while a robot drives, and with null when it stops. */
+  watchLive(fn: ((s: LiveScene | null) => void) | null) { this.onLive = fn; }
+  /** Can the assembly drive in the arena as it is now? Pass the parts as just built when you have them. */
+  checkRobot(project: WorkshopProject, meshes: Meshes = this.getMeshes()) { return findRobot(project, meshes); }
   private commanded = new Set<string>();
   private serialLog = "";
   private serialChars = 0;
@@ -74,7 +86,13 @@ export class MachineRunner {
     return { ...project.circuit, parts: project.circuit.parts.map((p) => (p.type === "ultrasonic" && sonar[p.id] ? { ...p, props: { ...p.props, distance: Math.round(sonar[p.id].cm * 10) / 10 } } : p)) };
   }
   private sense(project: WorkshopProject, joints: Record<string, number>) {
-    const poses = posedBodies(project, joints);
+    let poses = posedBodies(project, joints);
+    if (this.arena && this.robot) {
+      const motion = this.arena.motion();
+      poses = drivenPoses(poses, this.robot, motion, this.arena.moved());
+      this.onLive?.({ poses, robot: motion });
+      return sonarReadings(project, [...sceneOf(project, poses, this.getMeshes()), ...arenaWalls(project.arena?.size ?? ARENA.normal)], poses);
+    }
     return sonarReadings(project, sceneOf(project, poses, this.getMeshes()), poses);
   }
 
@@ -83,12 +101,20 @@ export class MachineRunner {
     const project = this.getProject();
     if (!project) return;
     this.stop(false);
-    this.set({ state: "compiling", message: "Compiling your sketch for the ATmega328P…", diagnostics: [], serial: "", seconds: 0, heard: [], commanded: [], motors: {}, batteries: {}, joints: Object.fromEntries(project.joints.map((j) => [j.id, j.value])) });
+    this.set({ state: "compiling", message: "Compiling your sketch for the ATmega328P…", diagnostics: [], serial: "", seconds: 0, heard: [], commanded: [], motors: {}, batteries: {}, drive: null, joints: Object.fromEntries(project.joints.map((j) => [j.id, j.value])) });
+    let robot: Robot | null = null;
+    if (project.arena) {
+      const found = findRobot(project, this.getMeshes());
+      if (!found.robot) { this.set({ state: "error", message: `The robot cannot drive yet. ${found.problems.join(" ")}` }); return; }
+      robot = found.robot;
+    }
     try {
+      const R = robot ? await loadRapier().catch(() => { throw new Error("The physics engine could not be downloaded. Check the internet connection and run again."); }) : null;
       const fw = await compileUnoFirmware(project.circuit.code);
       if (!fw.fitsTarget) { this.set({ state: "error", message: `The program is ${fw.flashBytes} bytes: too big for the Uno’s 32 KB flash.` }); return; }
       this.lastCycles = 0; this.angles = {}; this.burnt = new Set(); this.commanded = new Set();
       this.sim = await startUnoStudio(fw.hex, { onFrame: this.onFrame, onSerial: (text) => { this.serialLog = (this.serialLog + text).slice(-50_000); this.serialChars += text.length; this.set({ serial: (this.snap.serial + text).slice(-6000) }, false); } });
+      if (R && robot) { this.robot = robot; this.arena = new Arena(R, project, robot, this.getMeshes(), project.arena!.size); }
       // Before the first instruction, so setup() already finds its sensors.
       const sonar = this.sense(project, this.snap.joints);
       const doc = this.docWith(project, sonar);
@@ -104,6 +130,7 @@ export class MachineRunner {
   resume() { if (this.snap.state !== "paused") return; this.sim?.resume(); this.set({ state: "running", message: "Running on the virtual Uno." }); }
   stop(announce = true) {
     this.sim?.stop(); this.sim = null; this.silence();
+    if (this.arena) { this.arena.dispose(); this.arena = null; this.robot = null; this.readings = null; this.onLive?.(null); }
     if (announce) this.set({ state: "idle", message: "Stopped." });
   }
   dispose() { this.stop(false); this.audio.dispose(); this.listeners.clear(); }
@@ -144,10 +171,19 @@ export class MachineRunner {
     const drive = driveJoints(project, commandedViews, this.snap.joints, dt);
     // DC motors: battery, driver and code decide how hard each one is driven; the motor model does the rest.
     const drives: Record<string, MotorDrive> = Object.fromEntries(doc.parts.flatMap((p) => (p.type === "dc-motor" ? [[p.id, r.views[p.id]?.drive ?? { duty: 0, brake: 0, volts: 0, battery: null, via: "switch" as const }]] : [])));
-    const power = stepMotors(drives, this.snap.motors, dt, {}, heldMotors(project, drives, drive.values));
+    // In the arena the floor loads the wheels; otherwise they turn freely, off the ground.
+    let power: DriveResult;
+    let where: RunnerSnapshot["drive"] = null;
+    if (this.arena) {
+      this.arena.step(drives, Math.min(dt, 0.1));
+      this.readings = this.arena.reading();
+      const m = this.arena.motion();
+      where = { ...this.readings, x: m.cx + m.dx, y: m.cy + m.dy, heading: this.robot!.heading + m.turn };
+      power = { motors: this.arena.motors(), batteries: Object.fromEntries(Object.entries(this.readings.batteries).map(([id, amps]) => { const volts = Number(doc.parts.find((p) => p.id === id)?.props.volts ?? 6); return [id, { amps, volts: volts - packOhms(volts) * amps }]; })) };
+    } else power = stepMotors(drives, this.snap.motors, dt, {}, heldMotors(project, drives, drive.values));
     for (const [id, m] of Object.entries(power.motors)) this.audio.set(`motor-${id}`, "dc-motor", Math.min(1, rpm(Math.abs(m.w)) / rpm((6 - TT_MOTOR.freeAmps * TT_MOTOR.ohms) / TT_MOTOR.ke)));
     // Servo whine only while a driven joint is actually turning.
     for (const j of project.joints) if (j.drive) this.audio.set(`servo-${j.id}`, "servo", drive.moving[j.id] ? Math.min(1, drive.moving[j.id] / 600) : 0);
-    this.set({ joints: turnJoints(project, power.motors, drive.values, dt), motors: power.motors, batteries: power.batteries, sonar, views: r.views, warnings: r.warnings, levels: this.sim.levels(), seconds: s.cycles / 16_000_000, sounds: this.audio.active(), commanded: [...this.commanded], heard: [...new Set([...this.snap.heard, ...this.audio.active()])] }, false);
+    this.set({ joints: turnJoints(project, power.motors, drive.values, dt), motors: power.motors, batteries: power.batteries, drive: where, sonar, views: r.views, warnings: r.warnings, levels: this.sim.levels(), seconds: s.cycles / 16_000_000, sounds: this.audio.active(), commanded: [...this.commanded], heard: [...new Set([...this.snap.heard, ...this.audio.active()])] }, false);
   };
 }

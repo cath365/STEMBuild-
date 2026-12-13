@@ -20,6 +20,8 @@ import { apply, invert, rotateVec, type Pose } from "./kinematics";
 import type { Joint, WorkshopProject } from "./project";
 
 export const SONAR = { minCm: 2, maxCm: 400, halfAngle: 7.5, origin: [22.5, 10, 15.5] as Vec, axis: [0, 0, 1] as Vec };
+/** Distance sensors, and where their two transducers look out from (the robot-kit model sits a little higher in its box). */
+export const SONAR_ORIGIN: Record<string, Vec> = { "hc-sr04": SONAR.origin, "kit-hcsr04": [22.6, 15.65, 15.2] };
 export const SERVO_DEG_PER_S = 600;
 
 /** Distance along a ray (origin, unit dir) to a triangle mesh, or null. Möller–Trumbore. */
@@ -43,6 +45,19 @@ function rayMesh(o: Vec, d: Vec, mesh: MeshData): number | null {
   }
   return best;
 }
+const boxes = new WeakMap<MeshData, { min: Vec; size: Vec }>();
+/** Can this ray meet the mesh at all? (Does it cross the mesh's own box, or start inside it?) Saves testing every triangle. */
+function mayMeet(o: Vec, d: Vec, mesh: MeshData): boolean {
+  let b = boxes.get(mesh);
+  if (!b) {
+    const min: Vec = [Infinity, Infinity, Infinity], max: Vec = [-Infinity, -Infinity, -Infinity], p = mesh.positions;
+    for (let i = 0; i < p.length; i++) { const k = i % 3; if (p[i] < min[k]) min[k] = p[i]; if (p[i] > max[k]) max[k] = p[i]; }
+    b = { min: [min[0] - 0.01, min[1] - 0.01, min[2] - 0.01], size: [max[0] - min[0] + 0.02, max[1] - min[1] + 0.02, max[2] - min[2] + 0.02] };
+    boxes.set(mesh, b);
+  }
+  const from: Vec = [o[0] - b.min[0], o[1] - b.min[1], o[2] - b.min[2]], { size } = b;
+  return from.every((v, i) => v >= 0 && v <= size[i]) || rayBox(from, d, size) !== null;
+}
 /** Distance along a ray to an axis-aligned box [0, size], or null (slab method). */
 function rayBox(o: Vec, d: Vec, size: Vec): number | null {
   let lo = -Infinity, hi = Infinity;
@@ -63,7 +78,7 @@ export function castRay(scene: Scene, origin: Vec, dir: Vec, skip: string): { mm
     if (s.id === skip) continue;
     const inv = invert(s.pose);
     const o = apply(inv, origin), d = rotateVec(inv, dir);
-    const t = s.mesh ? rayMesh(o, d, s.mesh) : s.size ? rayBox(o, d, s.size) : null;
+    const t = s.mesh ? (mayMeet(o, d, s.mesh) ? rayMesh(o, d, s.mesh) : null) : s.size ? rayBox(o, d, s.size) : null;
     if (t !== null && (!best || t < best.mm)) best = { mm: t, hit: s.id };
   }
   return best;
@@ -73,10 +88,10 @@ export function castRay(scene: Scene, origin: Vec, dir: Vec, skip: string): { mm
 export function sonarReadings(p: WorkshopProject, scene: Scene, poses: Map<string, Pose>): Record<string, { cm: number; hit: string | null }> {
   const out: Record<string, { cm: number; hit: string | null }> = {};
   for (const b of p.bodies) {
-    if (b.kind !== "stock" || b.stockId !== "hc-sr04" || !b.studioPartId) continue;
+    if (b.kind !== "stock" || !SONAR_ORIGIN[b.stockId] || !b.studioPartId) continue;
     const pose = poses.get(b.id);
     if (!pose) continue;
-    const origin = apply(pose, SONAR.origin), axis = rotateVec(pose, SONAR.axis);
+    const origin = apply(pose, SONAR_ORIGIN[b.stockId]), axis = rotateVec(pose, SONAR.axis);
     // A ±7.5° cone: the axis and 8 rays around it.
     const side = Math.abs(axis[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
     const u: Vec = norm(cross(axis, side as Vec)), v = cross(axis, u);

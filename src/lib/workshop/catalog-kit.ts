@@ -6,7 +6,7 @@ export const KIT_STOCK: StockBody[] = [
   { id: "kit-uno", name: "Robot kit: Uno board", category: "Microcontrollers", size: [73.8, 53.66, 14], colour: "#00787f", studio: "uno", program: { text: "Arduino C++, compiled by avr-gcc and run on the emulated ATmega328P: the Robot Builder runs this robot’s sketch in its arena." },
     holes: [{name: "hole1",at: [19.03,2.7,3],d: 3.2,axis: "z"},{name: "hole2",at: [20.3,50.96,3],d: 3.2,axis: "z"},{name: "hole3",at: [71.1,7.78,3],d: 3.2,axis: "z"},{name: "hole4",at: [71.1,35.72,3],d: 3.2,axis: "z"}],
     accuracy: "nominal", source: "STEMBuild robot-kit part: the same true-size model as the Robot Builder bench. Measure your own part before printing a bracket for it." },
-  { id: "kit-l298n", name: "Robot kit: L298N board", category: "Drivers", size: [43, 43, 28], colour: "#b4232a",
+  { id: "kit-l298n", name: "Robot kit: L298N board", category: "Drivers", size: [43, 43, 28], colour: "#b4232a", studio: "l298n",
     holes: [{name: "hole1",at: [3,3,3],d: 3.2,axis: "z"},{name: "hole2",at: [40,3,3],d: 3.2,axis: "z"},{name: "hole3",at: [3,40,3],d: 3.2,axis: "z"},{name: "hole4",at: [40,40,3],d: 3.2,axis: "z"}],
     accuracy: "nominal", source: "STEMBuild robot-kit part: the same true-size model as the Robot Builder bench. Measure your own part before printing a bracket for it." },
   { id: "kit-hcsr04", name: "Robot kit: distance sensor (HC-SR04 type)", category: "Sensors", size: [45.2, 25.75, 15.2], colour: "#145aa0", studio: "ultrasonic",
@@ -27,10 +27,10 @@ export const KIT_STOCK: StockBody[] = [
   { id: "kit-buck", name: "Robot kit: LM2596 5 V supply", category: "Power", size: [43.82, 21, 12.1], colour: "#1c4f9c",
     holes: [{name: "hole1",at: [3.41,3,1.6],d: 3,axis: "z"},{name: "hole2",at: [40.41,18,1.6],d: 3,axis: "z"}],
     accuracy: "nominal", source: "STEMBuild robot-kit part: the same true-size model as the Robot Builder bench. Measure your own part before printing a bracket for it." },
-  { id: "kit-battery", name: "Robot kit: AA battery box", category: "Power", size: [65, 58, 15.5], colour: "#18191b",
+  { id: "kit-battery", name: "Robot kit: AA battery box", category: "Power", size: [65, 58, 15.5], colour: "#18191b", studio: "battery",
     holes: [{name: "hole1",at: [19,29,1.5],d: 3.2,axis: "z"},{name: "hole2",at: [49,29,1.5],d: 3.2,axis: "z"}],
     accuracy: "nominal", source: "STEMBuild robot-kit part: the same true-size model as the Robot Builder bench. Measure your own part before printing a bracket for it." },
-  { id: "kit-motor", name: "Robot kit: yellow gear motor", category: "Motors", size: [90.2, 36.02, 22.5], colour: "#f2be1a",
+  { id: "kit-motor", name: "Robot kit: yellow gear motor", category: "Motors", size: [90.2, 36.02, 22.5], colour: "#f2be1a", studio: "dc-motor",
     holes: [{name: "bolt1",at: [44,18.01,9.25],d: 3.3,axis: "y"},{name: "bolt2",at: [61.5,18.01,9.25],d: 3.3,axis: "y"}],
     shaft: {at: [23,36.01,11.25],axis: "y",d: 5.4},
     accuracy: "nominal", source: "STEMBuild robot-kit part: the same true-size model as the Robot Builder bench. Measure your own part before printing a bracket for it." },
@@ -62,4 +62,13 @@ export const KIT_MODELS: Record<string, { kind: string; offset: [number, number,
   "kit-servo": { kind: "servo", offset: [16.25, 6, 0] },
   "kit-wheel": { kind: "wheel", offset: [32.5, 13, 32.5] },
   "kit-caster": { kind: "caster", offset: [17, 8.5, 0] },
+};
+
+/** Where each electrical pin is on the body (mm), for wiring in 3D. */
+export const KIT_PINS: Record<string, { pin: string; label: string; at: [number, number, number] }[]> = {
+  "kit-uno": [{pin: "GND_T",label: "GND",at: [31.48,50.96,11.5]},{pin: "D13",label: "D13",at: [34.02,50.96,11.5]},{pin: "D12",label: "D12",at: [36.56,50.96,11.5]},{pin: "D11",label: "D11",at: [39.1,50.96,11.5]},{pin: "D10",label: "D10",at: [41.64,50.96,11.5]},{pin: "D9",label: "D9",at: [44.18,50.96,11.5]},{pin: "D8",label: "D8",at: [46.72,50.96,11.5]},{pin: "D7",label: "D7",at: [50.78,50.96,11.5]},{pin: "D6",label: "D6",at: [53.32,50.96,11.5]},{pin: "D5",label: "D5",at: [55.86,50.96,11.5]},{pin: "D4",label: "D4",at: [58.4,50.96,11.5]},{pin: "D3",label: "D3",at: [60.94,50.96,11.5]},{pin: "D2",label: "D2",at: [63.48,50.96,11.5]},{pin: "D1",label: "D1",at: [66.02,50.96,11.5]},{pin: "D0",label: "D0",at: [68.56,50.96,11.5]},{pin: "3V3",label: "3V3",at: [40.62,2.7,11.5]},{pin: "5V",label: "5V",at: [43.16,2.7,11.5]},{pin: "GND_B1",label: "GND",at: [45.7,2.7,11.5]},{pin: "GND_B2",label: "GND",at: [48.24,2.7,11.5]},{pin: "A0",label: "A0",at: [55.86,2.7,11.5]},{pin: "A1",label: "A1",at: [58.4,2.7,11.5]},{pin: "A2",label: "A2",at: [60.94,2.7,11.5]},{pin: "A3",label: "A3",at: [63.48,2.7,11.5]},{pin: "A4",label: "A4",at: [66.02,2.7,11.5]},{pin: "A5",label: "A5",at: [68.56,2.7,11.5]}],
+  "kit-l298n": [{pin: "ena",label: "ENA",at: [23.6,4.2,11.5]},{pin: "in1",label: "IN1",at: [26.14,4.2,11.5]},{pin: "in2",label: "IN2",at: [28.68,4.2,11.5]},{pin: "in3",label: "IN3",at: [31.22,4.2,11.5]},{pin: "in4",label: "IN4",at: [33.76,4.2,11.5]},{pin: "enb",label: "ENB",at: [36.3,4.2,11.5]},{pin: "out1",label: "OUT1",at: [-0.05,29.5,6.2]},{pin: "out2",label: "OUT2",at: [-0.05,34.5,6.2]},{pin: "out3",label: "OUT3",at: [43.05,29.5,6.2]},{pin: "out4",label: "OUT4",at: [43.05,34.5,6.2]},{pin: "vs",label: "12V (battery +)",at: [5.2,0.35,6.2]},{pin: "gnd",label: "GND",at: [10.2,0.35,6.2]}],
+  "kit-hcsr04": [{pin: "vcc",label: "VCC",at: [18.79,0,3.95]},{pin: "trig",label: "TRIG",at: [21.33,0,3.95]},{pin: "echo",label: "ECHO",at: [23.87,0,3.95]},{pin: "gnd",label: "GND",at: [26.41,0,3.95]}],
+  "kit-battery": [{pin: "plus",label: "+",at: [2,35,4]},{pin: "minus",label: "−",at: [2,39,4]}],
+  "kit-motor": [{pin: "plus",label: "+",at: [87.8,13.01,19.85]},{pin: "minus",label: "−",at: [87.8,23.01,19.85]}],
 };

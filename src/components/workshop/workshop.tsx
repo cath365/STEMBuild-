@@ -250,6 +250,8 @@ export function Workshop() {
   useEffect(() => () => rig?.dispose(), [rig]);
   useEffect(() => { live.current = { project, meshes }; });
   useEffect(() => () => runner?.dispose(), [runner]);
+  // While a robot drives, the 3D view follows it every frame (the panels update more slowly).
+  useEffect(() => { runner?.watchLive((s) => view.current?.setLive(s)); return () => runner?.watchLive(null); }, [runner]);
   useEffect(() => {
     if (!shared) return;
     const t = window.setTimeout(() => {
@@ -274,6 +276,7 @@ export function Workshop() {
   useEffect(() => {
     const v = view.current;
     if (!v || !project) return;
+    v.setArena(mode === "part" || mode === "print" ? null : project.arena?.size ?? null);
     if (mode === "part" && editing) {
       v.setBodies(editMesh?.result ? [{ id: "edit", name: editing.name, t: { pos: [0, 0, 0], rot: [0, 0, 0] }, colour: editing.colour ?? "#4f8fd6", mesh: editMesh.result.mesh, regions: editMesh.result.regions, holes: editMesh.result.mounts.filter((m) => m.kind === "screw").map((m) => ({ at: m.at, d: m.d ?? 3 })) }] : []);
       return;
@@ -329,10 +332,11 @@ export function Workshop() {
       {/* The start screen has no message console: show the latest error here (e.g. a link that cannot be opened). */}
       {log.filter((l) => l.kind === "error").slice(-1).map((l) => <p key={l.at} className="ws-log error" role="alert">{l.text}</p>)}
       <h2>Start a new engineering project</h2>
-      <p>Begin with an empty project, then design parts, print them virtually and assemble your machine. Or open the ready-made model house to see how building parts fit together.</p>
+      <p>Begin with an empty project, then design parts, print them virtually and assemble your machine. Or open a ready-made one: a robot car that drives itself, or a model house.</p>
       <label className="field"><span>Project name</span><input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} list="ws-project-names" data-testid="new-project-name" /></label>
       <datalist id="ws-project-names">{NAMES.map((n) => <option key={n} value={n} />)}</datalist>
       <div className="inline"><button type="button" className="btn btn-primary" data-testid="create-project" onClick={() => { setRaw(JSON.stringify(newProject(newName))); }}>Create empty project</button>
+        <button type="button" className="btn" data-testid="open-robot-car" onClick={() => { void import("@/lib/robotics/robot-car").then(({ robotCarProject }) => setRaw(JSON.stringify(robotCarProject()))); }}>Open the ready-made robot car</button>
         <button type="button" className="btn" data-testid="open-house" onClick={() => { void import("@/lib/workshop/sample-house").then(({ houseProject }) => setRaw(JSON.stringify(houseProject()))); }}>Open the ready-made house</button>
         <label className="btn">Open a project file<input type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then((t) => { const p = parseProject(t); if (p) setRaw(JSON.stringify(p)); }); }} /></label></div>
       <AccountOpen kind="workshop" label="Workshop" note={note} onOpen={(p) => { setRaw(JSON.stringify(p)); setHist(emptyHistory()); }} />
@@ -524,7 +528,7 @@ export function Workshop() {
   else if (mode === "wire") right = <WirePanel project={project} selectedBodyId={sel} picked={pickedPin} onPick={setPickedPin} onHighlight={setTraced}
       onProject={(next, msg) => { commit(next); if (msg) note("info", msg); }} />;
   else if (mode === "code" && runner) right = <CodePanel runner={runner} project={project} onGo={setMode} onProject={(next, msg, merge) => { commit(next, merge); if (msg) note("info", msg); }} />;
-  else if (mode === "simulate" && runner) right = <TestLab runner={runner} project={project} poses={poses} onGo={setMode} latest={() => live.current.project ?? project}
+  else if (mode === "simulate" && runner) right = <TestLab runner={runner} project={project} poses={poses} onGo={setMode} latest={() => live.current.project ?? project} onLookAtArena={() => view.current?.frameArena()} meshes={meshes}
       onProject={(next, msg, merge) => { commit(next, merge); if (msg) note("info", msg); }} />;
   else right = null;
 
@@ -610,7 +614,7 @@ function InterferenceCheck({ project, meshes, onSelect }: { project: WorkshopPro
 }
 
 const noSubscribe = () => () => undefined;
-const IDLE_RUN: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [], motors: {}, batteries: {} };
+const IDLE_RUN: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [], motors: {}, batteries: {}, drive: null };
 const noSnapshot = () => IDLE_RUN;
 
 /** Drag-and-drop payload type for library items. */

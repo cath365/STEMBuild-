@@ -8,9 +8,11 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { disposeTree, lowPowerGraphics } from "@/components/three/primitives";
+import { motionPose } from "@/lib/robotics/robot";
 import type { MeshData } from "@/lib/workshop/cad";
 import type { Transform } from "@/lib/workshop/fit";
 import type { Move } from "@/lib/workshop/gcode";
+import type { LiveScene } from "./machine-runner";
 
 /** A pin marker and a wire, in world millimetres (the caller works out where pins are). */
 export type ViewPin = { endpoint: string; label: string; at: [number, number, number]; state: "free" | "wired" | "picked" | "highlight" };
@@ -235,6 +237,52 @@ export class WorkshopViewport {
   /** Pin markers are shown (and clickable) only while wiring. */
   showPins(on: boolean) { for (const c of this.wiring.children) if (c.userData.endpoint) c.visible = on; this.dirty = true; }
 
+  private arena: THREE.Group | null = null;
+  /** The walled floor a robot drives on (side in mm), or none. */
+  setArena(size: number | null) {
+    if ((this.arena?.userData.size ?? null) === size) return;
+    if (this.arena) { this.world.remove(this.arena); disposeTree(this.arena); this.arena = null; }
+    if (size) {
+      const g = new THREE.Group(); g.userData.size = size;
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: "#3a4048", roughness: 0.95 })); floor.position.z = -0.6; g.add(floor);
+      const lines = new THREE.GridHelper(size, Math.round(size / 100), 0x56606c, 0x474f59); lines.rotation.x = Math.PI / 2; lines.position.z = -0.4; g.add(lines);
+      const wood = new THREE.MeshStandardMaterial({ color: "#b98b58", roughness: 0.8 });
+      for (const [w, d, x, y] of [[20, size + 40, size / 2 + 10, 0], [20, size + 40, -size / 2 - 10, 0], [size, 20, 0, size / 2 + 10], [size, 20, 0, -size / 2 - 10]]) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, d, 100), wood); m.position.set(x, y, 50); g.add(m); }
+      this.arena = g; this.world.add(g);
+    }
+    this.dirty = true;
+  }
+  /** Look at the whole arena from above one side. */
+  frameArena() {
+    const s = this.arena?.userData.size as number | undefined;
+    if (!s) return;
+    this.orbit.target.set(0, 0, 0); this.camera.position.set(0, s * 1.15, s * 1.05); this.orbit.update(); this.dirty = true;
+  }
+
+  private live: LiveScene | null = null;
+  /** While a robot drives: where every body really is, each frame. Its wires travel with it. Null: back to the project. */
+  setLive(s: LiveScene | null) {
+    const was = this.live; this.live = s;
+    if (s) this.applyLive();
+    else if (was) {
+      this.wiring.position.set(0, 0, 0); this.wiring.rotation.set(0, 0, 0);
+      for (const [id, g] of this.bodies) { const b = this.bodyData.get(id); if (b) { g.position.set(...b.t.pos); g.rotation.set(deg(b.t.rot[0]), deg(b.t.rot[1]), deg(b.t.rot[2]), "ZYX"); } }
+    }
+    this.dirty = true;
+  }
+  private applyLive() {
+    if (!this.live) return;
+    const m = new THREE.Matrix4();
+    for (const [id, pose] of this.live.poses) {
+      const g = this.bodies.get(id), r = pose.r;
+      if (!g) continue;
+      m.set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
+      g.quaternion.setFromRotationMatrix(m); g.position.set(...pose.t);
+    }
+    const q = motionPose(this.live.robot);
+    this.wiring.position.set(...q.t); this.wiring.rotation.set(0, 0, this.live.robot.turn);
+  }
+
   /** Replace the bodies shown (meshes are rebuilt only when their data object changes). */
   setBodies(list: ViewBody[]) {
     const keep = new Set(list.map((b) => b.id));
@@ -253,6 +301,7 @@ export class WorkshopViewport {
       g.rotation.set(deg(b.t.rot[0]), deg(b.t.rot[1]), deg(b.t.rot[2]), "ZYX");   // same as toWorld(): about X first, then Y, then Z
     }
     this.applyExplode();
+    this.applyLive();
     this.applyGuide();
     this.select(this.selected && this.bodies.has(this.selected) ? this.selected : null);
     this.dirty = true;

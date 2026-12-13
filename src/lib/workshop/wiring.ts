@@ -10,6 +10,7 @@ import { checkConnections, type Issue } from "@/lib/studio/validate";
 import { buildNets, IDLE_BOARD, simulate, type PlacedPart, type StudioWire } from "@/lib/studio/circuit";
 import { PART_BY_TYPE, UNO_PINS, type PartType } from "@/lib/studio/parts";
 import { STOCK_BY_ID } from "./catalog";
+import { KIT_PINS } from "./catalog-kit";
 import type { Vec } from "./fit";
 import { apply, type Pose } from "./kinematics";
 import { wid, type Body, type WorkshopProject } from "./project";
@@ -52,6 +53,7 @@ export const PINS_3D: Record<string, { pin: string; label: string; at: Vec }[]> 
     { pin: "out3", label: "OUT3", at: [44, 19, 8] }, { pin: "out4", label: "OUT4", at: [44, 24, 8] },
   ],
   "battery-4aa": [{ pin: "plus", label: "+ (red)", at: [-2, 18, 7.5] }, { pin: "minus", label: "− (black)", at: [-2, 40, 7.5] }],
+  ...KIT_PINS,
 };
 
 export type BodyPin = { endpoint: string; pin: string; label: string; at: Vec };

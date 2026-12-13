@@ -77,6 +77,19 @@ function onCurrents(ids: string[], drives: Record<string, MotorDrive>, w: (id: s
   return i;
 }
 
+/** Mean current in every motor at these shaft speeds (signed, brake included), and what each battery gives. */
+export function motorCurrents(drives: Record<string, MotorDrive>, w: Record<string, number>) {
+  const ids = Object.keys(drives), on = onCurrents(ids, drives, (id) => w[id] ?? 0);
+  const amps: Record<string, number> = {}, draw: Record<string, number> = {};
+  for (const id of ids) {
+    const d = drives[id], emf = TT_MOTOR.ke * (w[id] ?? 0);
+    const braking = d.brake > 0 ? (-Math.sign(emf) * Math.max(0, Math.abs(emf) - BRAKE_DROP) * d.brake) / TT_MOTOR.ohms : 0;
+    amps[id] = d.duty * on[id] + braking;
+    if (d.battery) draw[d.battery] = (draw[d.battery] ?? 0) + Math.abs(d.duty) * on[id];
+  }
+  return { amps, draw };
+}
+
 export type DriveResult = { motors: Record<string, MotorState>; batteries: Record<string, { amps: number; volts: number }> };
 /**
  * Move every motor on by `dt` seconds. `load` is the torque the outside world puts on each shaft
@@ -88,17 +101,14 @@ export function stepMotors(drives: Record<string, MotorDrive>, previous: Record<
   const amps: Record<string, number> = Object.fromEntries(ids.map((id) => [id, 0])), torque = { ...amps };
   const pack: Record<string, number> = {};
   const steps = Math.max(1, Math.ceil(dt / 0.001)), h = Math.max(0, dt) / steps;
-  const { kt, ke, ohms, freeAmps, inertia } = TT_MOTOR;
+  const { kt, freeAmps, inertia } = TT_MOTOR;
   for (let s = 0; s < steps; s++) {
-    const on = onCurrents(ids, drives, (id) => w[id]);
+    const now = motorCurrents(drives, w);
+    for (const [b, a] of Object.entries(now.draw)) pack[b] = (pack[b] ?? 0) + a / steps;
     for (const id of ids) {
-      const d = drives[id];
-      const emf = ke * w[id];
-      const braking = d.brake > 0 ? (-Math.sign(emf) * Math.max(0, Math.abs(emf) - BRAKE_DROP) * d.brake) / ohms : 0;
-      const i = d.duty * on[id] + braking;
+      const i = now.amps[id];
       const push = kt * i - (load[id] ?? 0), friction = kt * freeAmps;
       amps[id] += i / steps;
-      if (d.battery) pack[d.battery] = (pack[d.battery] ?? 0) + (Math.abs(d.duty) * on[id]) / steps;
       const way = Math.abs(w[id]) > 1e-9 ? Math.sign(w[id]) : Math.sign(push);
       if (held.has(id)) { torque[id] += (Math.sign(kt * i) * Math.max(0, Math.abs(kt * i) - friction)) / steps; continue; }
       torque[id] += (Math.abs(w[id]) < 1e-9 && Math.abs(kt * i) <= friction ? 0 : kt * i - way * friction) / steps;
