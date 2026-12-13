@@ -15,7 +15,7 @@ import { emptyHistory, record, redo as redoHistory, undo as undoHistory, type Hi
 import { wid } from "@/lib/workshop/project";
 import { isHiddenShape, isLockedShape, layerOf } from "@/lib/workshop/sketch";
 import { angleOf, applySketch, arcFromCentre, arcGeom, arcPoints, dist, edgeLengths, holeHasPlate, isFlat, outlinePolys, polyArea, resolveSketch, shapeLines, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
-import { cancel, COMMAND_OF, dimPick, drawing, editPick, EDITS, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, extendClick, textInput, trimClick, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
+import { cancel, chamferPick, COMMAND_OF, dimPick, drawing, editPick, EDITS, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, extendClick, textInput, trimClick, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
 import { offsetShape } from "@/lib/workshop/offset";
 import { canRound, cornerPoints } from "@/lib/workshop/fillet";
 import { plateAround } from "@/lib/workshop/plate";
@@ -48,10 +48,12 @@ const TOOLS: { id: Tool; key: string; label: string; hint: string }[] = [
   { id: "insert", key: COMMAND_OF.insert, label: "Part", hint: "Place a real component: pick it in the Part list or type its name (UNO, ESP32, PI4…) and Enter. Then click, or type x,y for its lower-left corner; R turns it 90°. Its mounting holes come from its data file, sized for the fixing you choose, and go right through a plate drawn round it." },
   { id: "offset", key: COMMAND_OF.offset, label: "Offset", hint: "A copy of a shape at an exact distance: type the distance and Enter, click the shape, then click the side. Keeps going until Esc. Offset a part's outline outwards to draw a plate round it; offset a plate inwards for a wall or a lip." },
   { id: "fillet", key: COMMAND_OF.fillet, label: "Fillet", hint: "Round corners with an exact arc: type the radius and Enter, then click a corner of a rectangle or polyline. P then a click rounds every corner of a shape. Or click two lines to join them with an arc. Radius 0 makes a corner sharp again." },
+  { id: "chamfer", key: COMMAND_OF.chamfer, label: "Chamfer", hint: "Cut corners off straight: type the distance from the corner and Enter (2 is a 45° cut on a square corner; 2,3 is 2 across and 3 up), then click a corner of a rectangle or polyline. P then a click cuts every corner of a shape. Or click two lines to join them with a straight cut. Undo brings a corner back." },
   { id: "dim", key: COMMAND_OF.dim, label: "Dimension", hint: "Click an edge, a circle or an arc, then click where the dimension goes (H, V or A: horizontal, vertical or along the edge; D or R for a circle). Then type a new value and Enter to change the shape to it: the left (or bottom) end stays put and the shape stretches from the other end. Dimensions move with their shape, show in the SVG, and go in the DXF when you tick Dims. Change any of them later in the Dimensions list." },
   { id: "layer", key: COMMAND_OF.layer, label: "Layer", hint: "Type a layer name and Enter: new shapes go on it (a new name makes a new layer). In the Layers list: hide a layer (off the plan and out of the DXF / SVG, still in 3D), lock it (shown and snapped to, but nothing on it can be picked or changed), or move shapes to it from the shape list." },
   { id: "move", key: COMMAND_OF.move, label: "Move", hint: "Click the shapes to move (or choose one first), Enter, then a base point and the point it goes to. Typed: @20,0 moves 20 mm right of the base point." },
   { id: "copy", key: COMMAND_OF.copy, label: "Copy", hint: "Like Move, but the shapes stay and copies are made: every click (or typed @dx,dy) makes another copy from the same base point. Enter ends." },
+  { id: "array", key: COMMAND_OF.array, label: "Array", hint: "Many copies in one step: click the shapes, Enter, then how many across and up (4x3, the original included) and the spacing from one to the next (20, or 20,15). Or P for copies round a centre, such as a bolt circle: click or type the centre, then how many in all (6), or 5<180 for 5 over half a circle." },
   { id: "rotate", key: COMMAND_OF.rotate, label: "Rotate", hint: "Click the shapes, Enter, then the point to turn round and the angle (90, -45…), or click to show it. A placed part turns in 90° steps." },
   { id: "scale", key: COMMAND_OF.scale, label: "Scale", hint: "Click the shapes, Enter, then the point that stays put and the factor (2 doubles). R: type a length you measured and the length it should be. Heights stay; placed parts keep their real size." },
   { id: "mirror", key: COMMAND_OF.mirror, label: "Mirror", hint: "Click the shapes, Enter, then two points of the mirror line (it can be any line, not only one that is drawn). Then Enter keeps the originals, or Y erases them. Draw half of a plate and mirror it. A placed part is a real board, so it cannot be mirrored." },
@@ -100,6 +102,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const [last, setLast] = useState<SkKind | Special | undefined>(undefined);
   const [offsetD, setOffsetD] = useState<number | undefined>(undefined);
   const [filletR, setFilletR] = useState<number | undefined>(undefined);
+  const [chamferD, setChamferD] = useState<[number, number] | undefined>(undefined);
   const [plateM, setPlateM] = useState<number | undefined>(undefined);
   const [polyN, setPolyN] = useState<number | undefined>(undefined);
   /** Put the dimensions in the DXF too (off: a cutting file, so a laser cutter never cuts them). */
@@ -132,11 +135,11 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   }, []);
 
   // ---- commands (lib/workshop/sketch-commands): every click, typed entry, Enter and Esc goes through run()
-  const board: Board = { sk, tool, draft, last, offsetD, filletR, plateM, polyN, sel, layer: curLayer };
+  const board: Board = { sk, tool, draft, last, offsetD, filletR, chamferD, plateM, polyN, sel, layer: curLayer };
   // The latest board and typed text, updated at once by every key and click: keys typed faster than the
   // screen redraws (or sent by a test) must never be lost or read stale. Synced after every render.
   const live = useRef<{ board: Board; typed: string; hist: History<Sketch> } | null>(null);
-  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last, offsetD, filletR, plateM, polyN, sel, layer: curLayer }, typed, hist }; });
+  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last, offsetD, filletR, chamferD, plateM, polyN, sel, layer: curLayer }, typed, hist }; });
   const latest = () => (live.current ??= { board, typed, hist });
   const setHist = (h: History<Sketch>) => { latest().hist = h; setHistState(h); };
   const setText = (t: string) => { latest().typed = t; setTyped(t); };
@@ -176,7 +179,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     const b = s.board.sk !== prev.sk ? { ...s.board, sk: pruneDims(s.keepLayers ? s.board.sk : layerNewShapes(prev.sk, s.board.sk, s.board.layer)) } : s.board;
     if (b.sk !== prev.sk) commit(b.sk);
     L.board = b;
-    setTool(b.tool); setDraft(b.draft); setLast(b.last); setOffsetD(b.offsetD); setFilletR(b.filletR); setPlateM(b.plateM); setPolyN(b.polyN); setCurLayer(b.layer);
+    setTool(b.tool); setDraft(b.draft); setLast(b.last); setOffsetD(b.offsetD); setFilletR(b.filletR); setChamferD(b.chamferD); setPlateM(b.plateM); setPolyN(b.polyN); setCurLayer(b.layer);
     if (s.made) setSel(s.made);
     else if (b.sel === null || !b.sk.shapes.some((x) => x.id === b.sel)) setSel(null);
     setMsg(s.msg ?? null);
@@ -306,7 +309,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     if (d?.kind === "offset" && d.dist && !d.target) { run(pickShape(b, hitShape(raw)?.id)); return; }
     // Fillet: a click on (within 10 px of) a corner rounds it; otherwise it picks the shape (a line,
     // or with P a whole shape). Exactly where clicked, not snapped.
-    if (d?.kind === "fillet") {
+    if (d?.kind === "fillet" || d?.kind === "chamfer") {
       let best: { id: string; vertex: number } | undefined, bd = 10 / k;
       if (!d.target && !d.all) for (const s of b.sk.shapes) {
         if (!canRound(s) || !editable(b.sk, s)) continue;
@@ -314,7 +317,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         for (let vertex = 0; vertex < cs.length; vertex++) { const e = dist(cs[vertex], raw); if (e < bd) { bd = e; best = { id: s.id, vertex }; } }
       }
       // A placed part's pieces are never rounded: a click on one goes to the plate (or line) under it.
-      run(filletPick(b, best ? { ...best, at: raw } : { id: hitShape(raw, (s) => !s.comp)?.id, at: raw }, newId));
+      run((d.kind === "fillet" ? filletPick : chamferPick)(b, best ? { ...best, at: raw } : { id: hitShape(raw, (s) => !s.comp)?.id, at: raw }, newId));
       return;
     }
     // Plate: a click picks the part under the pointer (or leaves it out again).
@@ -469,7 +472,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     </g>;
   };
   const draftEl = (() => {
-    if (draft?.kind === "fillet" && draft.target) {
+    if ((draft?.kind === "fillet" || draft?.kind === "chamfer") && draft.target) {
       // The first of two lines, highlighted until the second is clicked.
       const first = sk.shapes.find((x) => x.id === draft.target);
       return first ? <g className="ws-sk-ghost">{shapeLines(first).map((l, j) => <polyline key={j} points={l.pts.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} className="picked" />)}</g> : null;

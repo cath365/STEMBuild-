@@ -15,6 +15,8 @@ import { canJoin, joinShapes } from "./join";
 import { findPart, footprintShapes, PART_LIST, placeNote, type Mount } from "./footprints";
 import { canOffset, offsetShape } from "./offset";
 import { canRound, filletAll, filletCorner, filletLines } from "./fillet";
+import { chamferAll, chamferCorner, chamferDims, chamferLines, sizeText, type ChamferSize } from "./chamfer";
+import { arrayGrid, arrayRound, type ArrayResult } from "./array";
 import { groupOfShape, placedGroups, plateAround } from "./plate";
 
 /**
@@ -22,13 +24,14 @@ import { groupOfShape, placedGroups, plateAround } from "./plate";
  * shape at a distance (O), "fillet" rounds corners (F), "plate" draws a plate round placed parts (PLATE),
  * "polygon" draws a regular polygon (POL); and the edits (see EDITS): move (M), copy (CO), rotate (RO),
  * scale (SC), mirror (MI), join (J) and erase (E). "trim" removes a piece of a shape up to what crosses it
- * (TR); "extend" grows an end to what is ahead of it (EX).
+ * (TR); "extend" grows an end to what is ahead of it (EX); "chamfer" cuts corners off (CHA). The edit
+ * "array" makes copies in rows or round a centre (AR).
  */
-export type Edit = "move" | "copy" | "rotate" | "scale" | "mirror" | "join" | "erase";
-export type Special = "insert" | "offset" | "fillet" | "plate" | "polygon" | "dim" | "layer" | "trim" | "extend" | Edit;
+export type Edit = "move" | "copy" | "array" | "rotate" | "scale" | "mirror" | "join" | "erase";
+export type Special = "insert" | "offset" | "fillet" | "plate" | "polygon" | "dim" | "layer" | "trim" | "extend" | "chamfer" | Edit;
 /** DIM: what a click picked to measure (see dims.pickDimTarget). */
 export type DimTarget = { shape: string; edge?: number; kind: DimKind; ang?: number };
-export const EDITS: readonly Edit[] = ["move", "copy", "rotate", "scale", "mirror", "join", "erase"];
+export const EDITS: readonly Edit[] = ["move", "copy", "array", "rotate", "scale", "mirror", "join", "erase"];
 const isEdit = (k: string | undefined): k is Edit => EDITS.includes(k as Edit);
 export type Tool = "select" | SkKind | Special;
 /**
@@ -42,11 +45,13 @@ export type Tool = "select" | SkKind | Special;
  * Edits: `ids` the shapes picked, `chosen` once picking is over, then the base point in `pts`. Scale:
  * `refAsk` after R, then `ref` (the reference length) before the new length. Mirror: both points of
  * the mirror line in `pts`, then Y or N (erase the originals?).
+ * Chamfer: `cham` the distances once typed; `all`, `target` and `pts` as for fillet. Array: `round` after P (the
+ * centre is then in `pts`, and `upright` keeps the copies unturned), or `grid` the columns and rows once typed.
  * Dimension: `dimT` what was picked, until the dimension line is placed; then `drive` the new dimension,
  * whose value a typed number changes.
  */
-export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string; radius?: number; all?: true; parts?: string[]; sides?: number; flats?: true; ids?: string[]; chosen?: true; refAsk?: true; ref?: number; dimT?: DimTarget; drive?: string } | null;
-export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number; /** The last fillet radius (offered again). */ filletR?: number; /** The last plate margin (offered again). */ plateM?: number; /** The last number of polygon sides (offered again). */ polyN?: number; /** The shape chosen on the board before a command: an edit starts with it picked. */ sel?: string | null; /** The layer new shapes go on (none: Default). */ layer?: string };
+export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string; radius?: number; all?: true; parts?: string[]; sides?: number; flats?: true; ids?: string[]; chosen?: true; refAsk?: true; ref?: number; cham?: ChamferSize; round?: true; upright?: true; grid?: [number, number]; dimT?: DimTarget; drive?: string } | null;
+export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number; /** The last fillet radius (offered again). */ filletR?: number; /** The last chamfer distances (offered again). */ chamferD?: ChamferSize; /** The last plate margin (offered again). */ plateM?: number; /** The last number of polygon sides (offered again). */ polyN?: number; /** The shape chosen on the board before a command: an edit starts with it picked. */ sel?: string | null; /** The layer new shapes go on (none: Default). */ layer?: string };
 /** `mount`: how placed components are fixed, which sizes their holes (default: screw + nut). */
 export type Defaults = { h: number; wallH: number; thick: number; op: SkShape["op"]; mount?: Mount };
 /** A message on the command line: a mistake (nothing changed), a warning (done, but check this), or information. */
@@ -64,6 +69,8 @@ export const ALIASES: Record<string, Tool | "undo" | "redo"> = {
   I: "insert", INSERT: "insert", PART: "insert",
   O: "offset", OFFSET: "offset",
   F: "fillet", FILLET: "fillet",
+  CHA: "chamfer", CHAMFER: "chamfer",
+  AR: "array", ARRAY: "array",
   PLATE: "plate",
   POL: "polygon", POLYGON: "polygon",
   DIM: "dim", DIMENSION: "dim",
@@ -79,9 +86,9 @@ export const ALIASES: Record<string, Tool | "undo" | "redo"> = {
   E: "erase", ERASE: "erase",
   U: "undo", UNDO: "undo", REDO: "redo",
 };
-export const COMMAND_OF: Record<SkKind | Special, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I", offset: "O", fillet: "F", plate: "PLATE", polygon: "POL", dim: "DIM", layer: "LA", move: "M", copy: "CO", rotate: "RO", scale: "SC", mirror: "MI", trim: "TR", extend: "EX", join: "J", erase: "E" };
-const NAME_OF: Record<SkKind | Special, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part", offset: "offset", fillet: "fillet", plate: "plate", polygon: "polygon", dim: "dimension", layer: "layer", move: "move", copy: "copy", rotate: "rotate", scale: "scale", mirror: "mirror", trim: "trim", extend: "extend", join: "join", erase: "erase" };
-const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), POL (polygon), DIM (dimension), LA (layer), WALL, I (insert a part), O (offset), F (fillet), PLATE (a plate round placed parts), M (move), CO (copy), RO (rotate), SC (scale), MI (mirror), TR (trim), EX (extend), J (join), E (erase), U (undo), REDO";
+export const COMMAND_OF: Record<SkKind | Special, string> = { line: "L", poly: "PL", rect: "REC", circle: "C", arc: "A", wall: "WALL", insert: "I", offset: "O", fillet: "F", plate: "PLATE", polygon: "POL", dim: "DIM", layer: "LA", move: "M", copy: "CO", rotate: "RO", scale: "SC", mirror: "MI", trim: "TR", extend: "EX", chamfer: "CHA", array: "AR", join: "J", erase: "E" };
+const NAME_OF: Record<SkKind | Special, string> = { line: "line", poly: "polyline", rect: "rectangle", circle: "circle", arc: "arc", wall: "wall", insert: "part", offset: "offset", fillet: "fillet", plate: "plate", polygon: "polygon", dim: "dimension", layer: "layer", move: "move", copy: "copy", rotate: "rotate", scale: "scale", mirror: "mirror", trim: "trim", extend: "extend", chamfer: "chamfer", array: "array", join: "join", erase: "erase" };
+const COMMANDS_HELP = "L (line), PL (polyline), REC (rectangle), C (circle), A (arc), POL (polygon), DIM (dimension), LA (layer), WALL, I (insert a part), O (offset), F (fillet), CHA (chamfer), PLATE (a plate round placed parts), M (move), CO (copy), AR (array), RO (rotate), SC (scale), MI (mirror), TR (trim), EX (extend), J (join), E (erase), U (undo), REDO";
 const PARTS_HELP = PART_LIST.map((p) => p.typed).join(", ");
 const NEXT_POINT = "Next point: click, type a length along the pointer, x,y, @dx,dy or @length<angle.";
 const LIMIT = 100000;
@@ -95,11 +102,17 @@ const num = (s: string): number | null => (NUM.test(s.trim()) ? Number(s.trim())
 const err = (board: Board, text: string): Step => ({ board, msg: { kind: "error", text } });
 const POINT_HELP = "Type a point as x,y (e.g. 20,10), @dx,dy from the last point (@20,10) or @length<angle (@50<30).";
 
+function arrayPrompt(d: NonNullable<Draft>): string {
+  if (d.round) return !d.pts.length ? "Centre to go round: click, or type x,y." : `How many in all, the original included: 6 goes all the way round, 5<180 puts 5 over 180°. ${d.upright ? "The copies stay upright; T turns them." : "The copies turn as they go round; K keeps them upright."}`;
+  if (!d.grid) return "Array: how many across and up, the original included (e.g. 4x3); or P for copies round a centre.";
+  const both = d.grid[0] > 1 && d.grid[1] > 1;
+  return `Spacing from one to the next (centre to centre): ${both ? "20 for both ways, or 20,15 (across, up)" : "e.g. 20"}. A negative number goes ${both ? "left or down" : d.grid[0] > 1 ? "left" : "down"}.`;
+}
 /** What the board asks for next. */
 export function prompt(b: Board): string {
   const d = b.draft;
   switch (b.tool) {
-    case "select": return `Type a command (L, PL, REC, C, A, POL, WALL, I, O, F, PLATE, DIM, LA; M, CO, RO, SC, MI, TR, EX, J, E to edit) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
+    case "select": return `Type a command (L, PL, REC, C, A, POL, WALL, I, O, F, CHA, PLATE, DIM, LA; M, CO, AR, RO, SC, MI, TR, EX, J, E to edit) and press Enter, or pick a tool${b.last ? `. Enter repeats ${COMMAND_OF[b.last]}` : ""}.`;
     case "polygon":
       if (!d?.sides) return `Polygon: number of sides (3 to 64) and Enter; Enter on its own uses ${b.polyN ?? 6}.`;
       if (!d.pts.length) return `${d.sides}-sided polygon, centre: click, or type x,y.`;
@@ -115,10 +128,11 @@ export function prompt(b: Board): string {
       const g = d?.drive ? dimGeom(b.sk, (b.sk.dims ?? []).find((x) => x.id === d.drive) ?? { id: "", shape: "", kind: "aligned" }) : null;
       return g ? `${g.text} mm. Type a new value and Enter to change the shape to it; or click the next edge, circle or arc. Enter ends.` : "Dimension: click an edge, a circle or an arc to measure. Esc ends.";
     }
-    case "move": case "copy": case "rotate": case "scale": case "mirror": case "join": case "erase": {
+    case "move": case "copy": case "array": case "rotate": case "scale": case "mirror": case "join": case "erase": {
       const verb = NAME_OF[b.tool];
       if (b.tool === "join") { const n = d?.ids?.length ?? 0; return n ? `Join: ${n} picked. Click more (a click again leaves one out), then Enter${n === 1 ? "; Enter now joins everything that touches this one end to end" : ""}.` : "Join: click the lines, arcs and open polylines whose ends meet, then Enter. Or click one and Enter: all that touches it end to end. ALL picks every one."; }
       if (!d?.chosen) { const n = d?.ids?.length ?? 0; return `${verb[0].toUpperCase()}${verb.slice(1)}: click the shapes (a click again leaves one out)${n ? `; ${n} picked, Enter ${b.tool === "erase" ? "erases them" : "when done"}` : ", then Enter"}.`; }
+      if (b.tool === "array") return arrayPrompt(d);
       if (b.tool === "mirror") return !d.pts.length ? "Mirror line, first point: click, or type x,y." : d.pts.length === 1 ? "Second point of the mirror line: click, or type x,y, @dx,dy or @length<angle (@10<90 is straight up)." : "Erase the originals? Y erases them; N or Enter keeps them.";
       if (!d.pts.length) return b.tool === "rotate" ? "Point to turn round: click, or type x,y." : b.tool === "scale" ? "Point that stays put: click, or type x,y." : "Base point: click, or type x,y.";
       if (b.tool === "rotate") return "Angle in degrees (anticlockwise; negative turns clockwise), or click to show it.";
@@ -131,6 +145,10 @@ export function prompt(b: Board): string {
       if (d?.radius === undefined) return `Fillet radius: type it (e.g. 3) and Enter${b.filletR !== undefined ? `; Enter on its own keeps ${b.filletR}` : ""}.`;
       if (d.target) return `Second line: click it on the part to keep (radius ${d.radius} mm).`;
       return d.all ? `Radius ${d.radius} mm on every corner: click a rectangle or polyline. Esc ends.` : `Radius ${d.radius} mm: click a corner of a rectangle or polyline, or the first of two lines. P: every corner of a shape. A number changes the radius.`;
+    case "chamfer":
+      if (!d?.cham) return `Chamfer distance from the corner along each edge: type it (2, or 2,3 for 2 across and 3 up) and Enter${b.chamferD ? `; Enter on its own keeps ${sizeText(b.chamferD)}` : ""}.`;
+      if (d.target) return `Second line: click it on the part to keep (${d.cham[0] === d.cham[1] ? `${d.cham[0]} mm` : `${d.cham[0]} mm along the first line, ${d.cham[1]} along this one`}).`;
+      return d.all ? `Chamfer ${sizeText(d.cham)} mm on every corner: click a rectangle or polyline. Esc ends.` : `Chamfer ${sizeText(d.cham)} mm: click a corner of a rectangle or polyline, or the first of two lines. P: every corner of a shape. A number changes the distance.`;
     case "plate": {
       const n = placedGroups(b.sk.shapes).length, picked = d?.parts?.length ?? 0;
       if (d?.dist === undefined) return `Plate round the parts: type the margin beyond their boards in mm (e.g. 5) and Enter; Enter on its own uses ${b.plateM ?? PLATE_MARGIN}.`;
@@ -197,7 +215,7 @@ export function parseRadius(text: string): { r: number } | { error: string } {
 }
 
 /** Is a shape half drawn? (Placing parts and offsetting are not: each copy is made whole, so undo, redo and Delete work between them.) */
-export const drawing = (d: Draft) => !!d && d.kind !== "insert" && d.kind !== "offset" && d.kind !== "fillet" && d.kind !== "plate" && !isEdit(d.kind) && d.kind !== "dim" && d.kind !== "layer" && d.kind !== "trim" && d.kind !== "extend" && !(d.kind === "polygon" && !d.pts.length);
+export const drawing = (d: Draft) => !!d && d.kind !== "insert" && d.kind !== "offset" && d.kind !== "fillet" && d.kind !== "chamfer" && d.kind !== "plate" && !isEdit(d.kind) && d.kind !== "dim" && d.kind !== "layer" && d.kind !== "trim" && d.kind !== "extend" && !(d.kind === "polygon" && !d.pts.length);
 
 export function startTool(b: Board, tool: Tool): Step {
   if (isEdit(tool)) {
@@ -210,7 +228,7 @@ export function startTool(b: Board, tool: Tool): Step {
     if (tool === "erase" && pre.length) return applyEdit({ ...b, tool }, draft);
     return { board: { ...b, tool, draft } };
   }
-  return { board: { ...b, tool, draft: tool === "offset" || tool === "fillet" || tool === "plate" || tool === "polygon" || tool === "dim" || tool === "layer" || tool === "trim" || tool === "extend" ? { kind: tool, pts: [] } : null } };
+  return { board: { ...b, tool, draft: tool === "offset" || tool === "fillet" || tool === "chamfer" || tool === "plate" || tool === "polygon" || tool === "dim" || tool === "layer" || tool === "trim" || tool === "extend" ? { kind: tool, pts: [] } : null } };
 }
 
 /** DIM: a click picked something to measure (or nothing: undefined). */
@@ -303,6 +321,7 @@ function makeJoin(b: Board, ids: string[]): Step {
 function editPoint(b: Board, d: NonNullable<Draft>, p: SkPt, newId: () => string): Step {
   const ids = d.ids ?? [];
   if (!d.chosen) return err(b, "Click the shapes to pick them, then Enter.");
+  if (d.kind === "array" && (!d.round || d.pts.length)) return err(b, d.round ? "Type how many in all (e.g. 6)." : d.grid ? "Type the spacing (e.g. 20, or 20,15)." : "Type how many across and up (e.g. 4x3), or P to go round a centre.");
   if (!d.pts.length) return { board: { ...b, draft: { ...d, pts: [p] } } };
   if (d.kind === "mirror") {
     if (d.pts.length > 1) return err(b, "Type Y to erase the originals, or N (or Enter) to keep them.");
@@ -373,9 +392,33 @@ export function extendClick(b: Board, p: SkPt, reach: number): Step {
   return { board: { ...b, sk: r.sketch, last: "extend" }, keepLayers: true, msg: { kind: "info", text: `Extended by ${r3(r.by)} mm.` } };
 }
 
+/** Array: typed text: how many, then the spacing; or, round a centre, the centre and then how many. */
+function arrayText(b: Board, d: NonNullable<Draft>, t: string, cursor: SkPt | null, newId: () => string): Step {
+  const ids = d.ids ?? [], text = t.replace(/\s+/g, "");
+  const done = (r: ArrayResult, what: string): Step => ("error" in r ? err(b, r.error)
+    : { board: { ...b, sk: { ...b.sk, shapes: r.shapes }, tool: "select", draft: null, last: "array" }, made: ids[0], keepLayers: true, msg: { kind: "info", text: `Array made: ${what}, ${plural(r.made.length, "new shape")}.` } });
+  if (d.round) {
+    if (!d.pts.length) { const res = parsePoint(t, null, cursor); return "error" in res ? err(b, res.error) : editPoint(b, d, res.pt, newId); }
+    const [n, a, extra] = text.split("<"), count = num(n ?? ""), angle = a === undefined ? 360 : num(a);
+    if (count === null || angle === null || extra !== undefined || !Number.isInteger(count)) return err(b, "Type how many in all as a whole number (6), or with the angle to spread them over (5<180).");
+    return done(arrayRound(b.sk.shapes, ids, d.pts[0], count, angle, !!d.upright, newId), `${count} round ${d.pts[0].join(", ")}${Math.abs(angle) === 360 ? "" : ` over ${angle}°`}`);
+  }
+  if (!d.grid) {
+    const m = /^(\d+)(?:[x*,×](\d+))?$/i.exec(text), cols = Number(m?.[1]), rows = Number(m?.[2] ?? 1);
+    if (!m || cols < 1 || rows < 1) return err(b, "Type how many across and up as whole numbers (e.g. 4x3), or P to go round a centre.");
+    if (cols * rows < 2) return err(b, "An array needs at least 2 in all, the original included.");
+    return { board: { ...b, draft: { ...d, grid: [cols, rows] } } };
+  }
+  const gap = text.split(",").map(num), [cols, rows] = d.grid, dx = gap[0], dy = gap.length > 1 ? gap[1] : dx;
+  if (gap.length > 2 || dx === null || dy === null) return err(b, "Type the spacing in mm: 20, or 20,15 (across, up).");
+  if (Math.abs(dx) * cols > LIMIT || Math.abs(dy) * rows > LIMIT) return err(b, `That goes too far: points must be within ±${LIMIT} mm.`);
+  return done(arrayGrid(b.sk.shapes, ids, cols, rows, dx, dy, newId), `${cols} across and ${rows} up`);
+}
+
 /** Edits: typed text once the shapes are picked. */
 function editText(b: Board, d: NonNullable<Draft>, t: string, cursor: SkPt | null, newId: () => string): Step {
   if (!d.chosen) return err(b, "Click the shapes to pick them, then Enter.");
+  if (d.kind === "array") return arrayText(b, d, t, cursor, newId);
   const v = num(t);
   if (d.pts.length && d.kind === "rotate" && v !== null) {
     if (Math.abs(v) > 3600) return err(b, "Type an angle in degrees, e.g. 90 or -45.");
@@ -453,6 +496,35 @@ export function filletPick(b: Board, pick: { id?: string; vertex?: number; at: S
   // The first of two lines.
   if (s.kind === "line") return { board: { ...b, draft: { ...d, target: s.id, pts: [pick.at] } } };
   return err(b, canRound(s) ? "Click right on a corner to round it (or type P, then click the shape, for every corner)." : "Fillet works on corners of rectangles and polylines, and between two lines.");
+}
+
+/** Chamfer: what was clicked, as for filletPick. */
+export function chamferPick(b: Board, pick: { id?: string; vertex?: number; at: SkPt }, newId: () => string): Step {
+  const d = b.draft;
+  if (b.tool !== "chamfer" || d?.kind !== "chamfer") return { board: b };
+  if (!d.cham) return err(b, "Type the chamfer distance first (e.g. 2) and Enter.");
+  const size = d.cham, s = pick.id ? b.sk.shapes.find((x) => x.id === pick.id) : undefined;
+  if (!s) return err(b, d.target ? "Nothing there: click the second line." : "Nothing there: click a corner, or a line.");
+  const why = lockedWhy(b.sk, s);
+  if (why) return err(b, why);
+  const done = (sk: Sketch, made: string): Step => ({ board: { ...b, sk, draft: { kind: "chamfer", pts: [], cham: size, ...(d.all ? { all: true as const } : {}) }, last: "chamfer", chamferD: size }, made, keepLayers: true });
+  if (d.target) {
+    const first = b.sk.shapes.find((x) => x.id === d.target);
+    if (!first || !d.pts[0]) return err(b, "Click the first line again.");
+    const res = chamferLines(first, d.pts[0], s, pick.at, size, newId);
+    if ("error" in res) return err(b, res.error);
+    const changed = new Map(res.lines.map((l) => [l.id, l]));
+    return done({ ...b.sk, shapes: [...b.sk.shapes.filter((x) => !res.removed.includes(x.id)).map((x) => changed.get(x.id) ?? x), res.cut] }, res.cut.id);
+  }
+  if (d.all || pick.vertex !== undefined) {
+    if (s.kind === "line") return err(b, d.all ? "P cuts every corner of a rectangle or polyline: click one of those." : "Click the first line away from its ends, or a corner of a rectangle or polyline.");
+    const res = d.all ? chamferAll(s, size) : chamferCorner(s, pick.vertex!, size);
+    if ("error" in res) return err(b, res.error);
+    const dims = chamferDims(b.sk.dims, s.id, res.edges);
+    return done({ ...b.sk, shapes: b.sk.shapes.map((x) => (x.id === s.id ? res.shape : x)), ...(dims ? { dims } : {}) }, s.id);
+  }
+  if (s.kind === "line") return { board: { ...b, draft: { ...d, target: s.id, pts: [pick.at] } } };
+  return err(b, canRound(s) ? "Click right on a corner to cut it (or type P, then click the shape, for every corner)." : "Chamfer works on corners of rectangles and polylines, and between two lines.");
 }
 
 /** Plate: a click on a placed part (`id`, from the board's picking) adds it to the plate, or leaves it out again. */
@@ -551,6 +623,7 @@ export function pointInput(b: Board, p: SkPt, def: Defaults, newId: () => string
   if (b.tool === "select") return { board: b };
   if (b.tool === "insert") return placePart(b, p, def, newId);
   if (b.tool === "fillet") return err(b, "Click a corner of a rectangle or polyline, or a line.");
+  if (b.tool === "chamfer") return err(b, "Click a corner of a rectangle or polyline, or a line.");
   if (b.tool === "plate") return err(b, "Click a placed part, or Enter.");
   if (b.tool === "trim") return trimClick(b, p, TYPED_REACH, newId);
   if (b.tool === "extend") return extendClick(b, p, TYPED_REACH);
@@ -648,6 +721,7 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (d?.kind === "dim") return d.dimT ? placeDim(b, d, null, newId) : d.drive ? { board: { ...b, draft: { kind: "dim", pts: [] } } } : cancel(b);
     if (d?.kind === "plate") return d.dist === undefined ? { board: { ...b, draft: { ...d, dist: b.plateM ?? PLATE_MARGIN } } } : makePlate(b, d, def, newId);
     if (d?.kind === "fillet") return d.target ? { board: { ...b, draft: { ...d, target: undefined, pts: [] } } } : d.radius === undefined && b.filletR !== undefined ? { board: { ...b, draft: { ...d, radius: b.filletR } } } : cancel(b);
+    if (d?.kind === "chamfer") return d.target ? { board: { ...b, draft: { ...d, target: undefined, pts: [] } } } : !d.cham && b.chamferD ? { board: { ...b, draft: { ...d, cham: b.chamferD } } } : cancel(b);
     if (!d && b.tool === "select" && b.last) return startTool(b, b.last);
     return { board: b };
   }
@@ -671,6 +745,14 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
       if (d.radius === undefined) return err(b, "Type the radius first (e.g. 3), then P.");
       return { board: { ...b, draft: { ...d, all: true, target: undefined, pts: [] } } };
     }
+    // Chamfer: P (or ALL) cuts every corner of the next shape clicked.
+    if (d?.kind === "chamfer" && (word === "P" || word === "ALL")) {
+      if (!d.cham) return err(b, "Type the distance first (e.g. 2), then P.");
+      return { board: { ...b, draft: { ...d, all: true, target: undefined, pts: [] } } };
+    }
+    // Array: P goes round a centre; then K keeps the copies upright and T turns them.
+    if (d?.kind === "array" && d.chosen && !d.round && !d.grid && (word === "P" || word === "POLAR")) return { board: { ...b, draft: { ...d, round: true, pts: [] } } };
+    if (d?.kind === "array" && d.round && (word === "K" || word === "T")) return { board: { ...b, draft: { ...d, upright: word === "K" ? true : undefined } } };
     // Dimension: H, V, A, R and D choose what it measures.
     if (d?.kind === "dim" && d.dimT && /^[HVARD]$/.test(word)) return dimText(b, d, word, cursor, newId);
     // Polygon: F measures the radius to the middle of a side (across flats), I to the corners.
@@ -693,7 +775,7 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (drawing(d)) return err(b, `Finish this ${NAME_OF[d!.kind]} first (Enter), or press Esc to cancel it.`);
     return startTool(b, cmd);
   }
-  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A, POL, DIM, WALL, I, O, F, PLATE, M, CO, RO, SC, MI, TR, EX, J or E first.`);
+  if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A, POL, DIM, WALL, I, O, F, CHA, PLATE, M, CO, AR, RO, SC, MI, TR, EX, J or E first.`);
   if (d && isEdit(d.kind)) return editText(b, d, t, cursor, newId);
   if (d?.kind === "trim") {
     const at = parsePoint(t, null, null);
@@ -721,6 +803,13 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (v < 0) return err(b, "The radius cannot be negative (0 makes a sharp corner).");
     if (v > LIMIT) return err(b, `The radius must be smaller than ${LIMIT} mm.`);
     return { board: { ...b, draft: { ...d, radius: r3(v) } } };
+  }
+  if (d?.kind === "chamfer") {
+    const v = t.replace(/\s+/g, "").split(",").map(num), one = v[0], two = v.length > 1 ? v[1] : one;
+    if (v.length > 2 || one === null || two === null) return err(b, "Type the chamfer distance as a number (2), or two (2,3: across, up).");
+    if (!(one > 0 && two > 0)) return err(b, "The chamfer distance must be above 0.");
+    if (Math.max(one, two) > LIMIT) return err(b, `The chamfer must be smaller than ${LIMIT} mm.`);
+    return { board: { ...b, draft: { ...d, cham: [r3(one), r3(two)] } } };
   }
   // A circle's radius.
   if (d && d.kind === "circle" && !/[,<@]/.test(t)) {

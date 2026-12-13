@@ -538,6 +538,8 @@ function cleanComp(raw: unknown): { comp: CompRef } | undefined {
   return { comp: { id: c.id, group: c.group, role: c.role as CompRef["role"], ...(boardD ? { boardD } : {}), ...(mount ? { mount } : {}) } };
 }
 
+/** The most shapes a saved drawing keeps. */
+export const MAX_SHAPES = 300;
 /** A sketch read from a saved project or a share link: checked and limited, or undefined. */
 export function cleanSketch(raw: unknown): Sketch | undefined {
   const d = raw as Record<string, unknown>;
@@ -551,7 +553,7 @@ export function cleanSketch(raw: unknown): Sketch | undefined {
     if (!l || typeof l.name !== "string" || !LAYER_NAME.test(l.name) || layers.some((y) => y.name.toLowerCase() === (l.name as string).toLowerCase())) continue;
     layers.push({ name: l.name, ...(l.hidden === true ? { hidden: true as const } : {}), ...(l.locked === true ? { locked: true as const } : {}) });
   }
-  const shapes = d.shapes.slice(0, 300).flatMap((x): SkShape[] => {
+  const shapes = d.shapes.slice(0, MAX_SHAPES).flatMap((x): SkShape[] => {
     const s = x as Record<string, unknown>;
     if (!s || typeof s.id !== "string" || !/^[\w-]{1,40}$/.test(s.id) || !["poly", "rect", "circle", "wall", "line", "arc"].includes(s.kind as string)) return [];
     const pts = Array.isArray(s.pts) ? s.pts.slice(0, 1000).map(pt).filter((p): p is SkPt => !!p) : [];

@@ -46,24 +46,25 @@ function turn(deg: number): [number, number] {
 const square = (deg: number) => Math.abs(deg / 90 - Math.round(deg / 90)) < 1e-9;
 
 /**
+ * One shape turned about c. A circle keeps its exact size; a rectangle turned off the square becomes a
+ * closed polyline with the same corners (a rectangle is kept square to the plan).
+ */
+export function turnedShape(s: SkShape, c: SkPt, deg: number, round: (n: number) => number = r3): SkShape {
+  const [co, si] = turn(deg);
+  const f = (p: SkPt): SkPt => { const x = p[0] - c[0], y = p[1] - c[1]; return [round(c[0] + x * co - y * si), round(c[1] + x * si + y * co)]; };
+  if (s.kind === "circle") { const m = f(s.pts[0]); return { ...s, pts: [m, [m[0] + s.pts[1][0] - s.pts[0][0], m[1] + s.pts[1][1] - s.pts[0][1]]] }; }
+  if (s.kind === "rect" && !square(deg)) { const [[x1, y1], [x2, y2]] = s.pts; return { ...s, kind: "poly", pts: ([[x1, y1], [x2, y1], [x2, y2], [x1, y2]] as SkPt[]).map(f) }; }
+  return { ...s, pts: s.pts.map(f) };
+}
+
+/**
  * The picked shapes turned about c by `deg` (anticlockwise). A rectangle turned off the square becomes
  * a closed polyline with the same corners (a rectangle is kept square to the plan).
  */
 export function rotateShapes(shapes: SkShape[], ids: string[], c: SkPt, deg: number): { shapes: SkShape[] } | { error: string } {
   const set = withGroups(shapes, ids);
   if (!square(deg) && shapes.some((s) => set.has(s.id) && s.comp)) return { error: "A placed part turns in 90° steps (its holes and ports are square to the board): type 90, 180 or 270, or leave the part out." };
-  const [co, si] = turn(deg);
-  const f = (p: SkPt): SkPt => { const x = p[0] - c[0], y = p[1] - c[1]; return [c[0] + x * co - y * si, c[1] + x * si + y * co]; };
-  return {
-    shapes: shapes.map((s) => {
-      if (!set.has(s.id)) return s;
-      if (s.kind === "rect" && !square(deg)) {
-        const [[x1, y1], [x2, y2]] = s.pts;
-        return { ...s, kind: "poly", pts: ([[x1, y1], [x2, y1], [x2, y2], [x1, y2]] as SkPt[]).map((p) => rp(f(p))) };
-      }
-      return mapPts(s, f);
-    }),
-  };
+  return { shapes: shapes.map((s) => (set.has(s.id) ? turnedShape(s, c, deg) : s)) };
 }
 
 /** The picked shapes scaled about c by k: sizes, wall thicknesses and corner radii; heights stay. */

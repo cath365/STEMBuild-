@@ -58,23 +58,19 @@ export function filletAll(src: SkShape, r: number): Out {
   return withRadii(s, radii, r);
 }
 
-/**
- * Two lines joined by an arc of radius r (0: a sharp corner where they meet). `at1` / `at2` are
- * where each line was clicked: that part of the line is kept. Returns the two changed lines (a line
- * used up entirely is left out) and the arc.
- */
-export function filletLines(l1: SkShape, at1: SkPt, l2: SkShape, at2: SkPt, r: number, newId: () => string): { lines: SkShape[]; arc?: SkShape; removed: string[] } | { error: string } {
+/** The part of a line kept at a corner: its direction away from the corner, its far end, and how long it is. */
+type Arm = { w: SkPt; far: SkPt; reach: number; farIsA: boolean };
+/** Where two lines (extended) meet, and the part of each on the side it was clicked; or why there is no corner. */
+export function lineCorner(l1: SkShape, at1: SkPt, l2: SkShape, at2: SkPt): { P: SkPt; k1: Arm; k2: Arm } | { error: string } {
   if (l1.kind !== "line" || l2.kind !== "line") return { error: "Pick two lines (or a corner of a rectangle or polyline)." };
   if (l1.id === l2.id) return { error: "Pick a second, different line." };
-  if (!(r >= 0)) return { error: "The radius cannot be negative." };
   const [a1, b1] = l1.pts, [a2, b2] = l2.pts;
   const d1: SkPt = [b1[0] - a1[0], b1[1] - a1[1]], d2: SkPt = [b2[0] - a2[0], b2[1] - a2[1]];
   const den = d1[0] * d2[1] - d1[1] * d2[0];
-  if (Math.abs(den) < 1e-12 * dist(a1, b1) * dist(a2, b2)) return { error: "The lines are parallel: they never meet, so there is no corner to round." };
+  if (Math.abs(den) < 1e-12 * dist(a1, b1) * dist(a2, b2)) return { error: "The lines are parallel: they never meet, so there is no corner to work on." };
   const s = ((a2[0] - a1[0]) * d2[1] - (a2[1] - a1[1]) * d2[0]) / den;
-  const P: SkPt = [a1[0] + s * d1[0], a1[1] + s * d1[1]];   // where the lines (extended) meet
-  // For each line: the direction from P to the part that is kept, and that part's far end.
-  const keep = (a: SkPt, b: SkPt, at: SkPt) => {
+  const P: SkPt = [a1[0] + s * d1[0], a1[1] + s * d1[1]];
+  const keep = (a: SkPt, b: SkPt, at: SkPt): Arm => {
     const l = dist(a, b), u: SkPt = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
     const side = (at[0] - P[0]) * u[0] + (at[1] - P[1]) * u[1] >= 0 ? 1 : -1, w: SkPt = [u[0] * side, u[1] * side];
     const ta = (a[0] - P[0]) * w[0] + (a[1] - P[1]) * w[1], tb = (b[0] - P[0]) * w[0] + (b[1] - P[1]) * w[1];
@@ -82,6 +78,28 @@ export function filletLines(l1: SkShape, at1: SkPt, l2: SkShape, at2: SkPt, r: n
   };
   const k1 = keep(a1, b1, at1), k2 = keep(a2, b2, at2);
   if (k1.reach <= 1e-9 || k2.reach <= 1e-9) return { error: "Click each line on the part to keep, away from where they meet." };
+  return { P, k1, k2 };
+}
+/** Each line from its far end to its new end T; one with nothing left is in `removed`. */
+export function trimmedTo(cuts: [SkShape, Arm, SkPt][]): { lines: SkShape[]; removed: string[] } {
+  const lines: SkShape[] = [], removed: string[] = [];
+  for (const [l, k, T] of cuts) {
+    if (dist(k.far, T) < 1e-6) { removed.push(l.id); continue; }
+    lines.push({ ...l, pts: k.farIsA ? [l.pts[0], T] : [T, l.pts[1]] });
+  }
+  return { lines, removed };
+}
+
+/**
+ * Two lines joined by an arc of radius r (0: a sharp corner where they meet). `at1` / `at2` are
+ * where each line was clicked: that part of the line is kept. Returns the two changed lines (a line
+ * used up entirely is left out) and the arc.
+ */
+export function filletLines(l1: SkShape, at1: SkPt, l2: SkShape, at2: SkPt, r: number, newId: () => string): { lines: SkShape[]; arc?: SkShape; removed: string[] } | { error: string } {
+  if (!(r >= 0)) return { error: "The radius cannot be negative." };
+  const c = lineCorner(l1, at1, l2, at2);
+  if ("error" in c) return c;
+  const { P, k1, k2 } = c;
   const cos = Math.max(-1, Math.min(1, k1.w[0] * k2.w[0] + k1.w[1] * k2.w[1])), th = Math.acos(cos);
   if (th > Math.PI - 1e-9) return { error: "The lines run straight on into each other: there is no corner to round." };
   const t = r > 0 ? r / Math.tan(th / 2) : 0;
@@ -89,11 +107,7 @@ export function filletLines(l1: SkShape, at1: SkPt, l2: SkShape, at2: SkPt, r: n
   // Kept to a billionth of a mm (not 0.001): the arc must meet both lines and keep its exact centre
   // and radius; this only clears floating-point noise (5.000000000000001 → 5).
   const T1: SkPt = [r9(P[0] + k1.w[0] * t), r9(P[1] + k1.w[1] * t)], T2: SkPt = [r9(P[0] + k2.w[0] * t), r9(P[1] + k2.w[1] * t)];
-  const lines: SkShape[] = [], removed: string[] = [];
-  for (const [l, k, T] of [[l1, k1, T1], [l2, k2, T2]] as const) {
-    if (dist(k.far, T) < 1e-6) { removed.push(l.id); continue; }   // the arc takes the whole line
-    lines.push({ ...l, pts: k.farIsA ? [l.pts[0], T] : [T, l.pts[1]] });
-  }
+  const { lines, removed } = trimmedTo([[l1, k1, T1], [l2, k2, T2]]);
   if (!(r > 0)) return { lines, removed };
   // The arc's middle faces the corner it replaces.
   const bl = Math.hypot(k1.w[0] + k2.w[0], k1.w[1] + k2.w[1]), bis: SkPt = [(k1.w[0] + k2.w[0]) / bl, (k1.w[1] + k2.w[1]) / bl];

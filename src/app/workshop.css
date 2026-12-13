@@ -201,10 +201,12 @@
 .ws-bp-help { margin: 0; font-size: 11px; }
 
 /* Drawing board: 2D plan → 3D */
-.ws-sk { width: min(1500px, 100%); height: min(960px, 100%); grid-template-rows: auto auto minmax(0, 1fr); }
+.ws-sk { width: min(1500px, 100%); height: min(960px, 100%); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
 .ws-sk .ws-bp-bar label { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; }
 .ws-sk .ws-bp-bar input { width: 52px; border: 1px solid var(--ide-line, #333); background: transparent; color: inherit; border-radius: 4px; padding: 3px 4px; font-size: 12px; }
-.ws-sk-tools { display: inline-flex; gap: 2px; }
+/* Wraps onto a second line in a narrow window, so no tool is ever off the edge. */
+.ws-sk-tools { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.ws-sk .ws-sk-tools button { padding-left: 6px; padding-right: 6px; }
 .ws-sk-tools button.active { background: #2f6fb5; border-color: #4f8fd6; color: #fff; }
 .ws-sk-tools kbd, .ws-sk-hint kbd { font-size: 10px; opacity: .7; border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; }
 .ws-bp-bar .ws-sk-done { background: #1f7a4d; border-color: #2ea56a; color: #fff; font-weight: 600; }
