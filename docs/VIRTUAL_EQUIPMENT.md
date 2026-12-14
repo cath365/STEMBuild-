@@ -44,6 +44,10 @@ Six browser-based instruments give every learner access to equipment most school
 
 **Consumer unit** (`board consumer-unit`): main switch, 30 mA / 100 mA RCDs, type-B MCBs and twin-and-earth cables, every circuit checked with `lib/equipment/electrical.ts` (Ib ≤ In ≤ Iz, voltage drop, Zs, RCD protection for sockets). Pending review by a registered electrician.
 
+**Distribution board designer** (`/tools/board-designer`; `lib/equipment/board-design.ts`, `board-schedule.ts`). The user's own board: up to 60 circuits, single- or three-phase, TN-S / TN-C-S / TT, MCBs (B, C, D) and RCBOs, RCD groups and an origin RCD. Each circuit is checked for Ib ≤ In ≤ Iz with ambient and grouping factors, minimum conductor size, voltage drop, Zs (or RA × IΔn), breaking capacity, the adiabatic equation, 30 mA protection, RCD type and motor starting; the board for maximum demand with diversity, phase balance, RCD overload cover and selectivity, and space. Auto-size picks the smallest breaker and cable that pass. Saves in the browser or to a JSON file; exports CSV and a printable schedule with blank test-result columns.
+- *Status:* pending review by a registered electrician. The table values and regulation numbers were entered from knowledge of BS 7671:2018+A2 and have not been checked line by line against a printed copy; ZS 791 has not been compared.
+- *Limits:* copper, 70 °C thermoplastic twin-and-earth and single cores in conduit, up to 25 mm² (no armoured cable, no ring final circuits, no sub-mains); no let-through energy data from breaker makers; fault level is entered, not calculated; bathroom zones are not modelled.
+
 **Network lab 3D view**: the same topology as real equipment with RJ45 ports per interface; cables are patched between specific ports; pings animate along the forwarding engine's route.
 
 ## Running the checks

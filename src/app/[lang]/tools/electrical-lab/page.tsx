@@ -13,7 +13,8 @@ export default function Page() {
     <div className="card" style={{ marginBottom: 16 }}>
       <h2 style={{ marginTop: 0 }}>Build a real consumer unit in 3D</h2>
       <p className="small">Fit a 100 A main switch, a 30 mA RCD and type-B MCBs on a DIN rail, choose the twin-and-earth cable for each circuit, and see every circuit checked for Ib ≤ In ≤ Iz, voltage drop and Zs with the same model as this lab.</p>
-      <Link className="btn btn-primary" href="/hardware-lab?board=consumer-unit">Open the consumer unit →</Link>
+      <Link className="btn btn-primary" href="/hardware-lab?board=consumer-unit">Open the consumer unit →</Link>{" "}
+      <Link className="btn" href="/tools/board-designer">Design your own board →</Link>
     </div>
     <ElectricalLab />
   </ToolShell>;

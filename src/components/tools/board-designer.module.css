@@ -1,0 +1,47 @@
+.page { display: grid; gap: 16px; min-width: 0; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.state { margin-right: auto; font-weight: 600; }
+.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); gap: 16px; align-items: start; }
+.col { display: grid; gap: 16px; min-width: 0; }
+.panel { background: var(--ide-surface); border: 1px solid var(--ide-line-2); border-radius: 4px; padding: 16px; display: grid; gap: 12px; min-width: 0; }
+.panel h2 { font-size: 17px; margin: 0; }
+.panel h3 { font-size: 14px; margin: 4px 0 0; }
+.head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; align-items: end; }
+.wide { grid-column: 1 / -1; }
+.supply { grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); }
+.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+
+/* The board: a light grey enclosure with white devices on a steel rail, as it looks on the wall. */
+.enclosure { background: #d9dde2; border-radius: 6px; padding: 12px; overflow-x: auto; }
+.rail { display: grid; grid-template-columns: repeat(18, minmax(38px, 1fr)); gap: 10px 2px; min-width: 720px; }
+.device { min-height: 104px; border: 1px solid #8b949e; border-radius: 3px; background: #f7f8f9; color: #17212b; padding: 4px 2px; display: grid; grid-template-rows: 16px 1fr 18px; justify-items: center; align-items: center; font: 600 12px/1.15 var(--ds-mono); text-align: center; }
+button.device { cursor: pointer; }
+button.device:hover { border-color: #0067b8; }
+button.device:focus-visible { outline: 3px solid #0067b8; outline-offset: 1px; }
+.device[aria-pressed="true"] { border-color: #0067b8; box-shadow: 0 0 0 2px #0067b8; }
+.lever { display: block; width: 12px; height: 26px; border-radius: 2px; background: #27323d; margin: 2px auto; }
+.main .lever { background: #c62828; width: 26px; }
+.rcd .lever { background: #1565c0; width: 20px; }
+.spare { border-style: dashed; background: #c9ced4; color: #4a545e; }
+.mark { font-size: 12px; border-radius: 2px; padding: 0 5px; }
+.mark[data-level="ok"] { background: #1b7f37; color: #fff; }
+.mark[data-level="warn"] { background: #ffc53d; color: #231a00; }
+.mark[data-level="fail"] { background: #b3261e; color: #fff; }
+
+.table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.table th, .table td { padding: 7px 8px; text-align: left; border-bottom: 1px solid var(--ide-line-2); white-space: nowrap; }
+.table th { color: var(--ide-fg-2); font-weight: 600; }
+.table td:nth-child(2) { white-space: normal; min-width: 150px; }
+.table tr[data-selected="true"] { background: var(--ide-selected); }
+.link { background: none; border: 0; padding: 4px 0; min-height: 28px; color: var(--ide-link); font: inherit; text-align: left; cursor: pointer; }
+.link:hover { text-decoration: underline; }
+.ref { color: var(--ide-mute); font-size: 12px; }
+.rcdRow { display: grid; grid-template-columns: 1.4fr repeat(3, minmax(70px, 1fr)) 88px; gap: 8px; align-items: end; }
+.rcdRow > strong, .rcdRow > .check { align-self: center; }
+.demand { display: grid; gap: 4px; margin: 0; }
+.demand div { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+.demand dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1100px) { .work { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 520px) { .rcdRow { grid-template-columns: 1fr 1fr; } }
