@@ -2,7 +2,7 @@
 // {name} marks a value filled in by the page.
 export const en = {
   common: {
-    nav: { projects: "Projects", studio: "Maker Studio", workshop: "3D Workshop", virtualLab: "Virtual lab", lab3d: "3D Lab", learn: "Learn", teachers: "For teachers" },
+    nav: { projects: "Projects", studio: "Maker Studio", workshop: "3D Workshop", virtualLab: "Virtual lab", lab3d: "3D Lab", learn: "Learn", tech: "Tech Intelligence", teachers: "For teachers" },
     mainNavigation: "Main navigation",
     menu: "Menu",
     close: "Close",

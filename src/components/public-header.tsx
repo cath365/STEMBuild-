@@ -15,6 +15,7 @@ const links = [
   { key: "virtualLab", href: "/tools", also: ["/hardware-monitor"] },
   { key: "lab3d", href: "/3d-lab" },
   { key: "learn", href: "/start", also: ["/components"] },
+  { key: "tech", href: "/tech-intelligence" },
   { key: "teachers", href: "/teachers", also: ["/about"] },
 ] as const;
 

@@ -38,18 +38,29 @@
 .public-header .public-language-menu { display:none; }
 .public-header nav a, .public-header .public-signin { white-space:nowrap; }
 /* Medium screens: French and Portuguese names are longer, so the bar tightens before the menu button takes over. */
-@media (max-width: 1200px) and (min-width: 901px) {
+@media (max-width: 1400px) and (min-width: 901px) {
   header.public-header > .container { gap:14px; }
   header.public-header > .container > nav { gap:14px; font-size:13px; flex-wrap:nowrap; }
   header.public-header .public-language svg { display:none; }
   header.public-header .public-language select { padding:4px 4px; }
   header.public-header .public-signin { padding:6px 12px; }
 }
-@media (max-width: 1040px) and (min-width: 901px) {
+@media (max-width: 1080px) and (min-width: 901px) {
   header.public-header > .container { gap:10px; }
   header.public-header > .container > nav { gap:10px; font-size:12.5px; }
   header.public-header .brand-wordmark { width:140px; height:auto; }
   header.public-header .public-signin { padding:6px 10px; font-size:13px; }
+}
+/* Eight names do not fit here: "For teachers" is also in the footer. */
+@media (max-width: 1000px) and (min-width: 901px) { .public-header nav a[href="/teachers"] { display:none; } header.public-header > .container > nav { gap:8px; } }
+/* Small phones: logo, Sign in and the menu button on one line, also in French and Portuguese. */
+@media (max-width: 400px) {
+  header.public-header > .container { gap:8px; }
+  footer label.small { flex-wrap:wrap; }
+  footer label.small select { max-width:100%; min-width:0; }
+  header.public-header .brand-wordmark { width:104px; height:auto; }
+  header.public-header .brand-icon { width:30px; height:30px; }
+  header.public-header .public-signin { padding:8px; font-size:13px; }
 }
 @media (max-width: 900px) {
   .public-header .public-language { display:none; }

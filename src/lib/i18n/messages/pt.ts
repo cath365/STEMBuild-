@@ -3,7 +3,7 @@ import type { Messages } from "./en";
 
 export const pt: Messages = {
   common: {
-    nav: { projects: "Projetos", studio: "Maker Studio", workshop: "Oficina 3D", virtualLab: "Lab virtual", lab3d: "Lab 3D", learn: "Aprender", teachers: "Professores" },
+    nav: { projects: "Projetos", studio: "Maker Studio", workshop: "Oficina 3D", virtualLab: "Lab virtual", lab3d: "Lab 3D", learn: "Aprender", tech: "Tecnologia", teachers: "Professores" },
     mainNavigation: "Navegação principal",
     menu: "Menu",
     close: "Fechar",

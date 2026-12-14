@@ -67,7 +67,7 @@ test('on a phone the language menu is inside the opened menu, and no header is w
     const right = await page.locator('.public-signin').evaluate((el) => el.getBoundingClientRect().right);
     expect(right, `Sign in at ${width} px`).toBeLessThanOrEqual(width);
     if (width > 900) {
-      const tops = await page.locator('#public-nav a').evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().top)));
+      const tops = await page.locator('#public-nav a').evaluateAll((links) => (links as HTMLElement[]).filter((a) => a.offsetParent).map((a) => Math.round(a.getBoundingClientRect().top)));
       expect(new Set(tops).size, `menu on one line at ${width} px`).toBe(1);
     }
   }

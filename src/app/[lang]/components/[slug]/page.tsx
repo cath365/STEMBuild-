@@ -6,6 +6,7 @@ import { PublicFooter } from "@/components/public-footer";
 import { ComponentVisualCard } from "@/components/component-visual-card";
 import { BoardPicker, ComponentLab, GuideCheck } from "@/components/learn/component-lab";
 import { componentBySlug, componentCatalog, projectsUsingComponent } from "@/lib/build-catalog";
+import { articlesOnComponent } from "@/lib/articles/queries";
 import { db } from "@/lib/db";
 import type { ComponentVisual } from "@/lib/component-visuals";
 import { pinoutFor } from "@/lib/component-pinouts";
@@ -61,6 +62,7 @@ export default async function ComponentDetailPage({ params }: { params: Promise<
   const stageNumber = stage ? ROADMAP.indexOf(stage) + 1 : null;
   const board = BOARDS.find((b) => b.slug === item.slug);
   const projects = projectsUsingComponent(item.slug);
+  const articles = await articlesOnComponent(item.slug);
   const uploadedMedia = await db.componentMedia.findMany({
     where: { componentSlug: item.slug, verified: true },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
@@ -134,6 +136,11 @@ export default async function ComponentDetailPage({ params }: { params: Promise<
             <div className="eyebrow">{wired ? "Step 4 · Avoid these" : "Step 2 · Avoid these"}</div>
             <h2 id="mistakes-heading" style={{marginTop:8}}>Common mistakes</h2>
             <ul className="guide-mistakes">{guide.mistakes.map((m) => <li key={m}>{m}</li>)}</ul>
+          </section> : null}
+
+          {articles.length ? <section className="card guide-section" aria-labelledby="articles-heading">
+            <h2 id="articles-heading" style={{marginTop:8}}>In Tech Intelligence</h2>
+            <ul>{articles.map((a) => <li key={a.id}><Link className="text-link" href={`/tech-intelligence/${a.slug}`}>{a.title}</Link></li>)}</ul>
           </section> : null}
 
           {guide ? <GuideCheck slug={item.slug} check={guide.check} names={NAMES} step={wired ? 5 : 3} /> : null}

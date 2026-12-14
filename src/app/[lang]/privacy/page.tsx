@@ -25,6 +25,7 @@ export default function PrivacyPage() {
           <li><strong>Account:</strong> name, role (learner, teacher, administrator), school and class. Pupils whose teacher made their account have a username instead of an email address: we do not collect a pupil&apos;s email.</li>
           <li><strong>Password:</strong> stored only in scrambled (hashed) form. Nobody at STEMBuild or the school can read it.</li>
           <li><strong>Learning records:</strong> lessons opened and finished, quiz answers, challenge checks, robot and circuit builds, and work handed in, so teachers can see progress and mark it.</li>
+          <li><strong>Articles:</strong> for people who are signed in, which Tech Intelligence articles they bookmarked and when they last read each one. No other user sees this list in STEMBuild, and you can clear your reading history on the Saved articles page.</li>
           <li><strong>Photos or files a learner uploads as evidence</strong> of practical work, which only their teacher and school administrators can see.</li>
           <li><strong>A record of administrative actions</strong> (for example who created or deleted an account), for safeguarding. It keeps names, not learning content.</li>
         </ul>
@@ -40,7 +41,7 @@ export default function PrivacyPage() {
       </S>
 
       <S id="p-ai" title="The AI helpers">
-        <p>Two features use an AI model: the <strong>AI Lab Coach</strong> (suggests next learning steps) and <strong>Describe a part</strong> in the 3D Workshop (turns a description into a design).</p>
+        <p>Three features use an AI model: the <strong>AI Lab Coach</strong> (suggests next learning steps), <strong>Describe a part</strong> in the 3D Workshop (turns a description into a design), and <strong>Ask AI about this article</strong> in Tech Intelligence (sends the article and the question you chose, nothing about you).</p>
         <ul>
           <li>The Lab Coach sends the learner&apos;s learning evidence (which lessons and checks were done, and the result they report) <strong>without their name, username or email</strong>.</li>
           <li>Describe a part sends only the words typed into the box. <strong>Do not type names or personal details</strong> into it.</li>

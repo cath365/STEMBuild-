@@ -3,6 +3,8 @@ const SHELL_CACHE = "stembuild-shell-v8";
 const STATIC_CACHE = "stembuild-static-v7";
 // Lab pages and the MicroPython runtime saved with "Make available offline" (src/lib/offline-labs.ts).
 const LAB_CACHE = "stembuild-labs-v1";
+// Articles a reader chose to keep (src/lib/articles/offline.ts). Never filled by just browsing.
+const ARTICLE_CACHE = "stembuild-articles-v1";
 const LAB_PREFIXES = ["/studio", "/build/", "/projects", "/pcb-studio", "/hardware-lab"];
 // Kept across service-worker versions: the toolchain URLs are immutable, so it never goes stale.
 const TOOLCHAIN_CACHE = "stembuild-toolchain-avr-gcc-0.2.0";
@@ -11,8 +13,8 @@ const TOOLCHAIN_PREFIXES = [
   "https://unpkg.com/@horang-corp/avr-gcc-wasm@0.2.0/",
 ];
 const PUBLIC_PAGES = ["/", "/offline", "/offline-lesson.html", "/showcase/smart-environment-monitor", "/teachers", "/about"];
-const BRAND_ICON = "/brand/stembuild-icon-64x64.png";
-const SHELL_URLS = [...PUBLIC_PAGES, BRAND_ICON, "/icon-192.png", "/icon-512.png", "/lessons/smart-monitor-uno.ino", "/lessons/smart-monitor-esp32.ino", "/lessons/reading-log.csv", "/lessons/pilot-planning-brief.md"];
+const BRAND = ["/brand/stembuild-icon-64x64.png", "/brand/stembuild-wordmark.png"];
+const SHELL_URLS = [...PUBLIC_PAGES, ...BRAND, "/icon-192.png", "/icon-512.png", "/lessons/smart-monitor-uno.ino", "/lessons/smart-monitor-esp32.ino", "/lessons/reading-log.csv", "/lessons/pilot-planning-brief.md"];
 const DB_NAME = "stembuild_offline_v1";
 const DB_VERSION = 2;
 
@@ -102,7 +104,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((key) => key.startsWith("stembuild-") && ![SHELL_CACHE, STATIC_CACHE, TOOLCHAIN_CACHE, LAB_CACHE].includes(key)).map((key) => caches.delete(key)));
+    await Promise.all(keys.filter((key) => key.startsWith("stembuild-") && ![SHELL_CACHE, STATIC_CACHE, TOOLCHAIN_CACHE, LAB_CACHE, ARTICLE_CACHE].includes(key)).map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
 });
@@ -125,7 +127,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== self.location.origin || request.headers.get("RSC") === "1") return;
 
   const imageSource = url.searchParams.get("url") || "";
-  if (url.pathname === BRAND_ICON) {
+  if (BRAND.includes(url.pathname)) {
     event.respondWith(caches.open(SHELL_CACHE).then(async (cache) => (await cache.match(request)) || fetch(request)));
     return;
   }
@@ -161,6 +163,20 @@ self.addEventListener("fetch", (event) => {
         return (await cache.match(url.pathname)) || (await caches.open(SHELL_CACHE).then((c) => c.match("/offline"))) || Response.error();
       }
     })());
+    return;
+  }
+
+  // Tech Intelligence: always the live page when online; the copy the reader saved when offline.
+  if (request.mode === "navigate" && (url.pathname === "/tech-intelligence" || url.pathname.startsWith("/tech-intelligence/"))) {
+    event.respondWith(fetch(request).catch(async () => {
+      const cache = await caches.open(ARTICLE_CACHE);
+      return (await cache.match(url.pathname)) || (await cache.match("/tech-intelligence/saved")) || (await caches.open(SHELL_CACHE).then((c) => c.match("/offline"))) || Response.error();
+    }));
+    return;
+  }
+  const articleImage = url.pathname.startsWith("/api/article-image/") ? url.pathname : url.pathname === "/_next/image" && imageSource.startsWith("/api/article-image/") ? imageSource : null;
+  if (articleImage) {
+    event.respondWith(fetch(request).catch(async () => (await caches.open(ARTICLE_CACHE).then((c) => c.match(articleImage))) || Response.error()));
     return;
   }
 

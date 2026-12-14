@@ -218,6 +218,10 @@ model User {
   hardwareAssemblies      HardwareAssembly[]
   robotBuilds             RobotBuild[]
   engineeringProjects     EngineeringProject[]
+  articlesWritten         Article[]               @relation("ArticleAuthor")
+  articlesReviewed        Article[]               @relation("ArticleReviewer")
+  articleBookmarks        ArticleBookmark[]
+  articleReads            ArticleRead[]
 
   @@index([schoolId, role])
 }
@@ -1229,4 +1233,109 @@ model RateLimitBucket {
   resetAt DateTime
 
   @@index([resetAt])
+}
+
+// ---- Tech Intelligence (src/lib/articles) ----
+
+/// Draft → Review → Approved → Published. The allowed steps are in src/lib/articles/content.ts.
+enum ArticleStatus {
+  DRAFT
+  REVIEW
+  APPROVED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ArticleSourceKind {
+  ANNOUNCEMENT
+  DATASHEET
+  RESEARCH
+  NEWS
+  OTHER
+}
+
+/// A technology article. The public sees it only when PUBLISHED and publishedAt has passed (a later date schedules it).
+model Article {
+  id              String            @id @default(cuid())
+  slug            String            @unique
+  title           String
+  intro           String
+  /// A topic slug from TOPICS in src/lib/articles/content.ts.
+  topic           String
+  level           Difficulty        @default(BEGINNER)
+  tags            String[]
+  byline          String
+  /// Section key to text: see SECTIONS in src/lib/articles/content.ts.
+  sections        Json
+  /// References to the projects, components and labs defined in code.
+  projectSlugs    String[]
+  componentSlugs  String[]
+  labHrefs        String[]
+  imagePath       String?
+  imageType       String?
+  imageAlt        String?
+  imageCredit     String?
+  imageLicence    String?
+  imageSourceUrl  String?
+  seoTitle        String?
+  seoDescription  String?
+  readingMinutes  Int               @default(1)
+  featured        Boolean           @default(false)
+  aiAssisted      Boolean           @default(false)
+  status          ArticleStatus     @default(DRAFT)
+  authorId        String?
+  /// Who opened the sources and checked the facts, and when. Required before APPROVED.
+  reviewerId      String?
+  factsCheckedAt  DateTime?
+  publishedAt     DateTime?
+  /// Set when a published article is corrected; shown to readers.
+  correctedAt     DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  author          User?             @relation("ArticleAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  reviewer        User?             @relation("ArticleReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  sources         ArticleSource[]
+  bookmarks       ArticleBookmark[]
+  reads           ArticleRead[]
+
+  @@index([status, publishedAt])
+  @@index([topic, status, publishedAt])
+}
+
+model ArticleSource {
+  id          String            @id @default(cuid())
+  articleId   String
+  position    Int
+  title       String
+  publisher   String
+  url         String
+  kind        ArticleSourceKind
+  /// When the source itself was published, if it says.
+  publishedAt DateTime?
+  article     Article           @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([articleId, position])
+}
+
+model ArticleBookmark {
+  userId    String
+  articleId String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, articleId])
+  @@index([articleId])
+}
+
+/// Reading history: one row per reader and article, the latest time only. The reader can clear it.
+model ArticleRead {
+  userId    String
+  articleId String
+  readAt    DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, articleId])
+  @@index([articleId])
 }

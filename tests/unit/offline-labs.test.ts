@@ -9,7 +9,8 @@ const sw = readFileSync("public/sw.js", "utf8");
 test("offline caches: the page code and the service worker use the same cache names", () => {
   for (const name of [TOOLCHAIN_CACHE, STATIC_CACHE, LAB_CACHE]) assert.ok(sw.includes(`"${name}"`), name);
   // The service worker must keep these across versions, or a saved offline copy would vanish on update.
-  assert.match(sw, /!\[SHELL_CACHE, STATIC_CACHE, TOOLCHAIN_CACHE, LAB_CACHE\]\.includes\(key\)/);
+  const kept = sw.match(/!\[([A-Z_, ]+)\]\.includes\(key\)/)?.[1].split(", ") ?? [];
+  for (const name of ["SHELL_CACHE", "STATIC_CACHE", "TOOLCHAIN_CACHE", "LAB_CACHE"]) assert.ok(kept.includes(name), name);
   assert.ok(sw.includes(TOOLCHAIN_BASE), "the service worker serves the same compiler URLs");
 });
 

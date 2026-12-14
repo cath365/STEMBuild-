@@ -18,6 +18,8 @@ export const USER_EXPORT_SELECT = {
   studioProjects: true,
   hardwareAssemblies: true,
   robotBuilds: true,
+  articleBookmarks: { select: { createdAt: true, article: { select: { title: true } } } },
+  articleReads: { select: { readAt: true, article: { select: { title: true } } } },
 } satisfies Prisma.UserSelect;
 
 export function exportResponse(user: { id: string }) {

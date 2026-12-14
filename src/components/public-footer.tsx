@@ -10,7 +10,7 @@ export async function PublicFooter() {
   const { t } = await getMessages();
   const f = t.footer;
   const columns: { title: string; links: [string, string][] }[] = [
-    { title: f.learn, links: [[f.projects, "/projects"], [f.firstRobot, "/learning-paths/first-robot"], [f.sampleLesson, "/showcase/smart-environment-monitor"], [f.components, "/components"]] },
+    { title: f.learn, links: [[f.projects, "/projects"], [f.firstRobot, "/learning-paths/first-robot"], [f.sampleLesson, "/showcase/smart-environment-monitor"], [f.components, "/components"], [t.common.nav.tech, "/tech-intelligence"]] },
     { title: f.tools, links: [[f.lab3d, "/3d-lab"], [f.virtualLab, "/tools"], [f.virtualArduino, "/tools/virtual-arduino"], [f.monitor, "/hardware-monitor"]] },
     { title: f.schools, links: [[f.teacherGuide, "/teachers"], [f.howItHelps, "/how-it-helps"], [f.about2, "/about"], [f.privacy, "/privacy"], [f.signIn, "/login"]] },
   ];
