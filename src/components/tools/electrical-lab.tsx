@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { CABLE, FAULT_INFO, ISOLATION_STEPS, JOBS, LIVE_TESTS, MCB_RATINGS, assess, checkIsolation, designCheck, measure, motorCurrent, pfCorrectionKvar, starting, testOrderProblems, type Fault, type IsolationStep, type TestId } from "@/lib/equipment/electrical";
 import { TrainingPanel } from "@/components/tools/training-panel";
@@ -133,7 +134,7 @@ export function ElectricalLab() {
           <div><span>Star-delta torque</span><strong>{Math.round(sd.torqueFraction * 100)} %</strong></div>
           <div><span>PF capacitor</span><strong>{Math.max(0, pfCorrectionKvar(motor.kw / motor.eff, motor.pf, motor.targetPf)).toFixed(2)} kVAr</strong></div>
         </div>
-        <p className="small">I = P ÷ (√3 × V × pf × η). Direct-on-line motors draw about 6–8 × full-load current while starting; star-delta connects the windings in star first, cutting current and torque to a third. Program the star-delta changeover in the <a className="text-link" href="/tools/plc-trainer">PLC trainer</a>.</p>
+        <p className="small">I = P ÷ (√3 × V × pf × η). Direct-on-line motors draw about 6–8 × full-load current while starting; star-delta connects the windings in star first, cutting current and torque to a third. Program the star-delta changeover in the <Link className="text-link" href="/tools/plc-trainer">PLC trainer</Link>.</p>
       </section>
     </div>
     <TrainingPanel title="Inspect, test and design installations" intro="Isolate safely, test circuits in the right order, find hidden faults from real readings, design a compliant circuit and size a motor starter." steps={steps}

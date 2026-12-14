@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { localeRewrites } from "./src/lib/i18n/locales";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -7,6 +8,8 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "4mb",
     },
   },
+  // Public pages are built once per language (src/app/[lang]); this serves the visitor's copy at the plain address.
+  rewrites: async () => localeRewrites(),
   // The 3D Hardware Lab runs learners' MicroPython in a worker that reads live inputs (buttons,
   // sensors) through SharedArrayBuffer, which browsers only allow on cross-origin-isolated pages.
   // The page loads nothing from other origins, so isolating it breaks nothing.

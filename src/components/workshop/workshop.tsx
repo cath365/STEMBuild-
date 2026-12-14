@@ -4,6 +4,7 @@
 // the project state (undo / redo, autosave, files) and the panels; the engineering models live in
 // src/lib/workshop and the 3D view in viewport.ts.
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { MachineRunner, type RunnerSnapshot } from "./machine-runner";
 import { CodePanel, TestLab } from "./test-lab";
@@ -324,7 +325,7 @@ export function Workshop() {
   if (reviewId && !project) {
     return <div className="ws-empty-start" data-testid="workshop-review-status" role={review && "error" in review ? "alert" : "status"}>
       {review && "error" in review ? <><h2>Cannot open this project</h2><p>{review.error}</p></> : <p>Loading the student’s project…</p>}
-      <a className="btn" href="/dashboard/engineering">Back to engineering projects</a>
+      <Link className="btn" href="/dashboard/engineering">Back to engineering projects</Link>
     </div>;
   }
   if (!project) {
@@ -429,7 +430,7 @@ export function Workshop() {
       </div>
     </details>
     {reviewId ? <span className="ws-review-banner" data-testid="review-banner" title="Changes you make while reviewing are not saved anywhere">
-      Read-only: {review && "student" in review ? `${review.student}’s project, saved ${new Date(review.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "student project"} · <a href="/dashboard/engineering">Back</a>
+      Read-only: {review && "student" in review ? `${review.student}’s project, saved ${new Date(review.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "student project"} · <Link href="/dashboard/engineering">Back</Link>
     </span> : <AccountSave kind="workshop" label="Workshop" docId={project.id} name={project.name} raw={raw ?? ""} summary={summarizeWorkshopDoc(project)} note={note} onOpen={(p) => { setRaw(JSON.stringify(p)); setHist(emptyHistory()); setEditing(null); setSel(null); }} />}
     <button type="button" className="ws-icon-btn" onClick={() => setDrawNew({ id: wid("p"), name: "Drawn part", params: [], features: [], mounts: [], material: "PLA", revision: 1 })} data-testid="open-draw" title="Draw a plan in 2D (outlines, rooms, holes) and the part rises from it in 3D">✏ Draw</button>
     <button type="button" className="ws-icon-btn" onClick={() => setBlueprintOpen(true)} disabled={!blueprintSubjects.length} data-testid="open-blueprint" title={blueprintSubjects.length ? "Front, back, side and top views with dimensions (A3)" : "Add or design a part first"}>Blueprint</button>

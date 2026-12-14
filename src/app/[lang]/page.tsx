@@ -7,7 +7,7 @@ import { ArrowRightIcon, BoxIcon, CalculatorIcon, ChartIcon, ChipIcon, Clipboard
 import { buildProjects } from "@/lib/build-catalog";
 import { fill } from "@/lib/i18n/locales";
 import { getMessages } from "@/lib/i18n/server";
-import styles from "./home.module.css";
+import styles from "../home.module.css";
 
 const featuredSlugs = ["first-led", "button-light", "traffic-light", "light-detector", "smart-environment-monitor", "plant-monitor", "obstacle-robot", "weather-station"];
 const featured = featuredSlugs.map((slug) => buildProjects.find((project) => project.slug === slug)).filter((project): project is NonNullable<typeof project> => Boolean(project));

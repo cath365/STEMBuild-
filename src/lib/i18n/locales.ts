@@ -25,3 +25,28 @@ export function pickLocale(chosen: string | undefined, acceptLanguage: string | 
 export function fill(text: string, values: Record<string, string | number>): string {
   return text.replace(/\{(\w+)\}/g, (all, key: string) => (key in values ? String(values[key]) : all));
 }
+
+/** "/fr/projects" → "/projects". Pages are stored per language, but their addresses don't show it. */
+export function withoutLocale(pathname: string): string {
+  const [, first = "", ...rest] = pathname.split("/");
+  return isLocale(first) ? `/${rest.join("/")}` : pathname;
+}
+
+/** Addresses outside the [lang] folder: signed-in pages, the API, files, and copies asked for by language. */
+const NOT_PUBLIC = `(?:api|_next|dashboard|login|join|invite|reset|setup|${LOCALES.join("|")})(?:/|$)|.*[.]`;
+/** Matches an Accept-Language header whose first language that we have is this one. Browsers list them in order. */
+export const firstLanguage = (locale: Locale) => `(?:(?!\\s*(?:${LOCALES.filter((l) => l !== locale).join("|")})\\b)[^,]*,)*\\s*${locale}\\b.*`;
+
+/** Which language's copy of a public page to serve (for next.config.ts): the visitor's choice, else their browser's, else English. */
+export function localeRewrites() {
+  type Has = { type: "cookie" | "header"; key: string; value: string }[];
+  const to = (locale: Locale, has?: Has) => [
+    { source: "/", destination: `/${locale}`, ...(has ? { has } : {}) },
+    { source: `/:path((?!${NOT_PUBLIC}).+)`, destination: `/${locale}/:path`, ...(has ? { has } : {}) },
+  ];
+  return [
+    ...LOCALES.flatMap((l) => to(l, [{ type: "cookie", key: LOCALE_COOKIE, value: l }])),
+    ...LOCALES.filter((l) => l !== DEFAULT_LOCALE).flatMap((l) => to(l, [{ type: "header", key: "accept-language", value: firstLanguage(l) }])),
+    ...to(DEFAULT_LOCALE),
+  ];
+}

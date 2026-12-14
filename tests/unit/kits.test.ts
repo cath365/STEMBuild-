@@ -7,7 +7,7 @@ test("every do-it-for-real task links to a real lab page and asks for evidence",
   for (const kit of KITS) {
     assert.ok(kit.items.length > 0 && kit.safety.length > 0, kit.id);
     for (const t of kit.tasks) {
-      assert.ok(existsSync(`src/app${t.lab}/page.tsx`), `${kit.id}: ${t.lab} exists`);
+      assert.ok(existsSync(`src/app/[lang]${t.lab}/page.tsx`), `${kit.id}: ${t.lab} exists`);
       assert.ok(t.steps.length >= 2 && t.evidence.length >= 1, `${kit.id}: ${t.title}`);
     }
   }

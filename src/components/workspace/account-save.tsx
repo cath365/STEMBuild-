@@ -5,6 +5,7 @@
 // copy: if the server cannot be reached, nothing is lost. The lab passes its kind, the open document's
 // id, name and text, and a summary used to compare versions; it gets documents back through onOpen.
 
+import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { deleteAccountProject, listAccountProjects, listAccountVersions, loadAccountProject, restoreAccountVersion, saveAccountProject, type AccountProjectSummary, type AccountVersion } from "@/lib/engineering-project-actions";
 import { AUTOSAVE_DELAY_MS, compareSummaries, linksKey, parseAccountLinks, retryDelayMs, type AccountLink, type AccountLinks, type VersionSummary } from "@/lib/workshop/account-save";
@@ -63,7 +64,7 @@ function AccountList({ kind, label, onOpen, note, current }: { kind: string; lab
   const load = () => { setState({ loading: true }); setReloads((n) => n + 1); };
   if (state.loading) return <p className="muted small">Loading your projects…</p>;
   if (state.error) return <p className="muted small" role="alert">{state.error}</p>;
-  if (!state.signedIn) return <p className="muted small"><a href="/login">Sign in</a> to save {label} projects to your account and open them on any device.</p>;
+  if (!state.signedIn) return <p className="muted small"><Link href="/login">Sign in</Link> to save {label} projects to your account and open them on any device.</p>;
   if (!state.projects.length) return <p className="muted small">No {label} projects in your account yet. Use “Save to my account”.</p>;
   return <ul className="ws-account-list" data-testid="account-projects">
     {state.projects.map((p) => <li key={p.id}>
@@ -229,7 +230,7 @@ function AccountSaveFor({ kind, label, docId, name, raw, summary, onOpen, note }
     <div className="pcb-menu-body ws-account-menu" role="menu">
       {link && dirty && !online ? <p className="muted small" role="status">You are offline. Changes are kept in this browser, even if you close it, and save to your account when you reconnect.</p> : null}
       {status.kind === "conflict" || status.kind === "error" || status.kind === "signed-out" ? <p className="muted small" role="alert">{status.message}</p> : null}
-      {status.kind === "signed-out" ? <p className="small"><a href="/login">Sign in</a>, then save again.</p> : null}
+      {status.kind === "signed-out" ? <p className="small"><Link href="/login">Sign in</Link>, then save again.</p> : null}
       <button type="button" role="menuitem" data-testid="save-to-account" disabled={status.kind === "saving" || !online} onClick={() => { void save(link?.revision, true); }}>
         {link ? "Save to my account now" : "Save to my account"}
       </button>

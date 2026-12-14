@@ -7,7 +7,7 @@ const src=(path:string)=>readFileSync(resolve(process.cwd(),path),"utf8");
 const globals=src("src/app/globals.css");
 const theme=src("src/app/logo-theme.css");
 const home=src("src/app/home.module.css");
-const layout=src("src/app/layout.tsx");
+const layout=src("src/app/root-document.tsx");
 
 function lum(hex:string){
  const parts=(hex.match(/[0-9a-f]{2}/gi)||[]).map(x=>parseInt(x,16)/255);

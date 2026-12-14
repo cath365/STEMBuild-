@@ -1,9 +1,14 @@
-// The visitor's language on the server: their choice in the language menu, else their browser's languages.
+// The visitor's language on the server. Public pages are built once per language, so theirs is the [lang] folder they
+// are in; pages made on request read the visitor's choice in the language menu, else their browser's languages.
 import { cookies, headers } from "next/headers";
-import { LOCALE_COOKIE, pickLocale, type Locale } from "./locales";
+import { lang } from "next/root-params";
+import { DEFAULT_LOCALE, LOCALE_COOKIE, isLocale, pickLocale, type Locale } from "./locales";
 import { MESSAGES, type Messages } from "./messages";
 
 export async function getLocale(): Promise<Locale> {
+  const built = await lang();
+  // An address such as /dashboard/projects lands in the folder with a "language" that is none: its layout shows Not found.
+  if (built) return isLocale(built) ? built : DEFAULT_LOCALE;
   const [jar, head] = await Promise.all([cookies(), headers()]);
   return pickLocale(jar.get(LOCALE_COOKIE)?.value, head.get("accept-language"));
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_LOCALE, LOCALES, fill, isLocale, pickLocale } from "../../src/lib/i18n/locales";
+import { DEFAULT_LOCALE, LOCALES, fill, firstLanguage, isLocale, localeRewrites, pickLocale, withoutLocale } from "../../src/lib/i18n/locales";
 import { MESSAGES } from "../../src/lib/i18n/messages";
 
 test("the visitor's own choice wins over the browser", () => {
@@ -62,4 +62,22 @@ test("French and Portuguese are really translated, not copied from English", () 
     assert.notEqual(m.common.signIn, MESSAGES.en.common.signIn);
     assert.notEqual(m.footer.about, MESSAGES.en.footer.about);
   }
+});
+
+test("the address rules pick the same language as pickLocale", () => {
+  const byRule = (accept: string) => (["fr", "pt"] as const).find((l) => new RegExp(`^${firstLanguage(l)}$`).test(accept)) ?? DEFAULT_LOCALE;
+  for (const accept of ["fr-CD,fr;q=0.9,en;q=0.8", "pt-MZ", "de-DE,ny;q=0.9,pt;q=0.7", "en-ZM,en;q=0.9,fr;q=0.5", "en, fr;q=0.8", "de, en;q=0.9, pt;q=0.8", "pt-BR, fr;q=0.8", "fro", "de-DE", "*", ""]) {
+    assert.equal(byRule(accept), pickLocale(undefined, accept), accept);
+  }
+});
+
+test("only public pages are looked up by language; addresses never show it", () => {
+  const source = localeRewrites().at(-1)!.source.replace("/:path", "");
+  const isPublic = (path: string) => new RegExp(`^/${source}$`).test(path);
+  for (const path of ["/projects", "/build/first-led", "/tools/oscilloscope", "/joinery", "/english"]) assert.ok(isPublic(path), path);
+  for (const path of ["/login", "/dashboard/teacher/classes/1", "/api/offline/sync", "/join", "/setup", "/reset/abc", "/sw.js", "/brand/icon.png", "/_next/static/a", "/fr/projects", "/pt"]) assert.ok(!isPublic(path), path);
+  assert.equal(withoutLocale("/fr/projects"), "/projects");
+  assert.equal(withoutLocale("/fr"), "/");
+  assert.equal(withoutLocale("/projects/fr"), "/projects/fr");
+  assert.equal(withoutLocale("/"), "/");
 });

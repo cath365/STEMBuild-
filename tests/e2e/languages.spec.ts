@@ -73,3 +73,36 @@ test('on a phone the language menu is inside the opened menu, and no header is w
   }
   await context.close();
 });
+
+test('pages are stored per language, but every address works without one', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ locale: 'fr-FR', baseURL, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error' && /hydrat/i.test(m.text())) problems.push(m.text()); });
+  await page.goto('/', { timeout: 300_000 });
+  // A click inside the site keeps the language, the plain address, and the marked menu item.
+  const nav = page.getByRole('navigation', { name: 'Navigation principale' });
+  await nav.getByRole('link', { name: 'Projets' }).click();
+  await page.waitForURL('**/projects', { timeout: 300_000 });
+  expect(new URL(page.url()).pathname).toBe('/projects');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+  await expect(nav.getByRole('link', { name: 'Projets' })).toHaveAttribute('aria-current', 'page');
+  await page.reload();
+  await expect(nav.getByRole('link', { name: 'Projets' })).toHaveAttribute('aria-current', 'page');
+  // A page further down, an address that names its language, and one that does not exist.
+  await page.goto('/build/first-led', { timeout: 300_000 });
+  await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+  await page.goto('/pt/projects?from=link', { timeout: 300_000 });
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt');
+  await page.getByTestId('language-select').selectOption('en');
+  await page.waitForURL('**/projects?from=link', { timeout: 300_000 });
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  expect(new URL(page.url()).pathname).toBe('/projects');
+  for (const path of ['/no-such-page', '/dashboard/projects', '/fr/no-such-page']) {
+    const response = await context.request.get(path, { maxRedirects: 0 });
+    expect([404, 307], path).toContain(response.status());
+  }
+  expect(problems).toEqual([]);
+  await context.close();
+});

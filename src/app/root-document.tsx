@@ -51,9 +51,11 @@ const plexMono = localFont({
   variable: "--font-mono",
 });
 
-export async function generateMetadata(): Promise<Metadata> {
+/** Titles, description and icons shared by every page. */
+export async function rootMetadata(): Promise<Metadata> {
   const { t } = await getMessages();
   return {
+    metadataBase: new URL("https://stembuild.vercel.app"),
     title: { default: "STEMBuild: Robotics & IoT", template: "%s | STEMBuild" },
     description: t.home.metaDescription,
     applicationName: "STEMBuild",
@@ -67,8 +69,9 @@ export async function generateMetadata(): Promise<Metadata> {
     };
 }
 
-// The page is in the visitor's language (see src/lib/i18n): <html lang> tells browsers and screen readers which one.
-export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+// The page around every page, used by both root layouts: [lang] (public pages, built ahead of time in each language)
+// and (account) (signed-in pages, made on request). <html lang> tells browsers and screen readers the language.
+export async function RootDocument({ children }: Readonly<{ children: React.ReactNode }>) {
   const { locale, t } = await getMessages();
   return <html lang={locale} className={`${plexSans.variable} ${plexMono.variable}`}><body><I18nProvider locale={locale} messages={clientMessages(t)}><PwaRegister /><ConnectivityStatus />{children}</I18nProvider></body></html>;
 }

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Brand } from "@/components/brand";
 import { LanguageSwitcher, useI18n } from "@/components/i18n-provider";
+import { withoutLocale } from "@/lib/i18n/locales";
 
 // Main destinations; secondary pages (robot path, sample lesson, about) live in the footer.
 const links = [
@@ -22,7 +23,7 @@ function isActive(pathname: string, link: (typeof links)[number]) {
 }
 
 export function PublicHeader() {
-  const pathname = usePathname() ?? "";
+  const pathname = withoutLocale(usePathname() ?? "");
   const [open, setOpen] = useState(false);
   const { t } = useI18n();
 
