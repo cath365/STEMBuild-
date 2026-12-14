@@ -89,7 +89,7 @@ test('offline pack: one computer saves it, another loads it (compiler sites bloc
   await offA.getByRole('button', { name: '⤓ Use offline' }).click();
   await offA.getByRole('button', { name: 'Download (60 MB)' }).click();
   await expect(offA).toContainText('Works offline', { timeout: 900_000 });
-  const dl = pa.waitForEvent('download');
+  const dl = pa.waitForEvent('download', { timeout: 180_000 });  // packing 53 MB is slow on a small computer
   await offA.getByRole('button', { name: 'Save offline pack' }).click();
   const packPath = test.info().outputPath('stembuild-offline-pack.zip');
   await (await dl).saveAs(packPath);   // closing computer A deletes its temporary downloads

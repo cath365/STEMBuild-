@@ -39,7 +39,7 @@ export function OfflineLabsButton({ compact = false }: { compact?: boolean }) {
       const blob = await exportOfflinePack();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a"); a.href = url; a.download = "stembuild-offline-pack.zip"; a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setTimeout(() => URL.revokeObjectURL(url), 120_000);
       setNote(`Saved stembuild-offline-pack.zip (${Math.round(blob.size / 1048576)} MB). Copy it to the other computers with a USB stick, open STEMBuild there and choose “Load offline pack”.`);
     } catch (e) { setNote((e as Error).message); }
   };
