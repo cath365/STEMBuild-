@@ -9,6 +9,7 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { disposeTree, lowPowerGraphics } from "@/components/three/primitives";
 import { motionPose } from "@/lib/robotics/robot";
+import { LINE_MM, linePath } from "@/lib/robotics/track";
 import type { MeshData } from "@/lib/workshop/cad";
 import type { Transform } from "@/lib/workshop/fit";
 import type { Move } from "@/lib/workshop/gcode";
@@ -238,14 +239,21 @@ export class WorkshopViewport {
   showPins(on: boolean) { for (const c of this.wiring.children) if (c.userData.endpoint) c.visible = on; this.dirty = true; }
 
   private arena: THREE.Group | null = null;
-  /** The walled floor a robot drives on (side in mm), or none. */
-  setArena(size: number | null) {
-    if ((this.arena?.userData.size ?? null) === size) return;
+  /** The walled floor a robot drives on (side in mm), or none. With a line to follow, the floor is light and the line black. */
+  setArena(size: number | null, line = false) {
+    if ((this.arena?.userData.size ?? null) === size && (!size || this.arena?.userData.line === line)) return;
     if (this.arena) { this.world.remove(this.arena); disposeTree(this.arena); this.arena = null; }
     if (size) {
-      const g = new THREE.Group(); g.userData.size = size;
-      const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: "#3a4048", roughness: 0.95 })); floor.position.z = -0.6; g.add(floor);
-      const lines = new THREE.GridHelper(size, Math.round(size / 100), 0x56606c, 0x474f59); lines.rotation.x = Math.PI / 2; lines.position.z = -0.4; g.add(lines);
+      const g = new THREE.Group(); g.userData.size = size; g.userData.line = line;
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: line ? "#c9ccd0" : "#3a4048", roughness: 0.95 })); floor.position.z = -0.6; g.add(floor);
+      const lines = new THREE.GridHelper(size, Math.round(size / 100), line ? 0xb4b8be : 0x56606c, line ? 0xbdc1c6 : 0x474f59); lines.rotation.x = Math.PI / 2; lines.position.z = -0.4; g.add(lines);
+      if (line) {
+        // A flat ribbon along the same curve the line sensors read.
+        const path = linePath(size), pos: number[] = [], idx: number[] = [], n = path.length;
+        for (let i = 0; i < n; i++) { const [ax, ay] = path[(i + n - 1) % n], [bx, by] = path[(i + 1) % n], l = Math.hypot(bx - ax, by - ay), nx = (-(by - ay) / l) * (LINE_MM / 2), ny = ((bx - ax) / l) * (LINE_MM / 2), [x, y] = path[i]; pos.push(x + nx, y + ny, 0, x - nx, y - ny, 0); const a = 2 * i, b = 2 * ((i + 1) % n); idx.push(a, a + 1, b, b, a + 1, b + 1); }
+        const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx);
+        const tape = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: "#0c0c0e", side: THREE.DoubleSide })); tape.position.z = 0.4; g.add(tape);
+      }
       const wood = new THREE.MeshStandardMaterial({ color: "#b98b58", roughness: 0.8 });
       for (const [w, d, x, y] of [[20, size + 40, size / 2 + 10, 0], [20, size + 40, -size / 2 - 10, 0], [size, 20, 0, size / 2 + 10], [size, 20, 0, -size / 2 - 10]]) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, d, 100), wood); m.position.set(x, y, 50); g.add(m); }
       this.arena = g; this.world.add(g);

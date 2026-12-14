@@ -283,6 +283,8 @@ export type UnoStudioSimulation = {
   /** Freeze the processor (no instructions, no emulated time) until resume(). */
   pause(): void;
   resume(): void;
+  /** While paused: run on for `ms` of the Uno's own time, then freeze again and call `done`. */
+  stepMs(ms: number, done: () => void): void;
   stop(): void;
 };
 
@@ -437,14 +439,15 @@ export async function startUnoStudio(
 
   let stopped = false;
   let paused = false;
+  let step: { until: number; done: () => void } | null = null;   // run on this far while paused, then freeze again
   let frame = 0;
   let lastTime = performance.now();
   const runChunk = (now: number) => {
     if (stopped) return;
-    if (paused) { lastTime = now; frame = requestAnimationFrame(runChunk); return; }
-    const elapsed = Math.min(Math.max(now - lastTime, 0), 50);
+    if (paused && !step) { lastTime = now; frame = requestAnimationFrame(runChunk); return; }
+    const elapsed = step ? 20 : Math.min(Math.max(now - lastTime, 0), 50);
     lastTime = now;
-    const stopAt = cpu.cycles + elapsed * 16_000;
+    const stopAt = Math.min(cpu.cycles + elapsed * 16_000, step?.until ?? Infinity);
     const deadline = performance.now() + 10;
     let instructions = 0;
     while (!stopped && cpu.cycles < stopAt) {
@@ -471,6 +474,7 @@ export async function startUnoStudio(
     frameStart = cpu.cycles;
     if (pending) { options.onSerial(pending); pending = ""; }
     options.onFrame({ duty, mode: Array.from({ length: 14 }, (_, pin) => modeOf(pin)), freq, pulseUs: pulses, cycles: cpu.cycles });
+    if (step && cpu.cycles >= step.until) { const { done } = step; step = null; done(); }
     if (!stopped) frame = requestAnimationFrame(runChunk);
   };
   frame = requestAnimationFrame(runChunk);
@@ -500,7 +504,8 @@ export async function startUnoStudio(
     levels: () => level.slice(),
     serialWrite: (text) => { for (const ch of text.slice(0, 256)) rxQueue.push(ch.charCodeAt(0) & 0xff); },
     pause: () => { paused = true; },
-    resume: () => { paused = false; lastTime = performance.now(); },
+    resume: () => { paused = false; step = null; lastTime = performance.now(); },
+    stepMs: (ms, done) => { if (paused && !step && !stopped) step = { until: cpu.cycles + Math.round(ms * 16_000), done }; },
     stop: () => { stopped = true; cancelAnimationFrame(frame); },
   };
 }

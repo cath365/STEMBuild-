@@ -14,9 +14,11 @@ import { wid, type Body, type WorkshopProject } from "@/lib/workshop/project";
 import { L298, rpm } from "@/lib/robotics/drivetrain";
 import { looksLikeRobot, type Meshes } from "@/lib/robotics/robot";
 import { ARENA } from "@/lib/robotics/arena";
+import { IR } from "@/lib/robotics/track";
 import { SONAR, SONAR_ORIGIN } from "@/lib/workshop/run";
 import { electricalIssues, PINS_3D } from "@/lib/workshop/wiring";
 import type { MachineRunner } from "./machine-runner";
+import { PinTable, RunChart } from "./run-panels";
 import { ScenarioPanel } from "./scenario-panel";
 import type { Mode } from "./workshop";
 
@@ -48,6 +50,7 @@ function RunControls({ runner, state }: { runner: MachineRunner; state: string }
     {state === "running" ? <button type="button" onClick={() => runner.pause()} data-testid="run-pause">⏸ Pause</button>
       : state === "paused" ? <button type="button" className="pcb-primary" onClick={() => runner.resume()} data-testid="run-resume">▶ Resume</button>
         : <button type="button" className="pcb-primary" onClick={() => void runner.run()} disabled={state === "compiling"} data-testid="run-virtual">{state === "compiling" ? "Compiling…" : "▶ Run on virtual controller"}</button>}
+    {state === "paused" ? <span className="pcb-row" role="group" aria-label="Run on a little, then pause again">{[[20, "+20 ms"], [100, "+0.1 s"], [1000, "+1 s"]].map(([ms, text]) => <button key={ms} type="button" onClick={() => runner.step(Number(ms))} data-testid={`step-${ms}`} title={`Let the program and the machine run for ${String(text).slice(1)} of their own time, then pause again`}>{text}</button>)}</span> : null}
     {state === "running" || state === "paused" ? <><button type="button" onClick={() => runner.stop()} data-testid="run-stop">■ Stop</button><button type="button" onClick={() => void runner.run()} data-testid="run-reset">↺ Reset</button></> : null}
   </div>;
 }
@@ -109,7 +112,7 @@ export function TestLab({ runner, project, poses, onProject, onGo, latest, onLoo
 
     <ScenarioPanel runner={runner} project={project} place={place} latest={latest} onProject={onProject} />
 
-    <section data-testid="monitors" data-heard={s.heard.join(" ")}><h4>What the machine is doing{s.state === "running" ? ` · ${s.seconds.toFixed(1)} s` : ""}</h4>
+    <section data-testid="monitors" data-heard={s.heard.join(" ")}><h4>What the machine is doing{s.state === "running" || s.state === "paused" ? ` · ${s.seconds.toFixed(1)} s` : ""}</h4>
       <ul className="ws-monitor">
         {s.drive ? <>
           <li data-testid="robot-speed" data-mm={(s.drive.speed * 1000).toFixed(0)}>Robot: {(s.drive.speed * 100).toFixed(1)} cm/s {s.drive.speed < -0.005 ? "(backwards)" : ""}, turning {((s.drive.turn * 180) / Math.PI).toFixed(0)}° a second</li>
@@ -117,6 +120,7 @@ export function TestLab({ runner, project, poses, onProject, onGo, latest, onLoo
           <li data-testid="robot-touch" className={s.drive.touching.length ? "pcb-warn" : undefined}>{s.drive.touching.length ? `Touching: ${s.drive.touching.map((t) => name(t)).join(", ")}` : "Touching nothing"}{Object.values(s.drive.slip).some((v) => v > 0.02) ? " · a wheel is slipping" : ""}</li>
         </> : null}
         {sensors.map((b) => { const r = s.sonar[b.studioPartId!]; return <li key={b.id} data-testid="sonar-reading" data-cm={r ? r.cm.toFixed(1) : ""}>{b.name}: {r ? `${r.cm.toFixed(1)} cm (${r.hit ? name(r.hit) : "nothing in range"})` : "–"}</li>; })}
+        {Object.entries(s.lines).map(([id, l]) => <li key={id} data-testid="line-reading" data-black={l.black ? "yes" : "no"}>{bodyOfPart(id)}: {l.mm === null ? "not looking down at the floor, so it says black (HIGH)" : l.mm > IR.maxMm ? `${l.mm.toFixed(0)} mm above the floor: too high to see it, so it says black (HIGH)` : l.black ? "black line (HIGH)" : "light floor (LOW)"}</li>)}
         {servos.map((p) => { const v = s.views[p.id]; const cmd = s.commanded.includes(p.id); return <li key={p.id} data-testid="servo-reading" data-angle={cmd ? v?.angle ?? "" : ""} data-powered={v?.powered ? "yes" : "no"}>{bodyOfPart(p.id)}: {!v ? "–" : !v.powered ? "no power" : cmd ? `${v.angle}° commanded` : "powered, no control signal yet"}</li>; })}
         {motors.map((p) => { const m = s.motors[p.id]; const over = m && Math.abs(m.amps) > L298.maxAmps; return <li key={p.id} data-testid="motor-reading" data-rpm={m ? rpm(m.w).toFixed(0) : ""} data-amps={m ? Math.abs(m.amps).toFixed(2) : ""} className={over ? "pcb-bad" : undefined}>{bodyOfPart(p.id)}: {!m ? "–" : `${rpm(m.w).toFixed(0)} rpm, ${Math.abs(m.amps).toFixed(2)} A${Math.abs(rpm(m.w)) < 10 && Math.abs(m.amps) > 0.5 ? " (stalled)" : ""}`}</li>; })}
         {Object.entries(s.batteries).map(([id, b]) => <li key={id} data-testid="battery-reading" data-volts={b.volts.toFixed(2)}>{bodyOfPart(id)}: {b.volts.toFixed(1)} V, giving {b.amps.toFixed(2)} A</li>)}
@@ -124,10 +128,12 @@ export function TestLab({ runner, project, poses, onProject, onGo, latest, onLoo
       </ul>
       {s.levels.length ? <p className="ws-pins-row" data-testid="pin-levels">{s.levels.map((h, i) => <span key={i} className={h ? "hi" : "lo"} title={`D${i} ${h ? "HIGH" : "LOW"}`}>D{i}</span>)}</p> : null}
       {s.warnings.length ? <ul>{s.warnings.map((w) => <li key={w.message} className="pcb-warn">{w.message}</li>)}</ul> : null}
+      <PinTable project={project} snap={s} nameOf={bodyOfPart} />
+      <RunChart runner={runner} version={s.version} nameOf={bodyOfPart} />
       <h4>Serial monitor</h4>
       <pre className="ws-serial" data-testid="serial">{s.serial || "(nothing printed yet)"}</pre>
     </section>
-    <p className="pcb-muted">A simulation: the firmware runs on an emulated Uno; the HC-SR04 is modelled as a ±7.5° beam with a 2–400 cm range; servos turn at a typical no-load speed; DC motors follow a model of the yellow TT gear motor. In the arena the robot has the weight of its parts (typical values), the floor is flat, and the grip of the tyres is a typical value, not measured on yours. It shows whether your wiring and code do what you intend, not that a physical build will work without testing.</p>
+    <p className="pcb-muted">A simulation: the firmware runs on an emulated Uno; the HC-SR04 is modelled as a ±7.5° beam with a 2–400 cm range; a line sensor sees a 5 mm spot of floor from up to 15 mm away; servos turn at a typical no-load speed; DC motors follow a model of the yellow TT gear motor. In the arena the robot has the weight of its parts (typical values), the floor is flat, and the grip of the tyres is a typical value, not measured on yours. It shows whether your wiring and code do what you intend, not that a physical build will work without testing.</p>
   </div>;
 }
 
@@ -146,7 +152,8 @@ function RobotSection({ project, state, check, onProject, onLook }: { project: W
       <button type="button" disabled={busy} className={project.arena ? "pcb-primary" : ""} aria-pressed={!!project.arena} data-testid="use-arena" onClick={() => { onProject({ ...project, arena: { size: project.arena?.size ?? ARENA.normal } }, "The robot is in the arena."); window.setTimeout(onLook, 50); }}>On the arena floor</button>
     </div>
     {project.arena ? <>
-      <label className="pcb-field"><span>Arena: {(project.arena.size / 1000).toFixed(1)} m square</span><input type="range" min={ARENA.min} max={ARENA.max} step={100} value={project.arena.size} disabled={busy} onChange={(e) => onProject({ ...project, arena: { size: Number(e.target.value) } }, "", true)} data-testid="arena-size" /></label>
+      <label className="pcb-field"><span>Arena: {(project.arena.size / 1000).toFixed(1)} m square</span><input type="range" min={ARENA.min} max={ARENA.max} step={100} value={project.arena.size} disabled={busy} onChange={(e) => onProject({ ...project, arena: { ...project.arena, size: Number(e.target.value) } }, "", true)} data-testid="arena-size" /></label>
+      <label className="pcb-check"><input type="checkbox" checked={!!project.arena.line} disabled={busy} onChange={(e) => onProject({ ...project, arena: { size: project.arena!.size, ...(e.target.checked ? { line: true } : {}) } }, e.target.checked ? "A black line lies on a light floor." : "The line is gone.")} data-testid="arena-line" /> Black line on the floor, for line sensors</label>
       <div className="pcb-row"><button type="button" disabled={busy} onClick={addBox} data-testid="add-box">+ Add a box</button><button type="button" onClick={onLook}>Look at the whole arena</button></div>
       {found!.robot ? <p className="pcb-ok" data-testid="robot-ready">✓ Ready to drive: it weighs about {found!.robot.massG.toFixed(0)} g{found!.robot.guessed.length ? ` (weight guessed from size: ${found!.robot.guessed.join(", ")})` : ""}.</p>
         : <ul data-testid="robot-problems">{found!.problems.map((t) => <li key={t} className="pcb-bad">✗ {t}</li>)}</ul>}

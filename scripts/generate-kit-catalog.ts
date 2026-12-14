@@ -14,7 +14,7 @@ const KIT: { kind: PartKind; id: string; name: string; category: string; colour:
   { kind: "uno", id: "kit-uno", name: "Robot kit: Uno board", category: "Microcontrollers", colour: "#00787f", studio: "uno", hole: 3.2 },
   { kind: "l298n", id: "kit-l298n", name: "Robot kit: L298N board", category: "Drivers", colour: "#b4232a", studio: "l298n", hole: 3.2 },
   { kind: "hcsr04", id: "kit-hcsr04", name: "Robot kit: distance sensor (HC-SR04 type)", category: "Sensors", colour: "#145aa0", studio: "ultrasonic", hole: 1.6 },
-  { kind: "ir", id: "kit-ir", name: "Robot kit: TCRT5000 line sensor module", category: "Sensors", colour: "#1f2a33", hole: 3 },
+  { kind: "ir", id: "kit-ir", name: "Robot kit: TCRT5000 line sensor module", category: "Sensors", colour: "#1f2a33", studio: "line-sensor", hole: 3 },
   { kind: "ldr", id: "kit-ldr", name: "Robot kit: Light sensor module", category: "Sensors", colour: "#1e5f9e", hole: 3 },
   { kind: "hc05", id: "kit-hc05", name: "Robot kit: HC-05 Bluetooth module", category: "Sensors", colour: "#1d5aa8", hole: 3 },
   { kind: "joystick", id: "kit-joystick", name: "Robot kit: Joystick module", category: "Sensors", colour: "#1f1f24", hole: 3.2 },
@@ -32,6 +32,7 @@ const PIN_OF: Record<string, (name: string, nth: number) => string | null> = {
   uno: (n, i) => (n === "GND" ? GROUNDS[i] ?? null : /^(D\d+|A\d|5V|3V3)$/.test(n) ? n : null),
   l298n: (n) => (/^(VS|GND|EN[AB]|IN\d|OUT\d)$/.test(n) ? n.toLowerCase() : null),
   hcsr04: (n) => (/^(VCC|TRIG|ECHO|GND)$/.test(n) ? n.toLowerCase() : null),
+  ir: (n) => (n === "OUT" ? "do" : /^(VCC|GND)$/.test(n) ? n.toLowerCase() : null),
   motor: (n) => (n === "+" ? "plus" : n === "−" ? "minus" : null),
   battery: (n) => (n === "+" ? "plus" : n === "−" ? "minus" : null),
 };

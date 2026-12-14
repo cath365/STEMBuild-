@@ -276,7 +276,7 @@ export function Workshop() {
   useEffect(() => {
     const v = view.current;
     if (!v || !project) return;
-    v.setArena(mode === "part" || mode === "print" ? null : project.arena?.size ?? null);
+    v.setArena(mode === "part" || mode === "print" ? null : project.arena?.size ?? null, !!project.arena?.line);
     if (mode === "part" && editing) {
       v.setBodies(editMesh?.result ? [{ id: "edit", name: editing.name, t: { pos: [0, 0, 0], rot: [0, 0, 0] }, colour: editing.colour ?? "#4f8fd6", mesh: editMesh.result.mesh, regions: editMesh.result.regions, holes: editMesh.result.mounts.filter((m) => m.kind === "screw").map((m) => ({ at: m.at, d: m.d ?? 3 })) }] : []);
       return;
@@ -332,11 +332,12 @@ export function Workshop() {
       {/* The start screen has no message console: show the latest error here (e.g. a link that cannot be opened). */}
       {log.filter((l) => l.kind === "error").slice(-1).map((l) => <p key={l.at} className="ws-log error" role="alert">{l.text}</p>)}
       <h2>Start a new engineering project</h2>
-      <p>Begin with an empty project, then design parts, print them virtually and assemble your machine. Or open a ready-made one: a robot car that drives itself, or a model house.</p>
+      <p>Begin with an empty project, then design parts, print them virtually and assemble your machine. Or open a ready-made one: a robot car that finds its way round boxes, one that follows a line, or a model house.</p>
       <label className="field"><span>Project name</span><input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} list="ws-project-names" data-testid="new-project-name" /></label>
       <datalist id="ws-project-names">{NAMES.map((n) => <option key={n} value={n} />)}</datalist>
       <div className="inline"><button type="button" className="btn btn-primary" data-testid="create-project" onClick={() => { setRaw(JSON.stringify(newProject(newName))); }}>Create empty project</button>
         <button type="button" className="btn" data-testid="open-robot-car" onClick={() => { void import("@/lib/robotics/robot-car").then(({ robotCarProject }) => setRaw(JSON.stringify(robotCarProject()))); }}>Open the ready-made robot car</button>
+        <button type="button" className="btn" data-testid="open-line-car" onClick={() => { void import("@/lib/robotics/robot-car").then(({ lineCarProject }) => setRaw(JSON.stringify(lineCarProject()))); }}>Open the line-following car</button>
         <button type="button" className="btn" data-testid="open-house" onClick={() => { void import("@/lib/workshop/sample-house").then(({ houseProject }) => setRaw(JSON.stringify(houseProject()))); }}>Open the ready-made house</button>
         <label className="btn">Open a project file<input type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then((t) => { const p = parseProject(t); if (p) setRaw(JSON.stringify(p)); }); }} /></label></div>
       <AccountOpen kind="workshop" label="Workshop" note={note} onOpen={(p) => { setRaw(JSON.stringify(p)); setHist(emptyHistory()); }} />
@@ -614,7 +615,7 @@ function InterferenceCheck({ project, meshes, onSelect }: { project: WorkshopPro
 }
 
 const noSubscribe = () => () => undefined;
-const IDLE_RUN: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [], motors: {}, batteries: {}, drive: null };
+const IDLE_RUN: RunnerSnapshot = { version: 0, state: "idle", message: "", diagnostics: [], serial: "", joints: {}, sonar: {}, views: {}, levels: [], warnings: [], seconds: 0, sounds: [], commanded: [], heard: [], motors: {}, batteries: {}, drive: null, lines: {}, pins: null };
 const noSnapshot = () => IDLE_RUN;
 
 /** Drag-and-drop payload type for library items. */

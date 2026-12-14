@@ -1,0 +1,16 @@
+.chart { --left: #338ced; --right: #e76624; display: grid; gap: 4px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; }
+.bar select { background: var(--ide-surface); color: inherit; border: 1px solid var(--ide-line); border-radius: 4px; padding: 3px 4px; }
+.plot { width: 100%; height: auto; display: block; touch-action: pan-y; border-radius: 4px; background: #191919; }
+.plot:focus-visible { outline: 2px solid #84b9f3; }
+.plot text { font: 10px system-ui, sans-serif; fill: #9c9c9c; }
+.plot .title { fill: #efefef; font-size: 11px; }
+.grid { stroke: #383838; stroke-width: 1; }
+.cross { stroke: #9c9c9c; stroke-width: 1; }
+.legend { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+.now { list-style: none; margin: 0; padding: 0; font-size: 12px; display: grid; gap: 1px; font-variant-numeric: tabular-nums; }
+.pins { width: 100%; border-collapse: collapse; font-size: 12px; }
+.pins th { text-align: left; font-weight: 600; color: var(--ide-fg-2); }
+.pins th, .pins td { padding: 2px 6px 2px 0; vertical-align: top; border-bottom: 1px solid var(--ide-line); overflow-wrap: anywhere; }
+.pins code { font-size: 11px; }
