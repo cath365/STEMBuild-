@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { newProject, parseProject, type WorkshopProject } from "../../src/lib/workshop/project";
-import { designRev, dustbinPreset, firmwareRev, judge, LIMITATIONS, staleness, type TestReport } from "../../src/lib/workshop/scenarios";
+import { designRev, dustbinPreset, firmwareRev, judge, staleness, type TestReport } from "../../src/lib/workshop/scenarios";
 
 function bin(): WorkshopProject {
   const p = newProject("Smart dustbin");
@@ -15,7 +15,7 @@ function bin(): WorkshopProject {
   p.joints.push({ id: "hinge", type: "revolute", name: "Lid hinge", parent: "B", child: "L", origin: [0, 0, 80], axis: "x", min: -90, max: 0, value: 0, drive: { studioPartId: "sv", kind: "servo-angle", servoAt0: 0, sign: -1 } });
   return p;
 }
-const report = (p: WorkshopProject): TestReport => ({ id: "r1", scenarioId: "sc", scenarioName: "Lid", at: 1, projectId: p.id, projectName: p.name, designRev: designRev(p), firmwareRev: firmwareRev(p), config: { sensorModel: "x", servoSpeed: "y", controller: "z" }, results: [{ step: 2, text: "Expect", ok: true, observed: "0.0°" }], status: "pass", limitations: LIMITATIONS });
+const report = (p: WorkshopProject): TestReport => ({ id: "r1", scenarioId: "sc", scenarioName: "Lid", at: 1, projectId: p.id, projectName: p.name, designRev: designRev(p), firmwareRev: firmwareRev(p), config: { sensorModel: "x", servoSpeed: "y", controller: "z" }, results: [{ step: 2, text: "Expect", ok: true, observed: "0.0°" }], status: "pass", limitations: ["Virtual test only"] });
 
 test("revisions: moving the test object or editing code leaves the design revision; rewiring changes it", () => {
   const p = bin();

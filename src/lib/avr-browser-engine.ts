@@ -297,7 +297,11 @@ const MAX_PENDING_EDGES = 60_000;
  */
 export async function startUnoStudio(
   hex: string,
-  options: { onFrame: (snapshot: StudioSnapshot) => void; onSerial: (text: string) => void },
+  options: {
+    onFrame: (snapshot: StudioSnapshot) => void; onSerial: (text: string) => void;
+    /** Where the screen draws slowly, run several slices (each with its own onFrame) between two pictures, so the program does not wait for the graphics. */
+    keepUp?: boolean;
+  },
 ): Promise<UnoStudioSimulation> {
   const avr = await loadAvr8();
   const program = new Uint16Array(0x4000);
@@ -445,8 +449,16 @@ export async function startUnoStudio(
   const runChunk = (now: number) => {
     if (stopped) return;
     if (paused && !step) { lastTime = now; frame = requestAnimationFrame(runChunk); return; }
-    const elapsed = step ? 20 : Math.min(Math.max(now - lastTime, 0), 50);
+    const passed = Math.max(now - lastTime, 0), began = performance.now(), from = cpu.cycles;
     lastTime = now;
+    slice(step ? 20 : Math.min(passed, 50));
+    // Never faster than real time, and at most 80 ms of work, so that the page still answers a tap.
+    const budget = options.keepUp ? Math.min(80, passed * 0.4) : 0;
+    for (let left; !stopped && !paused && !step && performance.now() - began < budget && (left = Math.min(passed, 400) - (cpu.cycles - from) / 16_000) > 1;) slice(Math.min(left, 50));
+    if (!stopped) frame = requestAnimationFrame(runChunk);
+  };
+  /** Run the program for up to `elapsed` ms of its own time (or 10 ms of work), then report what the pins did. */
+  const slice = (elapsed: number) => {
     const stopAt = Math.min(cpu.cycles + elapsed * 16_000, step?.until ?? Infinity);
     const deadline = performance.now() + 10;
     let instructions = 0;
@@ -475,7 +487,6 @@ export async function startUnoStudio(
     if (pending) { options.onSerial(pending); pending = ""; }
     options.onFrame({ duty, mode: Array.from({ length: 14 }, (_, pin) => modeOf(pin)), freq, pulseUs: pulses, cycles: cpu.cycles });
     if (step && cpu.cycles >= step.until) { const { done } = step; step = null; done(); }
-    if (!stopped) frame = requestAnimationFrame(runChunk);
   };
   frame = requestAnimationFrame(runChunk);
 

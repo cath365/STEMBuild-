@@ -12,7 +12,8 @@ import { parseCompilerErrors, type Diagnostic } from "@/lib/studio/compile-error
 import { packOhms, rpm, stepMotors, TT_MOTOR, type DriveResult, type MotorDrive } from "@/lib/robotics/drivetrain";
 import { ARENA, Arena, arenaWalls, loadRapier, type ArenaReading } from "@/lib/robotics/arena";
 import { Recorder } from "@/lib/robotics/recorder";
-import { lineReadings, type LineReading } from "@/lib/robotics/track";
+import { Referee } from "@/lib/robotics/referee";
+import { fromLine, lineReadings, type LineReading } from "@/lib/robotics/track";
 import type { PinState } from "@/lib/workshop/pin-watch";
 import { drivenPoses, findRobot, type Meshes, type Motion, type Robot } from "@/lib/robotics/robot";
 import { MachineAudio } from "@/lib/workshop/audio";
@@ -66,6 +67,10 @@ export class MachineRunner {
   private readings: ArenaReading | null = null;
   /** What the sensors and motors did since the run started; kept after Stop, until the next run. */
   readonly recorder = new Recorder();
+  /** Where the robot went and what it touched since the run started, for the driving tests. */
+  readonly referee = new Referee();
+  /** The robot that is driving in the arena now, if any. */
+  drivingRobot() { return this.robot; }
   private onLive: ((s: LiveScene | null) => void) | null = null;
   /** `fn` is called every emulator frame while a robot drives, and with null when it stops. */
   watchLive(fn: ((s: LiveScene | null) => void) | null) { this.onLive = fn; }
@@ -125,8 +130,10 @@ export class MachineRunner {
       const fw = await compileUnoFirmware(project.circuit.code);
       if (!fw.fitsTarget) { this.set({ state: "error", message: `The program is ${fw.flashBytes} bytes: too big for the Uno’s 32 KB flash.` }); return; }
       this.lastCycles = 0; this.angles = {}; this.burnt = new Set(); this.commanded = new Set();
-      this.sim = await startUnoStudio(fw.hex, { onFrame: this.onFrame, onSerial: (text) => { this.serialLog = (this.serialLog + text).slice(-50_000); this.serialChars += text.length; this.set({ serial: (this.snap.serial + text).slice(-6000) }, false); } });
+      this.sim = await startUnoStudio(fw.hex, { keepUp: true, onFrame: this.onFrame, onSerial: (text) => { this.serialLog = (this.serialLog + text).slice(-50_000); this.serialChars += text.length; this.set({ serial: (this.snap.serial + text).slice(-6000) }, false); } });
       if (R && robot) { this.robot = robot; this.arena = new Arena(R, project, robot, this.getMeshes(), project.arena!.size); }
+      this.referee.start(project.arena?.goal ?? null);
+      if (this.arena) this.watch(project, 0);
       // Before the first instruction, so setup() already finds its sensors.
       const seen = this.sense(project, this.snap.joints);
       const doc = this.docWith(project, seen);
@@ -137,6 +144,10 @@ export class MachineRunner {
       const text = /failed to fetch|network|import/i.test(msg) ? "The compiler could not be downloaded. The first compile needs an internet connection." : msg.replace(/^Browser AVR compilation failed\.\s*/, "");
       this.set({ state: "error", message: text, diagnostics: parseCompilerErrors(text, project.circuit.code) });
     } finally { clearTimeout(slow); }
+  }
+  private watch(project: WorkshopProject, t: number) {
+    const m = this.arena!.motion(), x = m.cx + m.dx, y = m.cy + m.dy, a = project.arena;
+    this.referee.see({ t, x, y, touched: this.arena!.takeTouched(), line: a?.line ? fromLine(x, y, a.size) : null });
   }
   pause() { if (this.snap.state !== "running") return; this.sim?.pause(); this.silence(); this.set({ state: "paused", message: "Paused: the processor and the machine are frozen." }); }
   resume() { if (this.snap.state !== "paused") return; this.sim?.resume(); this.set({ state: "running", message: "Running on the virtual Uno." }); }
@@ -201,6 +212,7 @@ export class MachineRunner {
       this.readings = this.arena.reading();
       const m = this.arena.motion();
       where = { ...this.readings, x: m.cx + m.dx, y: m.cy + m.dy, heading: this.robot!.heading + m.turn };
+      this.watch(project, s.cycles / 16_000_000);
       power = { motors: this.arena.motors(), batteries: Object.fromEntries(Object.entries(this.readings.batteries).map(([id, amps]) => { const volts = Number(doc.parts.find((p) => p.id === id)?.props.volts ?? 6); return [id, { amps, volts: volts - packOhms(volts) * amps }]; })) };
     } else power = stepMotors(drives, this.snap.motors, dt, {}, heldMotors(project, drives, drive.values));
     for (const [id, m] of Object.entries(power.motors)) this.audio.set(`motor-${id}`, "dc-motor", Math.min(1, rpm(Math.abs(m.w)) / rpm((6 - TT_MOTOR.freeAmps * TT_MOTOR.ohms) / TT_MOTOR.ke)));

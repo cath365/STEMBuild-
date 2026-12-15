@@ -5,6 +5,8 @@ import RAPIER from "@dimforge/rapier2d-compat";
 import { Arena, arenaWalls } from "../../src/lib/robotics/arena";
 import { drivenPoses, findRobot, type Meshes } from "../../src/lib/robotics/robot";
 import { lineCarProject, robotCarProject } from "../../src/lib/robotics/robot-car";
+import { Referee } from "../../src/lib/robotics/referee";
+import { judgeDrive, type DriveStep } from "../../src/lib/workshop/scenarios";
 import { fromLine, lineReadings } from "../../src/lib/robotics/track";
 import { buildNets, IDLE_BOARD, simulate } from "../../src/lib/studio/circuit";
 import { createUno } from "../../src/lib/uno-core";
@@ -64,6 +66,18 @@ test("the ready-made car drives round its boxes for two minutes without touching
     assert.ok(far(log) > 300 && squares.size >= 8, `it really goes somewhere: ${far(log).toFixed(0)} mm away, ${squares.size} squares of 20 cm`);
     assert.ok(Math.min(...log.map((s) => s.cm!)) < 30, "it met something on the way");
     assert.match(log.map((s) => s.serial).join(""), /clear, drive[\s\S]*something near, turn/);
+  }
+});
+
+test("the ready-made test tells a good program from a bad one, on a fast and on a slow computer", { skip }, async () => {
+  const p = robotCarProject(), blind: WorkshopProject = { ...p, circuit: { ...p.circuit, code: p.circuit.code.replace("NEAR_CM = 30", "NEAR_CM = 1") } };
+  const [reach, clean] = p.tests[0].steps as DriveStep[];
+  for (const frame of [17, 50]) for (const q of [p, blind]) {
+    const r = new Referee(); r.start(p.arena!.goal!);
+    let at: ReturnType<typeof judgeDrive> = null;
+    await drive(q, 91, { frame, until: (s) => { r.see({ t: s.t, x: s.x, y: s.y, touched: s.touching, line: null }); at = judgeDrive(reach, r.journey(), 0, String); return !!at; } });
+    const touch = judgeDrive(clean, r.journey(), at!.at, String)!, said = `frames of ${frame} ms, ${q === p ? "good" : "blind"}: ${at!.observed}; ${touch.observed}`;
+    assert.equal(at!.ok && touch.ok, q === p, said);
   }
 });
 

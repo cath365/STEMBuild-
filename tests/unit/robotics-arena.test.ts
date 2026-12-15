@@ -34,7 +34,7 @@ const FORWARD = [1, 0, 1, 0];
 test("the ready-made robot car: wired without faults, saved and reopened with its arena, about half a kilogram", () => {
   assert.deepEqual(electricalIssues(car).filter((i) => i.level !== "info").map((i) => i.message), []);
   const back = parseProject(JSON.parse(JSON.stringify(car)))!;
-  assert.deepEqual([back.bodies.length, back.joints.length, back.circuit.wires.length, back.arena], [car.bodies.length, car.joints.length, car.circuit.wires.length, { size: ARENA.normal }]);
+  assert.deepEqual([back.bodies.length, back.joints.length, back.circuit.wires.length, back.arena!.size], [car.bodies.length, car.joints.length, car.circuit.wires.length, ARENA.normal]);
   assert.equal(parseProject({ ...JSON.parse(JSON.stringify(car)), arena: { size: 1e9 } })!.arena, undefined, "a nonsense arena is dropped");
   // Bought parts by hand: Uno 25 + L298N 30 + sensor 9 + battery 110 + motors 61.2 + wheels 70 + caster 10 = 315.2 g, plus the printed ones.
   const printed = car.bodies.reduce((a, b) => a + (b.kind === "custom" ? (meshes[b.partId]!.result!.volume ?? 0) * 1.24e-3 : 0), 0);
@@ -92,4 +92,13 @@ test("what stops a robot from driving is explained", () => {
   says({ ...car, joints: car.joints.map((j) => ({ ...j, drive: undefined })) }, /No wheel is driven/);
   const bat = car.bodies.find((b) => b.kind === "stock" && b.stockId === "kit-battery")!;
   says({ ...car, joints: car.joints.filter((j) => j.child !== bat.id) }, /not fastened/);
+});
+
+test("a touch is remembered even when the robot is clear again before anyone looks", () => {
+  const p = noBoxes(), a = new Arena(RAPIER, p, robot, meshes, 2000), ahead = drives(p, FORWARD), back = drives(p, [0, 1, 0, 1]);
+  a.step(ahead, 0.5); assert.deepEqual([...a.takeTouched()], [], "driving free");
+  a.step(ahead, 4); a.step(back, 1.5);
+  assert.deepEqual(a.reading().touching, [], "it has backed away from the wall");
+  assert.deepEqual([...a.takeTouched()], ["arena wall"]); assert.deepEqual([...a.takeTouched()], [], "told once");
+  a.dispose();
 });

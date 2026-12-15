@@ -9,6 +9,7 @@ import { EMPTY_DOC } from "@/lib/studio/examples";
 import { meshHash, type Feature, type Mount, type PartDef } from "./cad";
 import { STOCK_BY_ID } from "./catalog";
 import type { Transform, Vec } from "./fit";
+import { GOAL, type Goal } from "@/lib/robotics/referee";
 import type { ScenarioStep, TestReport, TestScenario } from "./scenarios";
 
 export type Body =
@@ -28,6 +29,7 @@ export type Joint = {
 export type PrintRecord = { printer: string; material: string; layers: number; seconds: number; grams: number; layerHeight: number; infill: number; at: number };
 /** A finished virtual print of one revision of a project part. */
 export type PartPrint = { partId: string; revision: number; record: PrintRecord };
+export type ArenaSetup = { size: number; line?: boolean; goal?: Goal };
 export type WorkshopProject = {
   version: 1; id: string; name: string; createdAt: number; updatedAt: number;
   parts: PartDef[];
@@ -40,8 +42,10 @@ export type WorkshopProject = {
   /** Saved test scenarios and the reports of their runs (older project files have none). */
   tests: TestScenario[];
   reports: TestReport[];
-  /** A square walled floor for a driving robot, side in mm, with or without a black line to follow (older project files have none). */
-  arena?: { size: number; line?: boolean };
+  /** A square walled floor for a driving robot, side in mm, with or without a black line to follow and a goal to reach (older project files have none). */
+  arena?: ArenaSetup;
+  /** The arena as it was, while the robot is on a stand with its wheels off the ground. */
+  restArena?: ArenaSetup;
 };
 
 /** Imported meshes are stored inside the project in the browser, whose storage is about 5 MB in all. */
@@ -125,15 +129,26 @@ export function cleanPrintRecord(raw: unknown): PrintRecord | null {
   return { printer: str(r.printer, 120), material: str(r.material, 12), layers: r.layers as number, seconds: r.seconds as number, grams: r.grams as number, layerHeight: r.layerHeight as number, infill: r.infill as number, at: r.at as number };
 }
 
+function cleanArena(raw: unknown): ArenaSetup | null {
+  const a = raw as Record<string, unknown>;
+  if (!a || typeof a !== "object" || !num(a.size, 600, 4000)) return null;
+  const g = a.goal as Record<string, unknown> | undefined;
+  return { size: a.size, ...(a.line === true ? { line: true } : {}), ...(g && typeof g === "object" && num(g.x, -2000, 2000) && num(g.y, -2000, 2000) && num(g.r, GOAL.min, GOAL.max) ? { goal: { x: g.x, y: g.y, r: g.r } } : {}) };
+}
 function cleanStep(raw: unknown, jointIds: Set<string>): ScenarioStep | null {
   const q = raw as Record<string, unknown>;
   if (!q || typeof q !== "object") return null;
   if (q.kind === "place" && num(q.mm, 0, 5000)) return { kind: "place", mm: q.mm as number };
   if (q.kind === "wait" && num(q.s, 0, 600)) return { kind: "wait", s: q.s as number };
   if (q.kind === "expect-joint" && typeof q.jointId === "string" && jointIds.has(q.jointId) && (q.op === "<=" || q.op === ">=") && num(q.deg, -1e4, 1e4)) return { kind: "expect-joint", jointId: q.jointId, op: q.op, deg: q.deg as number };
+  if (q.kind === "reach-goal" && num(q.s, 1, 600)) return { kind: "reach-goal", s: q.s };
+  if (q.kind === "follow-line" && num(q.s, 1, 600) && num(q.mm, 10, 500)) return { kind: "follow-line", s: q.s, mm: q.mm };
+  if (q.kind === "drive" && num(q.cm, 1, 10_000) && num(q.s, 1, 600)) return { kind: "drive", cm: q.cm, s: q.s };
+  if (q.kind === "no-touch") return { kind: "no-touch" };
   if (q.kind === "expect-serial" && typeof q.text === "string" && q.text.length && q.text.length <= 120) return { kind: "expect-serial", text: q.text };
   return null;
 }
+const texts = (v: unknown) => (Array.isArray(v) ? v.slice(0, 20).map((x) => str(x, 400)) : []);
 function cleanReport(raw: unknown): TestReport | null {
   const r = raw as Record<string, unknown>;
   if (!r || typeof r !== "object" || !idOk(r.id) || !num(r.at, 0, 1e14) || !["pass", "fail", "error"].includes(r.status as string)) return null;
@@ -143,7 +158,10 @@ function cleanReport(raw: unknown): TestReport | null {
     id: r.id, scenarioId: str(r.scenarioId, 48), scenarioName: str(r.scenarioName, 80), at: r.at as number, projectId: str(r.projectId, 48), projectName: str(r.projectName, 80),
     designRev: str(r.designRev, 16), firmwareRev: str(r.firmwareRev, 16), config: { sensorModel: str(c.sensorModel, 120), servoSpeed: str(c.servoSpeed, 120), controller: str(c.controller, 120) },
     results, status: r.status as TestReport["status"], ...(typeof r.error === "string" ? { error: r.error.slice(0, 300) } : {}),
-    limitations: Array.isArray(r.limitations) ? r.limitations.slice(0, 10).map((x) => str(x, 200)) : [],
+    limitations: texts(r.limitations),
+    ...(typeof r.arenaRev === "string" ? { arenaRev: r.arenaRev.slice(0, 16) } : {}),
+    ...(Array.isArray(r.simulated) ? { simulated: texts(r.simulated) } : {}), ...(Array.isArray(r.assumed) ? { assumed: texts(r.assumed) } : {}),
+    ...(Array.isArray(r.measured) ? { measured: r.measured.slice(0, 20).flatMap((x) => { const q = x as Record<string, unknown>; return q && typeof q === "object" ? [{ name: str(q.name, 80), value: str(q.value, 160) }] : []; }) } : {}),
   };
 }
 
@@ -201,6 +219,6 @@ export function parseProject(raw: unknown): WorkshopProject | null {
       return steps.length ? [{ id: q.id, name: str(q.name, 80) || "Test", steps }] : [];
     }),
     reports: (Array.isArray(d.reports) ? d.reports.slice(-20) : []).map(cleanReport).filter((r): r is TestReport => !!r),
-    ...(d.arena && typeof d.arena === "object" && num((d.arena as Record<string, unknown>).size, 600, 4000) ? { arena: { size: (d.arena as { size: number }).size, ...((d.arena as { line?: unknown }).line === true ? { line: true } : {}) } } : {}),
+    ...(cleanArena(d.arena) ? { arena: cleanArena(d.arena)! } : cleanArena(d.restArena) ? { restArena: cleanArena(d.restArena)! } : {}),
   };
 }

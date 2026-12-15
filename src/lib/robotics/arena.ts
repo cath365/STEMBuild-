@@ -21,7 +21,7 @@ export const STEP_S = 0.001;
 export const WALL_MM = { thick: 20, high: 100 };
 export const ARENA = { min: 600, max: 4000, normal: 2000 };
 /** Assumed: plastic against cardboard or wood, and a cardboard box sliding on the floor. */
-const TOUCH_FRICTION = 0.3, BOX_DRAG = 0.3, BOX_KG = 0.1;
+export const TOUCH_FRICTION = 0.3, BOX_DRAG = 0.3, BOX_KG = 0.1;
 const movable = (b: Body) => b.kind === "stock" && b.stockId === "test-object";
 
 /** The four walls of a square arena centred on the project's origin, as the sensors see them. */
@@ -52,6 +52,9 @@ export class Arena {
   private half: number;
   private loads: ReturnType<typeof supportLoads>;
   private last: RoverReading = { amps: {}, batteries: {}, slip: {} };
+  /** Everything touched since `takeTouched` was last called, however briefly. */
+  private touched = new Set<string>();
+  private sinceLook = 0;
 
   constructor(R: Rapier, p: WorkshopProject, private robot: Robot, meshes: Meshes, sizeMm: number) {
     this.loads = supportLoads(robot.spec);
@@ -119,6 +122,8 @@ export class Arena {
         o.body.setLinvel({ x: v.x * k, y: v.y * k }, true); o.body.setAngvel(Math.sign(a) * Math.max(0, Math.abs(a) - slow), true);
       }
       this.world.step();
+      // A knock can come and go between two frames, so look for contacts every few steps.
+      if (++this.sinceLook >= 4) { this.sinceLook = 0; for (const n of this.contacts()) this.touched.add(n); }
     }
   }
   /** The robot was moved without the collision engine: nothing is touching, whatever it last found. */
@@ -129,9 +134,15 @@ export class Arena {
     return Object.fromEntries(this.loose.map((o) => { const t = o.body.translation(); return [o.id, { ...STILL, cx: o.at[0], cy: o.at[1], turn: o.body.rotation(), dx: t.x * 1000 - o.at[0], dy: t.y * 1000 - o.at[1] }]; }));
   }
   motors() { return Object.fromEntries(Object.entries(this.wheels).map(([id, w]) => [id, { w, amps: this.last.amps[id] ?? 0, torque: 0 }])); }
+  private contacts(): Set<string> {
+    const touching = new Set<string>();
+    for (const c of this.hull) this.world.contactPairsWith(c, (o) => { const n = this.names.get(o.handle); if (n) this.world.contactPair(c, o, (m) => { if (m.numContacts() > 0) touching.add(n); }); });
+    return touching;
+  }
+  /** What the robot touched since this was last asked, including knocks too short to see in a single reading. */
+  takeTouched(): Set<string> { const t = new Set([...this.touched, ...(this.stale ? [] : this.contacts())]); this.touched.clear(); return t; }
   reading(): ArenaReading {
-    const s = this.state(), touching = new Set<string>();
-    if (!this.stale) for (const c of this.hull) this.world.contactPairsWith(c, (o) => { const n = this.names.get(o.handle); if (n) this.world.contactPair(c, o, (m) => { if (m.numContacts() > 0) touching.add(n); }); });
+    const s = this.state(), touching = this.stale ? new Set<string>() : this.contacts();
     return { ...this.last, speed: s.vx * Math.cos(s.heading) + s.vy * Math.sin(s.heading), turn: s.turn, touching: [...touching] };
   }
   dispose() { this.world.free(); }

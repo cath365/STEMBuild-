@@ -277,7 +277,7 @@ export function Workshop() {
   useEffect(() => {
     const v = view.current;
     if (!v || !project) return;
-    v.setArena(mode === "part" || mode === "print" ? null : project.arena?.size ?? null, !!project.arena?.line);
+    v.setArena(mode === "part" || mode === "print" ? null : project.arena?.size ?? null, !!project.arena?.line, project.arena?.goal ?? null);
     if (mode === "part" && editing) {
       v.setBodies(editMesh?.result ? [{ id: "edit", name: editing.name, t: { pos: [0, 0, 0], rot: [0, 0, 0] }, colour: editing.colour ?? "#4f8fd6", mesh: editMesh.result.mesh, regions: editMesh.result.regions, holes: editMesh.result.mounts.filter((m) => m.kind === "screw").map((m) => ({ at: m.at, d: m.d ?? 3 })) }] : []);
       return;

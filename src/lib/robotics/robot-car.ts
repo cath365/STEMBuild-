@@ -6,11 +6,16 @@
 import { obstacleLayout, robotLayout, type RobotLayout } from "@/lib/parts3d/robot-layout";
 import { robotWorkshopProject } from "@/lib/parts3d/workshop-robot";
 import { wid, type Body, type WorkshopProject } from "@/lib/workshop/project";
+import { drivePresets } from "@/lib/workshop/scenarios";
 import { connect, linkElectronics } from "@/lib/workshop/wiring";
 import { ARENA } from "./arena";
+import { GOAL } from "./referee";
 import { findRobot } from "./robot";
 
 const RED = "#e5484d", BLACK = "#3b4048", YELLOW = "#e6b422", BLUE = "#3b82f6", ORANGE = "#f08c3a", GREEN = "#30a46c";
+
+/** With the ready-made driving tests for its arena. */
+const withTests = (p: WorkshopProject): WorkshopProject => ({ ...p, tests: drivePresets(p).map((t) => ({ ...t, id: wid("sc") })) });
 
 type Wire = (a: string, b: string, colour: string) => void;
 const stockParts = (p: WorkshopProject, id: string) => p.bodies.filter((b): b is Extract<Body, { kind: "stock" }> => b.kind === "stock" && b.stockId === id).map((b) => b.studioPartId!);
@@ -113,7 +118,8 @@ export function robotCarProject(): WorkshopProject {
     wire("uno:5V", `${sonar}:vcc`, RED); wire("uno:GND_B2", `${sonar}:gnd`, BLACK); wire("uno:D9", `${sonar}:trig`, BLUE); wire("uno:D8", `${sonar}:echo`, GREEN);
   });
   const box = (n: number, x: number, y: number): Body => ({ id: wid("b"), kind: "stock", stockId: "test-object", name: `Box ${n}`, t: { pos: [x, y, 0], rot: [0, 0, 0] } });
-  return { ...p, arena: { size: ARENA.normal }, bodies: [...p.bodies, box(1, -60, 620), box(2, 520, 150), box(3, -620, -250)] };
+  // Where the robot only gets by turning away from what is in front of it: one that ignores its sensor fails.
+  return withTests({ ...p, arena: { size: ARENA.normal, goal: { x: -420, y: 480, r: GOAL.normal } }, bodies: [...p.bodies, box(1, -60, 620), box(2, 520, 150), box(3, -620, -250)] });
 }
 
 /**
@@ -157,5 +163,5 @@ export function lineCarProject(): WorkshopProject {
     wire("uno:D9", `${driver}:ena`, ORANGE); wire("uno:D10", `${driver}:enb`, ORANGE);
     wire("uno:D2", `${left}:do`, BLUE); wire("uno:D3", `${right}:do`, GREEN);
   });
-  return { ...p, arena: { size: ARENA.normal, line: true } };
+  return withTests({ ...p, arena: { size: ARENA.normal, line: true } });
 }

@@ -10,15 +10,17 @@ import { CodeEditor } from "@/components/studio/code-editor";
 import { STOCK_BY_ID } from "@/lib/workshop/catalog";
 import type { Transform, Vec } from "@/lib/workshop/fit";
 import { apply, rotateVec, snapTo, toTransform, type Pose } from "@/lib/workshop/kinematics";
-import { wid, type Body, type WorkshopProject } from "@/lib/workshop/project";
+import { wid, type ArenaSetup, type Body, type WorkshopProject } from "@/lib/workshop/project";
 import { L298, rpm } from "@/lib/robotics/drivetrain";
 import { looksLikeRobot, type Meshes } from "@/lib/robotics/robot";
 import { ARENA } from "@/lib/robotics/arena";
+import { GOAL, type Goal } from "@/lib/robotics/referee";
 import { IR } from "@/lib/robotics/track";
 import { SONAR, SONAR_ORIGIN } from "@/lib/workshop/run";
 import { electricalIssues, PINS_3D } from "@/lib/workshop/wiring";
 import type { MachineRunner } from "./machine-runner";
 import { PinTable, RunChart } from "./run-panels";
+import { HandoverPanel } from "./handover-panel";
 import { ScenarioPanel } from "./scenario-panel";
 import type { Mode } from "./workshop";
 
@@ -111,6 +113,7 @@ export function TestLab({ runner, project, poses, onProject, onGo, latest, onLoo
     </section>}
 
     <ScenarioPanel runner={runner} project={project} place={place} latest={latest} onProject={onProject} />
+    {looksLikeRobot(project) ? <HandoverPanel key={project.id} project={project} /> : null}
 
     <section data-testid="monitors" data-heard={s.heard.join(" ")}><h4>What the machine is doing{s.state === "running" || s.state === "paused" ? ` · ${s.seconds.toFixed(1)} s` : ""}</h4>
       <ul className="ws-monitor">
@@ -146,14 +149,26 @@ function RobotSection({ project, state, check, onProject, onLook }: { project: W
     const turn = n * 2.4;   // spread the boxes round the robot
     onProject({ ...project, bodies: [...project.bodies, { id: wid("b"), kind: "stock", stockId: "test-object", name: `Box ${n}`, t: { pos: [Math.round(Math.cos(turn) * reach - 50), Math.round(Math.sin(turn) * reach - 50), 0], rot: [0, 0, 0] } }] }, `Box ${n} added to the arena.`);
   };
+  const setArena = (patch: Partial<ArenaSetup>, note: string, merge?: boolean) => onProject({ ...project, arena: { ...project.arena!, ...patch } }, note, merge);
+  const goal = project.arena?.goal, limit = (project.arena?.size ?? ARENA.normal) / 2;
+  const setGoal = (patch: Partial<Goal>) => { if (goal && Object.values(patch).every(Number.isFinite)) setArena({ goal: { ...goal, ...patch } }, "", true); };
   return <section data-testid="robot-section"><h4>Robot</h4>
     <div className="pcb-row">
-      <button type="button" disabled={busy} className={project.arena ? "" : "pcb-primary"} aria-pressed={!project.arena} data-testid="wheels-up" onClick={() => onProject({ ...project, arena: undefined }, "The robot is on a stand: its wheels turn off the ground.")}>Wheels off the ground</button>
-      <button type="button" disabled={busy} className={project.arena ? "pcb-primary" : ""} aria-pressed={!!project.arena} data-testid="use-arena" onClick={() => { onProject({ ...project, arena: { size: project.arena?.size ?? ARENA.normal } }, "The robot is in the arena."); window.setTimeout(onLook, 50); }}>On the arena floor</button>
+      <button type="button" disabled={busy} className={project.arena ? "" : "pcb-primary"} aria-pressed={!project.arena} data-testid="wheels-up" onClick={() => onProject({ ...project, arena: undefined, restArena: project.arena ?? project.restArena }, "The robot is on a stand: its wheels turn off the ground.")}>Wheels off the ground</button>
+      <button type="button" disabled={busy} className={project.arena ? "pcb-primary" : ""} aria-pressed={!!project.arena} data-testid="use-arena" onClick={() => { onProject({ ...project, arena: project.arena ?? project.restArena ?? { size: ARENA.normal }, restArena: undefined }, "The robot is in the arena."); window.setTimeout(onLook, 50); }}>On the arena floor</button>
     </div>
     {project.arena ? <>
-      <label className="pcb-field"><span>Arena: {(project.arena.size / 1000).toFixed(1)} m square</span><input type="range" min={ARENA.min} max={ARENA.max} step={100} value={project.arena.size} disabled={busy} onChange={(e) => onProject({ ...project, arena: { ...project.arena, size: Number(e.target.value) } }, "", true)} data-testid="arena-size" /></label>
-      <label className="pcb-check"><input type="checkbox" checked={!!project.arena.line} disabled={busy} onChange={(e) => onProject({ ...project, arena: { size: project.arena!.size, ...(e.target.checked ? { line: true } : {}) } }, e.target.checked ? "A black line lies on a light floor." : "The line is gone.")} data-testid="arena-line" /> Black line on the floor, for line sensors</label>
+      <label className="pcb-field"><span>Arena: {(project.arena.size / 1000).toFixed(1)} m square</span><input type="range" min={ARENA.min} max={ARENA.max} step={100} value={project.arena.size} disabled={busy} onChange={(e) => {
+        // The goal stays inside the walls when they move in.
+        const size = Number(e.target.value), most = goal ? Math.max(0, size / 2 - goal.r) : 0, inside = (v: number) => Math.max(-most, Math.min(most, v));
+        setArena({ size, ...(goal ? { goal: { ...goal, x: inside(goal.x), y: inside(goal.y) } } : {}) }, "", true);
+      }} data-testid="arena-size" /></label>
+      <label className="pcb-check"><input type="checkbox" checked={!!project.arena.line} disabled={busy} onChange={(e) => setArena({ line: e.target.checked || undefined }, e.target.checked ? "A black line lies on a light floor." : "The line is gone.")} data-testid="arena-line" /> Black line on the floor, for line sensors</label>
+      <label className="pcb-check"><input type="checkbox" checked={!!goal} disabled={busy} onChange={(e) => setArena({ goal: e.target.checked ? { x: 0, y: Math.round(limit * 0.6), r: GOAL.normal } : undefined }, e.target.checked ? "A goal lies on the arena floor: the green circle." : "The goal is gone.")} data-testid="arena-goal" /> Goal: a green circle for the robot to reach</label>
+      {goal ? <div className="pcb-row" data-testid="goal-place">
+        {([["x", "Across"], ["y", "Along"]] as const).map(([k, text]) => <label key={k} className="pcb-field"><span>{text} (cm)</span><input type="number" className="ws-num" disabled={busy} min={-limit / 10} max={limit / 10} value={goal[k] / 10} onChange={(e) => { const v = Number(e.target.value) * 10; if (Math.abs(v) <= limit) setGoal({ [k]: v }); }} data-testid={`goal-${k}`} /></label>)}
+        <label className="pcb-field"><span>Width (cm)</span><input type="number" className="ws-num" disabled={busy} min={(2 * GOAL.min) / 10} max={(2 * GOAL.max) / 10} value={(2 * goal.r) / 10} onChange={(e) => { const r = Number(e.target.value) * 5; if (r >= GOAL.min && r <= GOAL.max) setGoal({ r }); }} data-testid="goal-width" /></label>
+      </div> : null}
       <div className="pcb-row"><button type="button" disabled={busy} onClick={addBox} data-testid="add-box">+ Add a box</button><button type="button" onClick={onLook}>Look at the whole arena</button></div>
       {found!.robot ? <p className="pcb-ok" data-testid="robot-ready">✓ Ready to drive: it weighs about {found!.robot.massG.toFixed(0)} g{found!.robot.guessed.length ? ` (weight guessed from size: ${found!.robot.guessed.join(", ")})` : ""}.</p>
         : <ul data-testid="robot-problems">{found!.problems.map((t) => <li key={t} className="pcb-bad">✗ {t}</li>)}</ul>}
