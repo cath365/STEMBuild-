@@ -3,6 +3,7 @@ import type { Messages } from "./en";
 import { pagesPt } from "./pages/pt";
 import { learnPt } from "./learn/pt";
 import { infoPt } from "./info/pt";
+import { labsPt } from "./labs/pt";
 
 export const pt: Messages = {
   common: {
@@ -127,4 +128,5 @@ export const pt: Messages = {
   ...pagesPt,
   ...learnPt,
   ...infoPt,
+  ...labsPt,
 };

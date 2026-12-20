@@ -8,12 +8,18 @@ import { ComponentVisualCard } from "@/components/component-visual-card";
 import { useLevel } from "@/components/learn/use-learning";
 import { EDUCATION_LEVELS, LEVEL_INFO, isEducationLevel, suitsLevel, type EducationLevel } from "@/lib/learn/levels";
 import { levelOf } from "@/lib/learn/roadmap";
+import { fill } from "@/lib/i18n/locales";
+import type { LibraryText } from "@/lib/i18n/library-text";
 
 const INITIAL_MATCHES = 8;
+/** "**3** parts" → <strong>3</strong> parts. */
+const bold = (text: string) => text.split(/\*\*(.+?)\*\*/).map((part, i) => (i % 2 ? <strong key={i}>{part}</strong> : part));
 /** "mine" follows the level chosen on /start; "all" shows everything. */
 type LevelFilter = "all" | "mine" | EducationLevel;
 
-export function ComponentBrowser() {
+export function ComponentBrowser({ t }: { t: LibraryText }) {
+  const named = (map: object, key: string) => (map as Record<string, string>)[key] ?? key;
+  const level = (id: EducationLevel) => (t.levels as Record<string, { label: string; short: string; who: string }>)[id] ?? LEVEL_INFO[id];
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [owned, setOwned] = useOwnedComponents();
@@ -28,7 +34,7 @@ export function ComponentBrowser() {
   }
 
   function clearOwned() {
-    if (!window.confirm(`Remove all ${owned.length} parts from My Components on this device?`)) return;
+    if (!window.confirm(fill(t.clearConfirm, { count: owned.length }))) return;
     setOwned([]);
     setShowMine(false);
   }
@@ -66,64 +72,64 @@ export function ComponentBrowser() {
   return <div className="stack">
     <section className="card component-toolbox">
       <div>
-        <div className="eyebrow">My Components</div>
-        <h2>Tell STEMBuild what you have.</h2>
-        <p className="muted">Tick the parts in your kit. This list stays on this device only; it does not mark lessons or assessments complete.</p>
-        {owned.length ? <div className="inline"><a className="text-link" href="#kit-matches">See projects for my kit →</a><button type="button" className="kit-clear" onClick={clearOwned}>Clear my parts</button></div> : null}
+        <div className="eyebrow">{t.myEyebrow}</div>
+        <h2>{t.myTitle}</h2>
+        <p className="muted">{t.myText}</p>
+        {owned.length ? <div className="inline"><a className="text-link" href="#kit-matches">{t.seeProjects}</a><button type="button" className="kit-clear" onClick={clearOwned}>{t.clearParts}</button></div> : null}
       </div>
-      <div className="component-toolbox-count"><strong>{owned.length}</strong><span>parts selected</span>{owned.length ? <span className="kit-ready-count">{readyCount} {readyCount === 1 ? "project" : "projects"} ready</span> : null}</div>
+      <div className="component-toolbox-count"><strong>{owned.length}</strong><span>{t.partsSelected}</span>{owned.length ? <span className="kit-ready-count">{fill(t.projectsReady, { count: readyCount })}</span> : null}</div>
     </section>
 
     <section className="card">
       <div className="component-search-row">
-        <label className="field component-search"><span>Find a component</span><input className="input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Try ultrasonic, motor, ESP32, display…"/></label>
-        <label className="field component-filter"><span>Category</span><select className="select" value={category} onChange={(event) => setCategory(event.target.value)}><option>All</option>{componentCategories.map((item) => <option key={item}>{item}</option>)}</select></label>
-        <label className="field component-filter"><span>Level</span><select className="select" value={levelFilter} onChange={(event) => { const v = event.target.value; setLevelFilter(v === "mine" || isEducationLevel(v) ? v : "all"); }}>
-          <option value="all">All levels</option>
-          {myLevel ? <option value="mine">My level ({LEVEL_INFO[myLevel].short})</option> : null}
-          {EDUCATION_LEVELS.map((id) => <option key={id} value={id}>Up to {LEVEL_INFO[id].label}</option>)}
+        <label className="field component-search"><span>{t.find}</span><input className="input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.findPlaceholder}/></label>
+        <label className="field component-filter"><span>{t.category}</span><select className="select" value={category} onChange={(event) => setCategory(event.target.value)}><option value="All">{t.all}</option>{componentCategories.map((item) => <option key={item} value={item}>{named(t.categories, item)}</option>)}</select></label>
+        <label className="field component-filter"><span>{t.levelLabel}</span><select className="select" value={levelFilter} onChange={(event) => { const v = event.target.value; setLevelFilter(v === "mine" || isEducationLevel(v) ? v : "all"); }}>
+          <option value="all">{t.allLevels}</option>
+          {myLevel ? <option value="mine">{fill(t.myLevel, { level: level(myLevel).short })}</option> : null}
+          {EDUCATION_LEVELS.map((id) => <option key={id} value={id}>{fill(t.upTo, { level: level(id).label })}</option>)}
         </select></label>
-        <button type="button" className={showMine ? "btn btn-primary" : "btn"} aria-pressed={showMine} disabled={!owned.length && !showMine} onClick={() => setShowMine((value) => !value)}>{showMine ? "Showing my parts" : "Show only my parts"}</button>
+        <button type="button" className={showMine ? "btn btn-primary" : "btn"} aria-pressed={showMine} disabled={!owned.length && !showMine} onClick={() => setShowMine((value) => !value)}>{showMine ? t.showingMine : t.showMine}</button>
       </div>
-      <div className="inline small muted" style={{marginTop:12}}><span role="status">{filtered.length} of {componentCatalog.length} components shown</span>{filtersActive ? <button type="button" className="kit-clear" onClick={resetFilters}>Reset filters</button> : null}</div>
+      <div className="inline small muted" style={{marginTop:12}}><span role="status">{fill(t.shown, { shown: filtered.length, total: componentCatalog.length })}</span>{filtersActive ? <button type="button" className="kit-clear" onClick={resetFilters}>{t.reset}</button> : null}</div>
     </section>
 
-    <section className="component-grid" aria-label="Component library">
+    <section className="component-grid" aria-label={t.listLabel}>
       {filtered.map((item) => {
         const selected = owned.includes(item.slug);
         return <article className={selected ? "card component-card owned" : "card component-card"} key={item.slug}>
           <ComponentVisualCard slug={item.slug} compact />
-          <div className="component-card-top"><span className="badge">{item.category}</span><span className="badge" title={LEVEL_INFO[levelOf(item.slug)].who}>{LEVEL_INFO[levelOf(item.slug)].short}</span><button type="button" className={selected ? "component-own selected" : "component-own"} aria-pressed={selected} onClick={() => toggle(item.slug)}>{selected ? "✓ I have this" : "+ I have this"}</button></div>
+          <div className="component-card-top"><span className="badge">{named(t.categories, item.category)}</span><span className="badge" title={level(levelOf(item.slug)).who}>{level(levelOf(item.slug)).short}</span><button type="button" className={selected ? "component-own selected" : "component-own"} aria-pressed={selected} onClick={() => toggle(item.slug)}>{selected ? t.have : t.add}</button></div>
           <h3>{item.name}</h3>
           <p className="muted">{item.summary}</p>
-          <dl className="component-facts"><div><dt>Voltage</dt><dd>{item.voltage}</dd></div><div><dt>Interface</dt><dd>{item.interface}</dd></div></dl>
-          <div className="component-safety"><strong>Safety:</strong> {item.safety}</div>
-          <Link className="text-link" href={`/components/${item.slug}`}>Learn this component →</Link>
+          <dl className="component-facts"><div><dt>{t.voltage}</dt><dd>{item.voltage}</dd></div><div><dt>{t.interface}</dt><dd>{item.interface}</dd></div></dl>
+          <div className="component-safety"><strong>{t.safety}</strong> {item.safety}</div>
+          <Link className="text-link" href={`/components/${item.slug}`}>{t.learn}</Link>
         </article>;
       })}
     </section>
-    {!filtered.length ? <div className="card empty"><h3>No components match</h3><p>Try a shorter word such as “sensor”, “motor” or “LED”.</p><button type="button" className="btn" onClick={resetFilters}>Show all components</button></div> : null}
+    {!filtered.length ? <div className="card empty"><h3>{t.noneTitle}</h3><p>{t.noneText}</p><button type="button" className="btn" onClick={resetFilters}>{t.showAll}</button></div> : null}
 
-    {owned.length ? <div className="kit-bar" aria-label="My kit summary">
-      <span><strong>{owned.length}</strong> {owned.length === 1 ? "part" : "parts"} selected · <strong>{readyCount}</strong> ready to build</span>
-      <a className="btn btn-primary" href="#kit-matches">See matches</a>
+    {owned.length ? <div className="kit-bar" aria-label={t.kitLabel}>
+      <span>{bold(fill(t.kitSummary, { parts: owned.length, ready: readyCount }))}</span>
+      <a className="btn btn-primary" href="#kit-matches">{t.seeMatches}</a>
     </div> : null}
 
     <section className="card kit-matches" id="kit-matches">
-      <div className="eyebrow">What can I build?</div>
-      <h2 style={{marginTop:8}}>Projects matched to your kit</h2>
-      <p className="muted">A project counts as ready only when you selected every required part and at least one compatible microcontroller board.</p>
-      {!owned.length ? <div className="notice">Select a few components above and STEMBuild will start matching projects.</div> : <>
+      <div className="eyebrow">{t.matchEyebrow}</div>
+      <h2 style={{marginTop:8}}>{t.matchTitle}</h2>
+      <p className="muted">{t.matchLead}</p>
+      {!owned.length ? <div className="notice">{t.selectFew}</div> : <>
         <div className="project-match-grid">{visibleMatches.map(({project, missing, hasBoard, ready}) => <div className="card card-muted" key={project.slug}>
-          <div className="inline"><span className="badge">{project.level}</span><span className="badge">{project.area}</span>{ready ? <span className="badge badge-green">Ready to build</span> : null}</div>
-          <h3 style={{marginTop:12}}>{project.title}</h3>
-          {ready ? <p>You have the required parts and a compatible board.</p> : <div className="small muted kit-missing">
-            {!hasBoard ? <p>Add a compatible board: {project.boards.join(", ")}.</p> : null}
-            {missing.length ? <p>Missing {missing.length} required part{missing.length === 1 ? "" : "s"}: {missing.slice(0, 4).map(componentName).join(", ")}{missing.length > 4 ? ` and ${missing.length - 4} more` : ""}.</p> : null}
+          <div className="inline"><span className="badge">{named(t.projectLevels, project.level)}</span><span className="badge">{named(t.projectAreas, project.area)}</span>{ready ? <span className="badge badge-green">{t.readyBadge}</span> : null}</div>
+          <h3 style={{marginTop:12}}>{t.projectTitles[project.slug] ?? project.title}</h3>
+          {ready ? <p>{t.haveAll}</p> : <div className="small muted kit-missing">
+            {!hasBoard ? <p>{fill(t.addBoard, { list: project.boards.join(", ") })}</p> : null}
+            {missing.length ? <p>{fill(t.missing, { count: missing.length, list: missing.slice(0, 4).map(componentName).join(", ") + (missing.length > 4 ? fill(t.andMore, { count: missing.length - 4 }) : "") })}</p> : null}
           </div>}
-          <Link className="text-link" href={`/build/${project.slug}`}>{ready ? "Start building" : "See what I need"} →</Link>
+          <Link className="text-link" href={`/build/${project.slug}`}>{ready ? t.startBuilding : t.seeNeed} →</Link>
         </div>)}</div>
-        {matchedProjects.length > INITIAL_MATCHES ? <button type="button" className="btn" style={{marginTop:16}} onClick={() => setShowAllMatches((value) => !value)}>{showAllMatches ? "Show fewer projects" : `Show all ${matchedProjects.length} projects`}</button> : null}
+        {matchedProjects.length > INITIAL_MATCHES ? <button type="button" className="btn" style={{marginTop:16}} onClick={() => setShowAllMatches((value) => !value)}>{showAllMatches ? t.fewer : fill(t.allProjects, { count: matchedProjects.length })}</button> : null}
       </>}
     </section>
   </div>;

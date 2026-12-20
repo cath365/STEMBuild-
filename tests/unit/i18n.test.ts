@@ -150,3 +150,20 @@ test("rich text: **bold** and [links](/address) only", async () => {
   assert.match(html, /<strong>now<\/strong>/);
   assert.match(html, /\[this\]\(https:\/\/x\.example\)/);
 });
+
+test("Tools list: the English cards are the same as the tools themselves", async () => {
+  const source = (await import("node:fs")).readFileSync("src/components/tools/tool-shell.tsx", "utf8");
+  const cards = MESSAGES.en.toolsPage.tools as Record<string, { name: string; summary: string; replaces: string }>;
+  const found = [...source.matchAll(/\{ slug: "([^"]+)", href: "[^"]+", name: "([^"]+)", level: "[^"]+", icon: \w+, summary: "([^"]+)", replaces: "([^"]+)" \}/g)];
+  assert.ok(found.length >= 20);
+  assert.deepEqual(Object.keys(cards).sort(), found.map((m) => m[1]).sort());
+  for (const [, slug, name, summary, replaces] of found) assert.deepEqual(cards[slug], { name, summary, replaces }, slug);
+});
+
+test("component library: every category has a name in each language", async () => {
+  const { componentCategories } = await import("../../src/lib/build-catalog");
+  for (const locale of ["en", "fr", "pt"] as const) {
+    const names = MESSAGES[locale].library.categories as Record<string, string>;
+    assert.deepEqual(Object.keys(names).sort(), [...componentCategories].sort(), locale);
+  }
+});

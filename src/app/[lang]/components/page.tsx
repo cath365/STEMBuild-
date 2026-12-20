@@ -4,32 +4,46 @@ import { PublicHeader } from "@/components/public-header";
 import { PublicFooter } from "@/components/public-footer";
 import { PageHeader } from "@/components/page-header";
 import { ComponentBrowser } from "@/components/component-browser";
-import { componentCatalog } from "@/lib/build-catalog";
+import { buildProjects, componentCatalog } from "@/lib/build-catalog";
+import { getMessages } from "@/lib/i18n/server";
+import { fill } from "@/lib/i18n/locales";
+import { localProject } from "@/lib/i18n/projects-text";
+import type { LibraryText } from "@/lib/i18n/library-text";
 
-export const metadata: Metadata = {
-  title: "Component Library",
-  description: "Explore microcontrollers, sensors, motors, displays, communication modules, power parts and other STEMBuild components.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getMessages();
+  return { title: t.library.metaTitle, description: t.library.metaDescription };
+}
 
-export default function ComponentsPage() {
+export default async function ComponentsPage() {
+  const { locale, t: messages } = await getMessages();
+  const t = messages.library;
+  const text: LibraryText = {
+    ...t,
+    levels: messages.start.levels,
+    projectLevels: messages.projects.levels,
+    projectAreas: messages.projects.areas,
+    projectTitles: Object.fromEntries(buildProjects.map((p) => [p.slug, localProject(p, locale).title])),
+  };
   return <div>
     <PublicHeader />
     <main>
       <PageHeader
-        crumbs={[{ label: "Home", href: "/" }, { label: "Components" }]}
-        title="Component library"
-        description={`${componentCatalog.length} parts with voltages, interfaces and safety notes. Tick the ones in your kit to see which projects you can build.`}
+        crumbs={[{ label: t.home, href: "/" }, { label: t.crumb }]}
+        title={t.title}
+        description={fill(t.description, { count: componentCatalog.length })}
       />
       <section className="container section">
         <div className="card start-banner">
           <div>
-            <div className="eyebrow">New to electronics?</div>
-            <h2 style={{ marginTop: 6 }}>Learn them in order, wired to your board</h2>
-            <p className="small muted">Every component has a lesson: how it works, wiring for Arduino Uno, Nano, Mega, ESP32 or Raspberry Pi Pico, working code and a quick check. The roadmap puts them in the order engineers learn them.</p>
+            <div className="eyebrow">{t.newEyebrow}</div>
+            <h2 style={{ marginTop: 6 }}>{t.newTitle}</h2>
+            <p className="small muted">{t.newText}</p>
+            {locale !== "en" ? <p className="small muted">{t.englishDetails}</p> : null}
           </div>
-          <Link className="btn btn-primary" href="/start">Start the roadmap</Link>
+          <Link className="btn btn-primary" href="/start">{t.startRoadmap}</Link>
         </div>
-        <ComponentBrowser />
+        <ComponentBrowser t={text} />
       </section>
     </main>
     <PublicFooter />
