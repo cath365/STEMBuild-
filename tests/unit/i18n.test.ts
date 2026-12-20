@@ -133,3 +133,20 @@ test("form errors: French and Portuguese translate the same messages, and keep t
   assert.equal(localizeError(`${english} (about 1 minute)`, "pt"), `${FORM_ERRORS.pt[english]} (cerca de 1 minuto)`);
   assert.equal(localizeError("Some new message", "fr"), "Some new message");
 });
+
+test("How it helps: the English learning outcomes are the same as the Maker Studio challenge data", async () => {
+  const { LEARNING_OUTCOMES } = await import("../../src/lib/studio/challenges");
+  const outcomes = MESSAGES.en.howItHelps.outcomes as Record<string, { text: string }>;
+  assert.deepEqual(Object.keys(outcomes).sort(), Object.keys(LEARNING_OUTCOMES).sort());
+  for (const [id, text] of Object.entries(LEARNING_OUTCOMES)) assert.equal(outcomes[id].text, text, id);
+  assert.equal(MESSAGES.en.howItHelps.research.length, 6);
+});
+
+test("rich text: **bold** and [links](/address) only", async () => {
+  const { rich } = await import("../../src/lib/i18n/rich");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const html = renderToStaticMarkup(rich("Open [My account](/dashboard/account) **now**, not [this](https://x.example)") as never);
+  assert.match(html, /<a class="text-link" href="\/dashboard\/account">My account<\/a>/);
+  assert.match(html, /<strong>now<\/strong>/);
+  assert.match(html, /\[this\]\(https:\/\/x\.example\)/);
+});
