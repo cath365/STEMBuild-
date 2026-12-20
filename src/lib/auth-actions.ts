@@ -1,4 +1,6 @@
 "use server";
+import { localizeError } from "@/lib/i18n/form-errors";
+import { actionLocale } from "@/lib/i18n/server";
 
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
@@ -7,10 +9,11 @@ import { cleanUsername } from "@/lib/pupil-accounts";
 import { POLICIES, hitRateLimit, peekRateLimit, requestIp } from "@/lib/rate-limit";
 import { createSession, destroySession } from "@/lib/session";
 import { requestStatusFor } from "@/lib/school-request-status";
+import { MESSAGES } from "@/lib/i18n/messages";
 
 export type LoginState = { error?: string };
 
-export async function login(_: LoginState, formData: FormData): Promise<LoginState> {
+async function loginInEnglish(_: LoginState, formData: FormData): Promise<LoginState> {
   // Pupils sign in with the username their teacher gave them; everyone else with their email.
   const login = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
@@ -28,7 +31,7 @@ export async function login(_: LoginState, formData: FormData): Promise<LoginSta
   const user = username ? await db.user.findUnique({ where: { username } }) : await db.user.findUnique({ where: { email: login } });
   if (!user && !username) {
     // A school that registered but is not approved yet: say so, but only to someone who knows the password.
-    const status = await requestStatusFor(login, (hash) => verifyPassword(password, hash));
+    const status = await requestStatusFor(login, (hash) => verifyPassword(password, hash), MESSAGES[await actionLocale()].account);
     if (status) return { error: status };
   }
   if (!user || !user.isActive) return failed();
@@ -62,4 +65,10 @@ export async function login(_: LoginState, formData: FormData): Promise<LoginSta
 export async function logout() {
   await destroySession();
   redirect("/login");
+}
+
+/** The same action, with its message in the visitor's language. */
+export async function login(state: LoginState, formData: FormData): Promise<LoginState> {
+  const result = await loginInEnglish(state, formData);
+  return result.error ? { ...result, error: localizeError(result.error, await actionLocale()) } : result;
 }

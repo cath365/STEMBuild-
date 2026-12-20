@@ -1,6 +1,7 @@
 // English, the source language. Every other language must have exactly these keys (the type checker enforces it).
 // {name} marks a value filled in by the page.
 import { pagesEn } from "./pages/en";
+import { learnEn } from "./learn/en";
 
 export const en = {
   common: {
@@ -123,6 +124,7 @@ export const en = {
     featOfflineBody: "Saved lessons stay available when the connection drops.",
   },
   ...pagesEn,
+  ...learnEn,
 };
 
 /** The shape every language must follow: the same keys, with text (or lists of text) as values. */

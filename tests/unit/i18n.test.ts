@@ -45,7 +45,8 @@ test("every language has every text, none empty, with the same {slots} and list 
       const text = other.get(path)!;
       if (Array.isArray(source)) {
         assert.ok(Array.isArray(text) && text.length === source.length, `${locale} ${path}: list length`);
-        for (const item of text as string[]) assert.ok(item.trim(), `${locale} ${path}: empty item`);
+        // Lists of objects (such as the Learn page careers) are walked field by field in the "page text" test below.
+        for (const item of text as unknown[]) assert.ok(typeof item !== "string" || item.trim(), `${locale} ${path}: empty item`);
       } else {
         assert.equal(typeof text, "string", `${locale} ${path}`);
         assert.ok((text as string).trim(), `${locale} ${path}: empty`);
@@ -105,4 +106,30 @@ test("page text: every list has the same length in each language, and no text is
     for (const k of Object.keys(en as object)) walk((en as Record<string, unknown>)[k], (other as Record<string, unknown>)[k], `${path}.${k}`);
   };
   for (const locale of ["fr", "pt"] as const) walk(MESSAGES.en, MESSAGES[locale], locale);
+});
+
+test("the Learn page's English text is the same as the roadmap, level and placement data it repeats", async () => {
+  const { ROADMAP, CAREER_ROLES } = await import("../../src/lib/learn/roadmap");
+  const { LEVEL_INFO } = await import("../../src/lib/learn/levels");
+  const { PLACEMENT_QUESTIONS } = await import("../../src/lib/learn/placement");
+  const s = MESSAGES.en.start;
+  const stages = s.stages as Record<string, { title: string; goal: string; skills: string[]; career: string }>;
+  assert.deepEqual(Object.keys(stages).sort(), ROADMAP.map((r) => r.id).sort());
+  for (const r of ROADMAP) assert.deepEqual(stages[r.id], { title: r.title, goal: r.goal, skills: r.skills, career: r.career }, r.id);
+  assert.deepEqual(s.careers, CAREER_ROLES.map((c) => ({ title: c.title, what: c.what })));
+  assert.deepEqual(s.levels, LEVEL_INFO);
+  const questions = s.questions as Record<string, { prompt: string; options: string[]; why: string }>;
+  assert.deepEqual(Object.keys(questions).sort(), PLACEMENT_QUESTIONS.map((q) => q.stageId).sort());
+  for (const q of PLACEMENT_QUESTIONS) assert.deepEqual(questions[q.stageId], { prompt: q.prompt, options: q.options, why: q.why }, q.stageId);
+});
+
+test("form errors: French and Portuguese translate the same messages, and keep the waiting time", async () => {
+  const { FORM_ERRORS, localizeError } = await import("../../src/lib/i18n/form-errors");
+  assert.deepEqual(Object.keys(FORM_ERRORS.fr).sort(), Object.keys(FORM_ERRORS.pt).sort());
+  for (const text of [...Object.values(FORM_ERRORS.fr), ...Object.values(FORM_ERRORS.pt)]) assert.ok(text.trim().length > 0);
+  const [english] = Object.keys(FORM_ERRORS.fr);
+  assert.equal(localizeError(english, "en"), english);
+  assert.equal(localizeError(english, "fr"), FORM_ERRORS.fr[english]);
+  assert.equal(localizeError(`${english} (about 1 minute)`, "pt"), `${FORM_ERRORS.pt[english]} (cerca de 1 minuto)`);
+  assert.equal(localizeError("Some new message", "fr"), "Some new message");
 });

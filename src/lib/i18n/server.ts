@@ -9,6 +9,11 @@ export async function getLocale(): Promise<Locale> {
   const built = await lang();
   // An address such as /dashboard/projects lands in the folder with a "language" that is none: its layout shows Not found.
   if (built) return isLocale(built) ? built : DEFAULT_LOCALE;
+  return actionLocale();
+}
+
+/** For server actions, where the [lang] folder cannot be read: the language menu's choice, else the browser's. */
+export async function actionLocale(): Promise<Locale> {
   const [jar, head] = await Promise.all([cookies(), headers()]);
   return pickLocale(jar.get(LOCALE_COOKIE)?.value, head.get("accept-language"));
 }

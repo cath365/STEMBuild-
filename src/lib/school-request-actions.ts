@@ -1,4 +1,6 @@
 "use server";
+import { localizeError } from "@/lib/i18n/form-errors";
+import { actionLocale } from "@/lib/i18n/server";
 
 // Schools register themselves; the whole-site administrator approves or turns down each request.
 // Nothing (no school, no account) is created until approval, so a waiting request cannot reach any data.
@@ -14,7 +16,7 @@ import type { FormState } from "@/lib/account-actions";
 
 const TAKEN = "This email already has a STEMBuild account. Sign in with it, or use a different email for this school.";
 
-export async function registerSchool(_: FormState, formData: FormData): Promise<FormState> {
+async function registerSchoolInEnglish(_: FormState, formData: FormData): Promise<FormState> {
   // A hidden field that people never see: bots that fill every box are thanked and ignored.
   if (String(formData.get("website") ?? "") !== "") redirect("/register-school?sent=1");
   const read = readSchoolRequest((k) => formData.get(k));
@@ -77,3 +79,9 @@ export async function declineSchoolRequest(id: string, _: FormState, formData: F
   return { message: `Turned down. ${r.contactName} will see your reason when they try to sign in.` };
 }
 
+
+/** The same action, with its message in the visitor's language. */
+export async function registerSchool(state: FormState, formData: FormData): Promise<FormState> {
+  const result = await registerSchoolInEnglish(state, formData);
+  return result.error ? { ...result, error: localizeError(result.error, await actionLocale()) } : result;
+}

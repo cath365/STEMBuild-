@@ -4,33 +4,36 @@ import { PublicHeader } from "@/components/public-header";
 import { SchoolRequestForm } from "@/components/school-request-form";
 import { registerSchool } from "@/lib/school-request-actions";
 import { LANGUAGE_NAMES, SCHOOL_TYPES, countryOptions, timeZones } from "@/lib/school-requests";
+import { getMessages } from "@/lib/i18n/server";
 
-export const metadata: Metadata = { title: "Register your school", description: "Ask for your school to join STEMBuild. Each request is checked before the school's account opens." };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t: { account: a } } = await getMessages();
+  return { title: a.regMetaTitle, description: a.regMetaDescription };
+}
 
 export default async function RegisterSchoolPage({ searchParams }: { searchParams: Promise<{ sent?: string }> }) {
   const { sent } = await searchParams;
+  const { locale, t: { account: a } } = await getMessages();
+  const typeNames = a.schoolTypes as Record<string, string>;
   return <div className="auth-page"><PublicHeader /><main className="container auth-layout">
     <section className="auth-intro">
-      <div className="eyebrow">For schools</div>
-      <h1>Register your school.</h1>
-      <p className="lead">STEMBuild is free for schools. Send a short request; we check each one before the school&apos;s account opens, because the school will hold learners&apos; work.</p>
+      <div className="eyebrow">{a.regEyebrow}</div>
+      <h1>{a.regTitle}</h1>
+      <p className="lead">{a.regLead}</p>
       <ol className="small" style={{ paddingLeft: 18, lineHeight: 1.7 }}>
-        <li>You send this form.</li>
-        <li>We check the request, usually within 2 working days, and contact you on the phone number you give.</li>
-        <li>You sign in as the school&apos;s administrator and invite your teachers.</li>
-        <li>Teachers make classes; learners join with a class code or a printed login card.</li>
+        {a.regSteps.map((step) => <li key={step}>{step}</li>)}
       </ol>
-      <p className="small muted">Already registered? <Link className="text-link" href="/login">Sign in</Link>. A teacher at a school that is already on STEMBuild should ask the school&apos;s administrator for an invitation instead.</p>
+      <p className="small muted">{a.regAlready} <Link className="text-link" href="/login">{a.signIn}</Link>. {a.regTeacherNote}</p>
     </section>
     <section className="card login-card">
       {sent ? <div data-testid="school-request-sent">
-        <h2>Thank you</h2>
-        <p>Your request is waiting for approval. We usually reply within 2 working days, on the phone number you gave.</p>
-        <p className="muted">You can sign in with your email and password at any time to see where it stands.</p>
-        <Link className="btn btn-primary" href="/login">Go to sign in</Link>
+        <h2>{a.regThanks}</h2>
+        <p>{a.regWaiting}</p>
+        <p className="muted">{a.regSignInAnyTime}</p>
+        <Link className="btn btn-primary" href="/login">{a.regGoSignIn}</Link>
       </div> : <>
-        <h2>School details</h2>
-        <SchoolRequestForm action={registerSchool} countries={countryOptions()} timeZones={timeZones()} types={Object.entries(SCHOOL_TYPES)} languages={Object.entries(LANGUAGE_NAMES)} />
+        <h2>{a.regDetails}</h2>
+        <SchoolRequestForm action={registerSchool} countries={countryOptions(locale)} timeZones={timeZones()} types={Object.entries(SCHOOL_TYPES).map(([id, name]) => [id, typeNames[id] ?? name])} languages={Object.entries(LANGUAGE_NAMES)} t={a} />
       </>}
     </section>
   </main></div>;

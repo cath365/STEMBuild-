@@ -7,10 +7,10 @@ const CODES = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG
 export const COUNTRY_CODES: ReadonlySet<string> = new Set(CODES);
 
 /** Countries for the form: Zambia and its neighbours first, then everyone else by name. */
-export function countryOptions(): [string, string][] {
-  const names = new Intl.DisplayNames(["en"], { type: "region" });
+export function countryOptions(locale = "en"): [string, string][] {
+  const names = new Intl.DisplayNames([locale], { type: "region" });
   const first = ["ZM", "MW", "ZW", "BW", "NA", "AO", "CD", "TZ", "MZ"];
-  const rest = CODES.filter((c) => !first.includes(c)).map((c) => [c, names.of(c) ?? c] as [string, string]).sort((a, b) => a[1].localeCompare(b[1]));
+  const rest = CODES.filter((c) => !first.includes(c)).map((c) => [c, names.of(c) ?? c] as [string, string]).sort((a, b) => a[1].localeCompare(b[1], locale));
   return [...first.map((c) => [c, names.of(c) ?? c] as [string, string]), ...rest];
 }
 export const countryName = (code: string) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code; } catch { return code; } };
