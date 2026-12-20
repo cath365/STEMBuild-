@@ -4,6 +4,7 @@ import { pagesFr } from "./pages/fr";
 import { learnFr } from "./learn/fr";
 import { infoFr } from "./info/fr";
 import { labsFr } from "./labs/fr";
+import { guideFr } from "./guide/fr";
 
 export const fr: Messages = {
   common: {
@@ -129,4 +130,5 @@ export const fr: Messages = {
   ...learnFr,
   ...infoFr,
   ...labsFr,
+  ...guideFr,
 };

@@ -3,6 +3,7 @@ import { PublicHeader } from "@/components/public-header";
 import { PublicFooter } from "@/components/public-footer";
 import { getMessages } from "@/lib/i18n/server";
 import { rich } from "@/lib/i18n/rich";
+import { ContactLine } from "@/components/contact-line";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { t } = await getMessages();
@@ -37,7 +38,7 @@ export default async function PrivacyPage() {
       <S id="p-where" title={p.whereTitle}>{p.where.map((text) => <p key={text}>{rich(text)}</p>)}</S>
       <S id="p-rights" title={p.rightsTitle}><List items={p.rights} /></S>
       <S id="p-safety" title={p.safetyTitle}><List items={p.safety} /></S>
-      <S id="p-contact" title={p.contactTitle}><p>{rich(p.contact)}</p></S>
+      <S id="p-contact" title={p.contactTitle}><p>{rich(p.contact)}</p><ContactLine className="" /></S>
     </main>
     <PublicFooter />
   </div>;

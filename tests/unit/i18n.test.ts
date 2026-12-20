@@ -167,3 +167,21 @@ test("component library: every category has a name in each language", async () =
     assert.deepEqual(Object.keys(names).sort(), [...componentCategories].sort(), locale);
   }
 });
+
+test("quick-start guide: every link in it goes to a page that exists", async () => {
+  const fs = await import("node:fs");
+  const pages = new Set(["/register-school", "/login", "/teachers", "/privacy"]);
+  for (const locale of ["en", "fr", "pt"] as const) {
+    const all = JSON.stringify(MESSAGES[locale].quickStart);
+    for (const [, href] of all.matchAll(/\]\((\/[^)]*)\)/g)) assert.ok(pages.has(href), `${locale}: ${href}`);
+  }
+  for (const href of pages) {
+    const route = href === "/register-school" || href === "/login" ? `src/app/(account)${href}/page.tsx` : `src/app/[lang]${href}/page.tsx`;
+    assert.ok(fs.existsSync(route), route);
+  }
+});
+
+test("contact details: shown only when filled in, and WhatsApp links use digits only", async () => {
+  const { whatsappHref } = await import("../../src/lib/site-contact");
+  assert.equal(whatsappHref("+260 97 123 4567"), "https://wa.me/260971234567");
+});

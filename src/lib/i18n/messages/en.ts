@@ -4,6 +4,7 @@ import { pagesEn } from "./pages/en";
 import { learnEn } from "./learn/en";
 import { infoEn } from "./info/en";
 import { labsEn } from "./labs/en";
+import { guideEn } from "./guide/en";
 
 export const en = {
   common: {
@@ -129,6 +130,7 @@ export const en = {
   ...learnEn,
   ...infoEn,
   ...labsEn,
+  ...guideEn,
 };
 
 /** The shape every language must follow: the same keys, with text (or lists of text) as values. */
