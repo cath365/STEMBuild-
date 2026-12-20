@@ -166,9 +166,17 @@ model School {
   name        String
   slug        String      @unique
   isDemo      Boolean     @default(false)
+  /// ISO 3166 two-letter code, e.g. ZM. Set when a school registers itself.
+  country     String?
+  town        String?
+  /// Language of the school: en, fr or pt.
+  language    String?
+  /// IANA time zone, e.g. Africa/Lusaka.
+  timeZone    String?
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
   users       User[]
+  requests    SchoolRequest[]
   classrooms  Classroom[]
   roboticsKits RoboticsKit[]
 }
@@ -1338,4 +1346,39 @@ model ArticleRead {
 
   @@id([userId, articleId])
   @@index([articleId])
+}
+
+enum SchoolRequestStatus {
+  PENDING
+  APPROVED
+  DECLINED
+}
+
+/// A school asking to join STEMBuild. Nothing else exists for it until the whole-site administrator approves it.
+/// Decided requests are deleted after 90 days; the activity log keeps the decision.
+model SchoolRequest {
+  id              String              @id @default(cuid())
+  status          SchoolRequestStatus @default(PENDING)
+  schoolName      String
+  town            String
+  country         String
+  language        String
+  timeZone        String
+  schoolType      String
+  learnerEstimate Int
+  contactName     String
+  contactRole     String
+  email           String
+  phone           String
+  /// The future school administrator's password, hashed. Moved to the account on approval.
+  passwordHash    String?
+  decisionNote    String?
+  decidedById     String?
+  decidedAt       DateTime?
+  schoolId        String?
+  createdAt       DateTime            @default(now())
+  school          School?             @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([email])
 }

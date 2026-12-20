@@ -33,7 +33,7 @@ export function withoutLocale(pathname: string): string {
 }
 
 /** Addresses outside the [lang] folder: signed-in pages, the API, files, and copies asked for by language. */
-const NOT_PUBLIC = `(?:api|_next|dashboard|login|join|invite|reset|setup|${LOCALES.join("|")})(?:/|$)|.*[.]`;
+const NOT_PUBLIC = `(?:api|_next|dashboard|login|join|register-school|invite|reset|setup|${LOCALES.join("|")})(?:/|$)|.*[.]`;
 /** Matches an Accept-Language header whose first language that we have is this one. Browsers list them in order. */
 export const firstLanguage = (locale: Locale) => `(?:(?!\\s*(?:${LOCALES.filter((l) => l !== locale).join("|")})\\b)[^,]*,)*\\s*${locale}\\b.*`;
 

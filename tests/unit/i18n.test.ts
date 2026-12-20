@@ -75,7 +75,7 @@ test("only public pages are looked up by language; addresses never show it", () 
   const source = localeRewrites().at(-1)!.source.replace("/:path", "");
   const isPublic = (path: string) => new RegExp(`^/${source}$`).test(path);
   for (const path of ["/projects", "/build/first-led", "/tools/oscilloscope", "/joinery", "/english"]) assert.ok(isPublic(path), path);
-  for (const path of ["/login", "/dashboard/teacher/classes/1", "/api/offline/sync", "/join", "/setup", "/reset/abc", "/sw.js", "/brand/icon.png", "/_next/static/a", "/fr/projects", "/pt"]) assert.ok(!isPublic(path), path);
+  for (const path of ["/login", "/dashboard/teacher/classes/1", "/api/offline/sync", "/join", "/register-school", "/setup", "/reset/abc", "/sw.js", "/brand/icon.png", "/_next/static/a", "/fr/projects", "/pt"]) assert.ok(!isPublic(path), path);
   assert.equal(withoutLocale("/fr/projects"), "/projects");
   assert.equal(withoutLocale("/fr"), "/");
   assert.equal(withoutLocale("/projects/fr"), "/projects/fr");

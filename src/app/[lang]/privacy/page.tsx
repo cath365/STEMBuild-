@@ -18,7 +18,7 @@ export default function PrivacyPage() {
       <div className="eyebrow">For schools, parents and learners</div>
       <h1>Privacy and safety</h1>
       <p className="lead">STEMBuild is a learning tool for schools. We keep as little about learners as we can, we never sell it, and we show no adverts.</p>
-      <p className="small muted">Last updated 28 November 2026.</p>
+      <p className="small muted">Last updated 20 December 2026.</p>
 
       <S id="p-what" title="What we keep">
         <ul>
@@ -29,6 +29,7 @@ export default function PrivacyPage() {
           <li><strong>Photos or files a learner uploads as evidence</strong> of practical work, which only their teacher and school administrators can see.</li>
           <li><strong>A record of administrative actions</strong> (for example who created or deleted an account), for safeguarding. It keeps names, not learning content.</li>
         </ul>
+        <p><strong>When a school registers:</strong> the school&apos;s name, town, country, language, time zone, type and rough number of learners, and the name, role, email and phone or WhatsApp number of the person registering it. We use the phone number to tell them when the school is approved, because STEMBuild does not send email yet. A request that is approved or turned down is deleted 90 days after the decision; the activity log keeps only the school name and the decision.</p>
         <p>3D Workshop projects and Maker Studio drafts are kept <strong>in the browser on your computer</strong> until you save them to your account.</p>
       </S>
 

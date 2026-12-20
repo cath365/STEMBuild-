@@ -6,6 +6,7 @@ import { verifyPassword } from "@/lib/password";
 import { cleanUsername } from "@/lib/pupil-accounts";
 import { POLICIES, hitRateLimit, peekRateLimit, requestIp } from "@/lib/rate-limit";
 import { createSession, destroySession } from "@/lib/session";
+import { requestStatusFor } from "@/lib/school-request-status";
 
 export type LoginState = { error?: string };
 
@@ -25,6 +26,11 @@ export async function login(_: LoginState, formData: FormData): Promise<LoginSta
   const failed = async () => { await hitRateLimit(POLICIES.loginFailuresPerIp, ip); return genericError; };
 
   const user = username ? await db.user.findUnique({ where: { username } }) : await db.user.findUnique({ where: { email: login } });
+  if (!user && !username) {
+    // A school that registered but is not approved yet: say so, but only to someone who knows the password.
+    const status = await requestStatusFor(login, (hash) => verifyPassword(password, hash));
+    if (status) return { error: status };
+  }
   if (!user || !user.isActive) return failed();
 
   if (user.lockedUntil && user.lockedUntil > new Date()) {
