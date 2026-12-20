@@ -7,6 +7,7 @@ import { ArrowRightIcon, BoxIcon, CalculatorIcon, ChartIcon, ChipIcon, Clipboard
 import { buildProjects } from "@/lib/build-catalog";
 import { fill } from "@/lib/i18n/locales";
 import { getMessages } from "@/lib/i18n/server";
+import { localProject } from "@/lib/i18n/projects-text";
 import styles from "../home.module.css";
 
 const featuredSlugs = ["first-led", "button-light", "traffic-light", "light-detector", "smart-environment-monitor", "plant-monitor", "obstacle-robot", "weather-station"];
@@ -14,7 +15,7 @@ const featured = featuredSlugs.map((slug) => buildProjects.find((project) => pro
 const boardCount = new Set(buildProjects.flatMap((project) => project.boards)).size;
 
 export default async function Home() {
-  const { t: { home: h } } = await getMessages();
+  const { locale, t: { home: h, projects: p } } = await getMessages();
   const startPaths = [
     { icon: BoxIcon, title: h.pathGuidedTitle, body: h.pathGuidedBody, href: "/projects", cta: h.pathGuidedCta },
     { icon: MultimeterIcon, title: h.pathVirtualTitle, body: h.pathVirtualBody, href: "/tools", cta: h.pathVirtualCta },
@@ -83,8 +84,8 @@ export default async function Home() {
       <section className={`container ${styles.section}`} aria-labelledby="projects-title">
         <div className="section-heading"><div><h2 id="projects-title">{h.projectsTitle}</h2><p>{h.projectsLead}</p></div><Link className="text-link" href="/projects">{fill(h.allProjects, { count: buildProjects.length })}</Link></div>
         <div className={styles.projectGrid}>
-          {featured.map((project) => <Link key={project.slug} href={`/build/${project.slug}`} className={styles.projectCard}>
-            <span className={styles.projectMeta}>{project.level} · {project.area}</span>
+          {featured.map((project) => localProject(project, locale)).map((project) => <Link key={project.slug} href={`/build/${project.slug}`} className={styles.projectCard}>
+            <span className={styles.projectMeta}>{p.levels[project.level]} · {p.areas[project.area]}</span>
             <h3>{project.title}</h3>
             <p>{project.summary}</p>
             <span className={styles.projectFoot}><span>{fill(h.minutes, { count: project.minutes })}</span><span>{fill(h.boards, { count: project.boards.length })}</span></span>

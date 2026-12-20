@@ -81,3 +81,28 @@ test("only public pages are looked up by language; addresses never show it", () 
   assert.equal(withoutLocale("/projects/fr"), "/projects/fr");
   assert.equal(withoutLocale("/"), "/");
 });
+
+test("every project and board has its title, summary and skills in each language", async () => {
+  const { buildProjects } = await import("../../src/lib/build-catalog");
+  const { boards } = await import("../../src/lib/hardware-images");
+  const { PROJECT_TEXT, BOARD_TEXT, localProject } = await import("../../src/lib/i18n/projects-text");
+  for (const locale of ["fr", "pt"] as const) {
+    assert.deepEqual(Object.keys(PROJECT_TEXT[locale]).sort(), buildProjects.map((p) => p.slug).sort(), locale);
+    for (const p of buildProjects) {
+      const t = PROJECT_TEXT[locale][p.slug];
+      assert.equal(t.skills.length, p.skills.length, `${locale} ${p.slug} skills`);
+      assert.notEqual(t.title, p.title, `${locale} ${p.slug} title is still English`);
+      assert.equal(localProject(p, locale).required, p.required);   // only the words change
+    }
+    assert.deepEqual(Object.keys(BOARD_TEXT[locale]).sort(), boards.map((b) => b.id).sort(), locale);
+  }
+});
+
+test("page text: every list has the same length in each language, and no text is left empty", () => {
+  const walk = (en: unknown, other: unknown, path: string) => {
+    if (typeof en === "string") { assert.ok(typeof other === "string" && other.trim().length > 0, path); return; }
+    if (Array.isArray(en)) { assert.ok(Array.isArray(other) && other.length === en.length, `${path} length`); en.forEach((x, i) => walk(x, (other as unknown[])[i], `${path}[${i}]`)); return; }
+    for (const k of Object.keys(en as object)) walk((en as Record<string, unknown>)[k], (other as Record<string, unknown>)[k], `${path}.${k}`);
+  };
+  for (const locale of ["fr", "pt"] as const) walk(MESSAGES.en, MESSAGES[locale], locale);
+});
