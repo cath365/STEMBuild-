@@ -248,6 +248,15 @@
 .ws-sk-ghost polyline { fill: none; stroke: #4ade80aa; stroke-dasharray: 4 3; stroke-width: 1.2; pointer-events: none; }
 .ws-sk-ghost path { fill: #4ade8014; stroke: #4ade80aa; stroke-dasharray: 4 3; stroke-width: 1.2; pointer-events: none; }
 .ws-sk-ghost path.warn { fill: #fbbf2414; stroke: #fbbf24; }
+/* HATCH: drawn under the shapes, never picked. */
+.ws-sk-hatch line { stroke: #94a3b8; stroke-width: 0.8; pointer-events: none; }
+.ws-sk-hatch.solid { fill: #94a3b855; stroke: none; pointer-events: none; }
+/* STRETCH: the crossing window (dashed green, as in AutoCAD). */
+.ws-sk-ghost rect.ws-sk-window { fill: #4ade8010; stroke: #4ade80; stroke-dasharray: 6 4; stroke-width: 1; pointer-events: none; }
+/* Measuring (DI, AA): a cyan tape, never part of the drawing. */
+.ws-sk-measure polyline, .ws-sk-measure polygon { fill: #38bdf814; stroke: #38bdf8; stroke-width: 1.5; stroke-dasharray: 6 3; pointer-events: none; }
+.ws-sk-measure polyline { fill: none; }
+.ws-sk-measure circle { fill: #38bdf8; pointer-events: none; }
 .ws-sk-ghost .picked { stroke: #fbbf24; stroke-dasharray: none; stroke-width: 2.5; }
 .ws-sk-cmd-warn { color: #fcd34d; }
 .ws-sk-shape.sel { stroke: #fbbf24; stroke-width: 2.5; }
@@ -259,6 +268,8 @@
 /* Object snap marker and its name next to the pointer. */
 .ws-sk-snap { fill: none; stroke: #22d3ee; stroke-width: 2; pointer-events: none; }
 .ws-sk-snap text { fill: #22d3ee; stroke: none; font-size: 11px; font-family: ui-monospace, monospace; }
+.ws-sk-polar line { stroke: #a3e635; stroke-width: 1; stroke-dasharray: 5 4; pointer-events: none; }
+.ws-sk-polar text { fill: #a3e635; font-size: 11px; font-family: ui-monospace, monospace; pointer-events: none; }
 .ws-sk-osnap { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }
 .ws-sk-osnap label { display: inline-flex; gap: 2px; align-items: center; white-space: nowrap; }
 .ws-sk-osnap label.off { opacity: 0.45; }

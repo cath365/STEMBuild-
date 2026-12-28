@@ -4,6 +4,7 @@
 // board: picking one piece picks the whole part. A part is a real board, so it is never scaled or
 // mirrored, and it turns only in 90° steps (its footprint is drawn square to the plan).
 
+import { mirrorText } from "./font";
 import { dist, type SkDim, type SkPt, type SkShape, type Sketch } from "./sketch";
 
 const r3 = (n: number) => { const v = Math.round(n * 1000) / 1000; return Object.is(v, -0) ? 0 : v; };
@@ -99,6 +100,8 @@ export function mirrorShapes(sk: Sketch, ids: string[], a: SkPt, b: SkPt, keep: 
   const f = (p: SkPt): SkPt => { const x = p[0] - a[0], y = p[1] - a[1]; return rp([a[0] + x * co + y * si, a[1] + x * si - y * co]); };
   const flip = (s: SkShape): SkShape => {
     if (s.kind === "circle") { const c = f(s.pts[0]); return { ...s, pts: [c, [c[0] + s.pts[1][0] - s.pts[0][0], c[1] + s.pts[1][1] - s.pts[0][1]]] }; }
+    // Text lands where its mirror image would be, but still reads the right way round.
+    if (s.kind === "text") return mirrorText(s, f);
     if (s.kind === "rect" && !level && !diagonal) { const [[x1, y1], [x2, y2]] = s.pts; return { ...s, kind: "poly", pts: ([[x1, y1], [x2, y1], [x2, y2], [x1, y2]] as SkPt[]).map(f) }; }
     // Curved edges bend the other way in a mirror image.
     return { ...s, pts: s.pts.map(f), ...(s.bulges ? { bulges: s.bulges.map((b) => (b ? -b : 0)) } : {}) };

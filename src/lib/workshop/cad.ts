@@ -37,8 +37,10 @@ export type Feature = (
   /**
    * A flat outline extruded upwards: 3D text, a traced logo or an SVG drawing. Polygons are in mm
    * (holes are separate polygons, filled even-odd). `text` keeps what made it, so it can be re-made.
+   * `union`: the polygons are all anticlockwise and overlap; their union is the outline (drawing-board
+   * text strokes), instead of even-odd.
    */
-  | { id: string; type: "outline"; name: string; polys: [number, number][][]; h: Value; at: V3; op: Op; text?: { value: string; font: string; bold: boolean; size: number } }
+  | { id: string; type: "outline"; name: string; polys: [number, number][][]; h: Value; at: V3; op: Op; text?: { value: string; font: string; bold: boolean; size: number }; union?: true }
 ) & { colour?: string };
 
 /** The colour a part prints in when none is chosen (the default spool). */
@@ -209,7 +211,7 @@ function featureSolid(k: Kernel, f: Feature, p: Params, warnings: string[]): Man
       const h = evaluate(f.h, p);
       if (h <= 0) throw new Error(`${f.id}: outline height must be positive`);
       if (!f.polys.length) throw new Error(`${f.name}: the outline is empty`);
-      const cs = new k.CrossSection(f.polys, "EvenOdd");
+      const cs = new k.CrossSection(f.polys, f.union ? "Positive" : "EvenOdd");
       if (cs.area() < 0.01) { cs.delete(); throw new Error(`${f.name}: the outline encloses no area`); }
       const out = cs.extrude(h).translate(n3(f.at, p)); cs.delete();
       return out;

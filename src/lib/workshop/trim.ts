@@ -30,7 +30,7 @@ export function pathOf(s: SkShape): Path | null {
     const g = s.pts.length === 3 ? arcGeom(s.pts[0], s.pts[1], s.pts[2]) : null;
     return g ? { pieces: [{ kind: "arc", ...g }], closed: false } : null;
   }
-  if (s.kind === "wall") return null;
+  if (s.kind === "wall" || s.kind === "text") return null;
   const closed = s.kind === "rect" || (s.kind === "poly" && !s.open);
   let pts = s.pts;
   if (s.kind === "rect") { const [[x1, y1], [x2, y2]] = s.pts; pts = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]; }
@@ -170,14 +170,23 @@ export function trimAt(sk: Sketch, id: string, p: SkPt, newId: () => string): Tr
   if (s.kind === "wall") return { error: "Walls cannot be trimmed: drag the wall's end, or draw it again to the right length." };
   const path = pathOf(s);
   if (!path) return { error: shapeProblem(s) ?? "That shape cannot be trimmed." };
-  const cuts = cutsOn(sk, s, path), u = nearestOn(path, p).u, N = path.pieces.length;
+  const cuts = cutsOn(sk, s, path), u = nearestOn(path, p).u;
   if (!cuts.length) return { error: "Nothing crosses it, so there is nothing to trim to. To remove all of it, use E (erase)." };
   if (path.closed && cuts.length < 2) return { error: "Only one thing touches this closed shape: trimming needs two crossings, one on each side of the piece." };
   let lo: Cut | undefined = cuts.filter((c) => c.u <= u).at(-1), hi: Cut | undefined = cuts.find((c) => c.u > u);
   // Round a closed path, the piece can run past the point where the path starts.
   const wraps = path.closed && (!lo || !hi);
   if (path.closed) { lo ??= cuts[cuts.length - 1]; hi ??= cuts[0]; }
+  return cutOut(sk, s, path, lo, hi, wraps, newId);
+}
 
+/**
+ * The sketch with the piece of `s` from cut `lo` forward to cut `hi` taken out (TRIM and BREAK). On an open
+ * path a missing cut is that end; on a closed one both are given, and `wraps` says the piece runs on past
+ * the point where the path starts.
+ */
+function cutOut(sk: Sketch, s: SkShape, path: Path, lo: Cut | undefined, hi: Cut | undefined, wraps: boolean, newId: () => string): TrimResult {
+  const N = path.pieces.length;
   const kept: (Kept | null)[] = [];
   const curved = !path.pts;
   if (!curved && [lo, hi].some((c) => c && c.edge === null)) return { error: "The crossing is on a rounded corner. Make the corner sharp first (F, then 0), trim, and round it again." };
@@ -207,7 +216,44 @@ export function trimAt(sk: Sketch, id: string, p: SkPt, newId: () => string): Tr
   const shapes = sk.shapes.flatMap((x) => (x.id === s.id ? parts.map((k) => k.shape) : [x]));
   const dims = sk.dims?.flatMap((d) => (d.shape === s.id ? moveDim(d, parts) : [d]));
   const from = lo?.u ?? 0, to = hi?.u ?? N;
-  return { sketch: { ...sk, shapes, ...(dims ? { dims } : {}) }, removed: along(path, from, to > from ? to : to + N), opened: path.closed };
+  return { sketch: { ...sk, shapes, ...(dims ? { dims } : {}) }, removed: along(path, from, to > from || !path.closed ? to : to + N), opened: path.closed };
+}
+
+/** Where on the path u is, as a cut (its edge as cutsOn finds it). */
+function cutAt(path: Path, u: number): Cut {
+  const n = path.pts?.length ?? 0, i = Math.min(Math.floor(u), path.pieces.length - 1), pc = path.pieces[i], pt = rp(pieceAt(pc, u - i));
+  const edge = pc.edge !== undefined ? pc.edge : pc.kind === "seg" || pc.corner === undefined ? null
+    : dist(pt, pieceAt(pc, 0)) < SAME ? (pc.corner - 1 + n) % n : dist(pt, pieceAt(pc, 1)) < SAME ? pc.corner : null;
+  return { u, pt, edge };
+}
+
+/**
+ * BREAK (BR), as AutoCAD's: the piece of shape `id` between the points nearest to `p1` and `p2` is taken out.
+ * On a line, arc or open polyline it is the piece between them, and the same point twice splits the shape in
+ * two there with no gap. On a closed shape (rectangle, circle, closed outline) it is the piece from p1 onward
+ * along the outline to p2, and the shape is open afterwards (a flat drawing line).
+ */
+export function breakAt(sk: Sketch, id: string, p1: SkPt, p2: SkPt, newId: () => string): TrimResult {
+  const s = sk.shapes.find((x) => x.id === id);
+  if (!s) return { error: "Nothing there: click right on the shape to break." };
+  if (s.comp) return { error: "A placed part is a real component: it cannot be broken." };
+  if (s.kind === "wall") return { error: "Walls cannot be broken: draw two walls instead." };
+  const path = pathOf(s);
+  if (!path) return { error: shapeProblem(s) ?? "That shape cannot be broken." };
+  let u1 = nearestOn(path, p1).u, u2 = nearestOn(path, p2).u;
+  if (path.closed) {
+    if (Math.abs(u1 - u2) < 1e-9) return { error: "A closed shape needs two different points to break: the piece between them is taken out." };
+    const lo = cutAt(path, u1), hi = cutAt(path, u2);
+    if (path.pts && [lo, hi].some((c) => c.edge === null)) return { error: "A break point is on a rounded corner. Make the corner sharp first (F, then 0), break, and round it again." };
+    return cutOut(sk, s, path, lo, hi, u2 < u1, newId);
+  }
+  if (u2 < u1) [u1, u2] = [u2, u1];
+  const N = path.pieces.length, lo = cutAt(path, u1), hi = cutAt(path, u2);
+  if (path.pts && [lo, hi].some((c) => c.edge === null)) return { error: "A break point is on a rounded corner. Make the corner sharp first (F, then 0), break, and round it again." };
+  // At the very end of the path a cut takes nothing off that end.
+  const atStart = u1 < 1e-9, atEnd = u2 > N - 1e-9;
+  if (atStart && atEnd) return { error: "That would remove the whole shape: use E (erase) for that." };
+  return cutOut(sk, s, path, atStart ? undefined : lo, atEnd ? undefined : hi, false, newId);
 }
 
 /** A dimension of a trimmed shape follows its edge (or rim) to the part that kept it, or goes with the piece removed. */

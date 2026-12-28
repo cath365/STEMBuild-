@@ -28,7 +28,7 @@ function inside(p: SkPt, poly: SkPt[]): boolean {
 }
 
 /** Can this shape be offset? (Walls cannot: offset their centre line with L or PL instead.) */
-export const canOffset = (s: SkShape) => s.kind !== "wall";
+export const canOffset = (s: SkShape) => s.kind !== "wall" && s.kind !== "text";
 
 /**
  * The offset copy of shape `s`, `d` mm away on the side of point `side`; or why it cannot be made.

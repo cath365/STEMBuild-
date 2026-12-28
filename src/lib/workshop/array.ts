@@ -5,6 +5,8 @@
 
 import { MAX_SHAPES, type SkPt, type SkShape } from "./sketch";
 import { turnedShape, withGroups } from "./transform";
+import { pathOf } from "./trim";
+import { pathLength, pathStations } from "./path-array";
 
 const r9 = (n: number) => Math.round(n * 1e9) / 1e9 + 0;
 export type ArrayResult = { shapes: SkShape[]; made: string[] } | { error: string };
@@ -69,6 +71,33 @@ export function arrayRound(shapes: SkShape[], ids: string[], c: SkPt, count: num
     if (!upright) return (s) => turnedShape(s, c, deg, r9);
     const q = turnedShape({ id: "", kind: "line", pts: [m, m], h: 1, op: "add" }, c, deg, r9).pts[0];
     return moved([q[0] - m[0], q[1] - m[1]]);
+  });
+  return repeat(shapes, ids, places, newId);
+}
+
+/**
+ * `count` in all along the path shape `pathId` (AutoCAD's ARRAYPATH), the originals included, spread
+ * evenly by length: the originals stay where they are and copy i moves by the step from the path's start
+ * to place i. `align`: each copy also turns with the path (it keeps the angle it had to the path's start).
+ */
+export function arrayPath(shapes: SkShape[], ids: string[], pathId: string, count: number, align: boolean, newId: () => string): ArrayResult {
+  if (count < 2) return TOO_FEW;
+  if (count > MAX_SHAPES) return TOO_MANY;
+  const ps = shapes.find((s) => s.id === pathId), path = ps && pathOf(ps);
+  if (!ps || !path) return { error: "Pick a line, polyline, arc, rectangle or circle as the path." };
+  const set = withGroups(shapes, ids), src = shapes.filter((s) => set.has(s.id));
+  if (set.has(pathId)) return { error: "The path cannot be one of the shapes being copied. Pick another shape as the path." };
+  if (pathLength(path) < 1e-6) return { error: "That path has no length." };
+  const st = pathStations(path, count), p0 = st[0];
+  if (align && src.some((s) => s.comp)) for (let i = 1; i < count; i++) {
+    const t = st[i].deg - p0.deg;
+    if (Math.abs(t / 90 - Math.round(t / 90)) > 1e-6) return { error: "A placed part turns in 90° steps only. Leave out A (align) to keep the parts upright, or leave them out." };
+  }
+  const places = st.slice(1).map((q): Place => {
+    const step = moved([q.p[0] - p0.p[0], q.p[1] - p0.p[1]]);
+    if (!align) return step;
+    const t = q.deg - p0.deg;
+    return (s) => step(turnedShape(s, p0.p, Math.abs(t) < 1e-9 ? 0 : t, r9));
   });
   return repeat(shapes, ids, places, newId);
 }

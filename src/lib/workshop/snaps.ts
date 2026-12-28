@@ -50,6 +50,8 @@ export function drawnPieces(sk: Sketch): { segs: Seg[]; curves: Curve[]; ends: S
         return;
       }
       case "line": if (s.pts.length === 2) addPath(s.pts, false, s.id); return;
+      // Text snaps at its start point only (AutoCAD's insertion snap): its strokes are not edges.
+      case "text": if (s.pts.length === 2) ends.push(s.pts[0]); return;
       case "poly": {
         const ps = s.radii?.some((r) => r > 0) || hasBends(s) ? pathPieces(s.pts, !s.open, s.radii, s.bulges) : null;
         if (!ps?.some((q) => q.kind === "arc")) { addPath(s.pts, !s.open, s.id); return; }

@@ -14,16 +14,20 @@ import { buildPart } from "@/lib/workshop/kernel-client";
 import { emptyHistory, record, redo as redoHistory, undo as undoHistory, type History } from "@/lib/workshop/history";
 import { wid } from "@/lib/workshop/project";
 import { isHiddenShape, isLockedShape, layerOf } from "@/lib/workshop/sketch";
+import { textHost } from "@/lib/workshop/sketch";
 import { angleOf, applySketch, arcFromCentre, arcGeom, arcPoints, dist, edgeLengths, holeHasPlate, isFlat, outlinePolys, polyArea, resolveSketch, shapeLines, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
-import { cancel, chamferPick, COMMAND_OF, dimPick, drawing, editPick, EDITS, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, extendClick, textInput, trimClick, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
+import { areaClose, areaPick, arrayPathPick, breakPick, cancel, hatchPick, type HatchSet, chamferPick, COMMAND_OF, dimPick, drawing, editPick, EDITS, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, extendClick, textInput, trimClick, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
 import { offsetShape } from "@/lib/workshop/offset";
+import { POLAR_DEFAULT, POLAR_INCS, polarRayEnd, polarText, polarTrack, type PolarHit } from "@/lib/workshop/polar";
+import { nearestOn, pathOf } from "@/lib/workshop/trim";
 import { canRound, cornerPoints } from "@/lib/workshop/fillet";
 import { plateAround } from "@/lib/workshop/plate";
 import { dimEntities, planDxf, planSvg } from "@/lib/workshop/plan-export";
 import { addLayer, deleteLayer, editable, layerList, layerNewShapes, lockedWhy, moveToLayer, setLayerFlag, visibleSketch } from "@/lib/workshop/layers";
 import { dimGeom, driveDim, liveDims, offsetThrough, pickDimTarget, pruneDims, type SkDim } from "@/lib/workshop/dims";
 import { mirrorShapes, regularPolygon, rotateShapes, withGroups } from "@/lib/workshop/transform";
-import { trimAt, trimPick } from "@/lib/workshop/trim";
+import { breakAt, trimAt, trimPick } from "@/lib/workshop/trim";
+import { stretchShapes } from "@/lib/workshop/stretch";
 import { canExtend, extendAt } from "@/lib/workshop/extend";
 import { canJoin } from "@/lib/workshop/join";
 import { COMPONENT_DATA, unverified } from "@/lib/workshop/component-data";
@@ -31,14 +35,19 @@ import { footprintShapes, MOUNTS, PART_LIST, partData, plateHole, setGroupMount,
 import { findSnap, SNAP_KINDS, SNAP_NAME, snapPoints, type SnapHit, type SnapKind } from "@/lib/workshop/snaps";
 import { useStoredValue } from "@/lib/use-stored-value";
 import { addDxf, DXF_LIMIT, parseDxf, type DxfDoc, type DxfPlan } from "@/lib/workshop/dxf-import";
+import { areaText, measureDist, pointsArea } from "@/lib/workshop/measure";
+import { canHatch, ellipsePoints, hatchLines, hatchRegion, shownHatches } from "@/lib/workshop/hatch";
+import { autoStroke, MIN_PRINT_STROKE, textPoints, textStrokes } from "@/lib/workshop/font";
 import { SketchPreview } from "./sketch-3d";
 import { DxfOpen } from "./dxf-open";
 
-type SnapMode = "free" | "ortho" | "angle";
+/** "polar": polar tracking (F10), the pointer is pulled onto the tracking angles only when it comes near one. */
+type SnapMode = "free" | "ortho" | "angle" | "polar";
 /** `group`: a placed component, dragged as one piece. */
 type Drag = { id: string; vertex: number; start: SkPt; orig: SkShape; before: Sketch; group?: string } | null;
 
-const TOOLS: { id: Tool; key: string; label: string; hint: string }[] = [
+/** `hide`: typed only (Z), not a button. */
+const TOOLS: { id: Tool; key: string; label: string; hint: string; hide?: true }[] = [
   { id: "select", key: "Esc", label: "Select", hint: "Click a shape to choose it. Drag a corner to move that corner, drag inside a shape to move all of it. Delete removes it. Its height and add/cut are in the list on the right." },
   { id: "line", key: COMMAND_OF.line, label: "Line", hint: "Click or type points; every segment is its own line. Type a length to set it exactly. Enter ends, C closes. Lines stay flat: they are drawing lines, not solid." },
   { id: "poly", key: COMMAND_OF.poly, label: "Polyline", hint: "Joined segments as one shape. Enter ends it open (a flat drawing line); C or a click on the first point closes it into an area that rises in 3D." },
@@ -46,6 +55,9 @@ const TOOLS: { id: Tool; key: string; label: string; hint: string }[] = [
   { id: "circle", key: COMMAND_OF.circle, label: "Circle", hint: "Click the centre, then a point on the edge. Typed: 5,5 Enter, then 1.5 Enter (radius) or d3 Enter (diameter)." },
   { id: "arc", key: COMMAND_OF.arc, label: "Arc", hint: "Three points: start, a point on the arc, end. Or type C first for centre, start, end (anticlockwise). Arcs stay flat." },
   { id: "polygon", key: COMMAND_OF.polygon, label: "Polygon", hint: "A regular polygon: type the number of sides (6 for a hexagon) and Enter, click or type the centre, then type the radius to the corners. Type F first to give the radius to the middle of a side instead: 2.75 makes a 5.5 mm nut pocket. Typed sizes put a flat side at the bottom." },
+  { id: "ellipse", key: COMMAND_OF.ellipse, label: "Ellipse", hint: "Click the centre, then the end of one axis (typed: @30<0 for a 60 mm wide ellipse), then type the other half-axis (15) or click how far out it goes. It is a closed outline: solid, or a hole inside another shape, like a rectangle. Its corners lie on the true ellipse, never more than 0.01 mm off it." },
+  { id: "text", key: COMMAND_OF.text, label: "Text", hint: "Click where the text starts, type the letter height (Enter keeps the last one) and the angle (Enter: 0), then type the words and Enter. Spaces are part of the text. It is drawn in single-line engineering capitals, so a laser or CNC engraves it from the DXF in one pass. Move, copy, rotate and scale it like any shape; change the words in the shape list. In the shape list, make it raised (letters stand on the top of the solid under them) or engraved (cut down into it), with the depth and stroke width; a flat label stays on the drawing only." },
+  { id: "hatch", key: COMMAND_OF.hatch, label: "Hatch", hint: "Fill a closed shape with a pattern: click inside it. L lines, X cross-hatch, S solid; type a number for the spacing (2) and <45 for the angle before clicking. Shapes inside it (holes, pockets) stay clear, and the hatch follows its shape when it moves. Click a hatched shape again with the same pattern to take it off. Drawing only: the 3D part does not change. Tick Hatch to put it in the DXF." },
   { id: "wall", key: COMMAND_OF.wall, label: "Wall", hint: "Draw walls like a floor plan along the middle of the wall. Type lengths for exact walls (@4000<0). C or a click on the first point closes the room; Enter ends an open wall." },
   { id: "insert", key: COMMAND_OF.insert, label: "Part", hint: "Place a real component: pick it in the Part list or type its name (UNO, ESP32, PI4…) and Enter. Then click, or type x,y for its lower-left corner; R turns it 90°. Its mounting holes come from its data file, sized for the fixing you choose, and go right through a plate drawn round it." },
   { id: "offset", key: COMMAND_OF.offset, label: "Offset", hint: "A copy of a shape at an exact distance: type the distance and Enter, click the shape, then click the side. Keeps going until Esc. Offset a part's outline outwards to draw a plate round it; offset a plate inwards for a wall or a lip." },
@@ -59,13 +71,19 @@ const TOOLS: { id: Tool; key: string; label: string; hint: string }[] = [
   { id: "rotate", key: COMMAND_OF.rotate, label: "Rotate", hint: "Click the shapes, Enter, then the point to turn round and the angle (90, -45…), or click to show it. A placed part turns in 90° steps." },
   { id: "scale", key: COMMAND_OF.scale, label: "Scale", hint: "Click the shapes, Enter, then the point that stays put and the factor (2 doubles). R: type a length you measured and the length it should be. Heights stay; placed parts keep their real size." },
   { id: "mirror", key: COMMAND_OF.mirror, label: "Mirror", hint: "Click the shapes, Enter, then two points of the mirror line (it can be any line, not only one that is drawn). Then Enter keeps the originals, or Y erases them. Draw half of a plate and mirror it. A placed part is a real board, so it cannot be mirrored." },
+  { id: "stretch", key: COMMAND_OF.stretch, label: "Stretch", hint: "Make a shape longer or shorter without redrawing it: click two corners of a window round the corners or ends that should move, then a base point and where it goes (typed: @20,0 is 20 mm to the right). Points inside the window move, the rest stay put; a shape wholly inside moves. A circle moves when its centre is inside. A placed part is a real board: it moves whole when its lower-left corner is inside, and is never stretched." },
   { id: "trim", key: COMMAND_OF.trim, label: "Trim", hint: "Click the piece to remove: it goes up to the nearest lines that cross it, shown in red before you click. Every shape shown cuts. Keeps going until Enter or Esc. A rectangle, circle or closed outline that is trimmed becomes a flat drawing line." },
   { id: "extend", key: COMMAND_OF.extend, label: "Extend", hint: "Click a line, an arc or an open polyline near one end: that end grows to the nearest shape ahead of it, shown in green before you click. A line keeps its direction and an arc its circle. Keeps going until Enter or Esc." },
+  { id: "break", key: COMMAND_OF.break, label: "Break", hint: "Take a gap out of a shape: click the shape where the gap starts, then click (or type) where it ends; the piece between is shown in red first. On a rectangle, circle or closed outline the gap runs from the first point onward round the outline, and the shape becomes a flat drawing line. Type @ as the second point to split a line in two with no gap. Keeps going until Enter or Esc." },
   { id: "join", key: COMMAND_OF.join, label: "Join", hint: "Make one shape of lines, arcs and open polylines whose ends meet: click them, then Enter. Or click one and Enter, and everything touching it end to end goes with it. When the ends go all the way round it is a closed outline: solid in 3D, or a hole inside another shape. Use it after Trim." },
+  { id: "explode", key: COMMAND_OF.explode, label: "Explode", hint: "Turn a rectangle or polyline into its separate lines and arcs (rounded corners become exact arcs), so you can change one edge on its own. Click the shapes, then Enter. A solid or a hole becomes flat drawing lines; J joins them back into one outline." },
   { id: "erase", key: COMMAND_OF.erase, label: "Erase", hint: "Click the shapes to erase, then Enter (or choose one and press Delete)." },
+  { id: "dist", key: COMMAND_OF.dist, label: "Measure", hint: "Measure between two points: click them (they snap to ends, middles, centres and crossings) or type them. The distance, the distance across (ΔX) and up (ΔY) and the angle show on the command line. Keeps going until Esc. Nothing is added to the drawing." },
+  { id: "area", key: COMMAND_OF.area, label: "Area", hint: "Click the corners round an area, then Enter (or click the first corner again): its area and perimeter show. Or type O and click a shape for its exact area and perimeter, arcs and rounded corners included (a line or arc gives its length). Holes inside a shape are not taken off. Nothing is added to the drawing." },
+  { id: "zoom", key: COMMAND_OF.zoom, label: "Zoom", hint: "Type E (or Enter) to show the whole plan. Scroll to zoom in and out; right-drag to pan.", hide: true },
   { id: "plate", key: COMMAND_OF.plate, label: "Plate", hint: "A plate under your placed parts in one step: type the margin beyond their boards (Enter keeps the last one, 5 mm at first), then Enter for all parts, or click the parts first. Their mounting holes go through it. It warns when a hole is closer than 1.2 mm to the edge. Round the corners afterwards with F, then P." },
 ];
-const KIND_NAME: Record<SkKind, string> = { poly: "Outline", rect: "Rectangle", circle: "Circle", wall: "Wall", line: "Line", arc: "Arc" };
+const KIND_NAME: Record<SkKind, string> = { poly: "Outline", rect: "Rectangle", circle: "Circle", wall: "Wall", line: "Line", arc: "Arc", text: "Text" };
 const shapeName = (s: SkShape) => s.name ?? (s.kind === "poly" && s.open ? "Polyline" : KIND_NAME[s.kind]);
 /** Shapes drawn point after point (each click adds one). */
 const multi = (k: SkKind | Special) => k === "line" || k === "poly" || k === "wall";
@@ -76,6 +94,7 @@ const segDist = (p: SkPt, a: SkPt, b: SkPt) => {
   return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
 };
 const f1 = (n: number) => (Math.round(n * 10) / 10).toString();
+const f2 = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
 
 type Props = {
   part: PartDef;
@@ -92,6 +111,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const [cursor, setCursor] = useState<SkPt | null>(null);
   /** The object snap the pointer is on (its marker is shown), if any. */
   const [snapHit, setSnapHit] = useState<SnapHit | null>(null);
+  /** Polar tracking: the increment angle, and the ray the pointer is on (shown dashed), if any. */
+  const [polarInc, setPolarInc] = useState<number>(POLAR_DEFAULT);
+  const [polarHit, setPolarHit] = useState<{ from: SkPt; hit: PolarHit } | null>(null);
   const [typed, setTyped] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag>(null);
@@ -107,6 +129,10 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const [chamferD, setChamferD] = useState<[number, number] | undefined>(undefined);
   const [plateM, setPlateM] = useState<number | undefined>(undefined);
   const [polyN, setPolyN] = useState<number | undefined>(undefined);
+  const [textH, setTextH] = useState<number | undefined>(undefined);
+  const [hatchSet, setHatchSet] = useState<HatchSet | undefined>(undefined);
+  /** Put the hatching in the DXF too (off: a laser would cut every hatch line). */
+  const [dxfHatch, setDxfHatch] = useState(false);
   /** Put the dimensions in the DXF too (off: a cutting file, so a laser cutter never cuts them). */
   const [dxfDims, setDxfDims] = useState(false);
   /** A DXF file being opened: its window is over the board until it is added or cancelled. */
@@ -140,11 +166,11 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   }, []);
 
   // ---- commands (lib/workshop/sketch-commands): every click, typed entry, Enter and Esc goes through run()
-  const board: Board = { sk, tool, draft, last, offsetD, filletR, chamferD, plateM, polyN, sel, layer: curLayer };
+  const board: Board = { sk, tool, draft, last, offsetD, filletR, chamferD, plateM, polyN, sel, layer: curLayer, textH, hatchSet };
   // The latest board and typed text, updated at once by every key and click: keys typed faster than the
   // screen redraws (or sent by a test) must never be lost or read stale. Synced after every render.
   const live = useRef<{ board: Board; typed: string; hist: History<Sketch> } | null>(null);
-  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last, offsetD, filletR, chamferD, plateM, polyN, sel, layer: curLayer }, typed, hist }; });
+  useLayoutEffect(() => { live.current = { board: { sk, tool, draft, last, offsetD, filletR, chamferD, plateM, polyN, sel, layer: curLayer, textH, hatchSet }, typed, hist }; });
   const latest = () => (live.current ??= { board, typed, hist });
   const setHist = (h: History<Sketch>) => { latest().hist = h; setHistState(h); };
   const setText = (t: string) => { latest().typed = t; setTyped(t); };
@@ -180,11 +206,12 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     if (echo !== undefined) setLog((l) => [...l.slice(-3), `${prev.tool === "select" && !prev.draft ? "Command" : TOOLS.find((t) => t.id === prev.tool)?.label}: ${echo}`]);
     if (s.undo) { setMsg(undoMsg(undo())); return; }
     if (s.redo) { setMsg(redoMsg(redo())); return; }
+    if (s.zoom) fitPlan(visibleSketch(s.board.sk).shapes);
     // New shapes go on the current layer (copies and offsets keep their source's); dimensions of erased shapes go.
     const b = s.board.sk !== prev.sk ? { ...s.board, sk: pruneDims(s.keepLayers ? s.board.sk : layerNewShapes(prev.sk, s.board.sk, s.board.layer)) } : s.board;
     if (b.sk !== prev.sk) commit(b.sk);
     L.board = b;
-    setTool(b.tool); setDraft(b.draft); setLast(b.last); setOffsetD(b.offsetD); setFilletR(b.filletR); setChamferD(b.chamferD); setPlateM(b.plateM); setPolyN(b.polyN); setCurLayer(b.layer);
+    setTool(b.tool); setDraft(b.draft); setLast(b.last); setOffsetD(b.offsetD); setFilletR(b.filletR); setChamferD(b.chamferD); setPlateM(b.plateM); setPolyN(b.polyN); setCurLayer(b.layer); setTextH(b.textH); setHatchSet(b.hatchSet);
     if (s.made) setSel(s.made);
     else if (b.sel === null || !b.sk.shapes.some((x) => x.id === b.sel)) setSel(null);
     setMsg(s.msg ?? null);
@@ -206,11 +233,17 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   const shownSk = useMemo(() => visibleSketch(sk), [sk]);
   const snapPts = useMemo(() => snapPoints(shownSk), [shownSk]);
   /** Where a pointer position lands: on an object snap within 10 px, else on the grid / ortho / angle steps. */
-  const snapAt = (raw: SkPt, from: SkPt | null): { p: SkPt; hit: SnapHit | null } => {
+  const snapAt = (raw: SkPt, from: SkPt | null): { p: SkPt; hit: SnapHit | null; polar?: { from: SkPt; hit: PolarHit } } => {
     const hit = osOn ? findSnap(snapPts, raw, 10 / k, osKinds, draft?.pts ?? []) : null;
     if (hit) return { p: hit.pt, hit };
     const m: SnapMode = shift ? "ortho" : mode;
-    return { p: snap(raw, sk.grid, draft && (multi(draft.kind) || draft.kind === "mirror") ? from : null, m), hit: null };
+    const base = draft && (multi(draft.kind) || draft.kind === "mirror" || draft.kind === "dist" || draft.kind === "area" || (draft.kind === "stretch" && draft.pts.length === 3)) ? from : null;
+    if (m === "polar") {
+      // Polar tracking: on a tracking ray only when the pointer is near one; otherwise free (on the grid).
+      const ph = base ? polarTrack(raw, base, polarInc, sk.grid) : null;
+      return ph ? { p: ph.p, hit: null, polar: { from: base!, hit: ph } } : { p: snap(raw, sk.grid, null, "free"), hit: null };
+    }
+    return { p: snap(raw, sk.grid, base, m), hit: null };
   };
   const snapPt = (raw: SkPt, from: SkPt | null): SkPt => snapAt(raw, from).p;
 
@@ -237,6 +270,8 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       // F8: ortho on / off, F3: object snaps on / off; both work in the middle of a command.
       if (e.key === "F8") { e.preventDefault(); setMode((m) => (m === "ortho" ? "angle" : "ortho")); return; }
+      // F10: polar tracking on / off (off goes back to the 15° steps).
+      if (e.key === "F10") { e.preventDefault(); setMode((m) => (m === "polar" ? "angle" : "polar")); setPolarHit(null); return; }
       if (e.key === "F3") { e.preventDefault(); setOs(!osOn, osKinds); setSnapHit(null); return; }
       const L = latest();
       if (e.key === "Escape") {
@@ -245,6 +280,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         if (!L.board.draft && L.board.tool === "select") setSel(null);
         run(cancel(L.board)); return;
       }
+      // Typing the words of a text: every character counts, spaces too; only Enter ends it.
+      const words = L.board.draft?.kind === "text" && L.board.draft.th !== undefined && L.board.draft.ang !== undefined;
+      if (words && e.key.length === 1) { e.preventDefault(); setText((L.typed + e.key).slice(0, 200)); return; }
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); const t = L.typed; setText(""); run(textInput(L.board, t, cursor, next, newId), t || "Enter"); return; }
       if (e.key === "Backspace" && L.typed) { e.preventDefault(); setText(L.typed.slice(0, -1)); return; }
       if ((e.key === "Delete" || e.key === "Backspace") && sel && !drawing(L.board.draft)) { e.preventDefault(); const why = lockedWhy(L.board.sk, L.board.sk.shapes.find((x) => x.id === sel)); if (why) { setMsg({ kind: "error", text: why }); return; } commit({ ...L.board.sk, shapes: without(L.board.sk.shapes, sel) }); setSel(null); return; }
@@ -313,7 +351,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     // And a click on the very spot of the same part placed earlier.
     if (d?.kind === "insert" && b.sk.shapes.some((s) => s.comp?.role === "outline" && s.comp.id === d.part && dist([Math.min(s.pts[0][0], s.pts[1][0]), Math.min(s.pts[0][1], s.pts[1][1])], p) < 1e-6)) return;
     // Offset: a click first picks the shape (exactly where it is, not snapped), then shows the side.
-    if (d?.kind === "offset" && d.dist && !d.target) { run(pickShape(b, hitShape(raw)?.id)); return; }
+    if (d?.kind === "offset" && (d.dist || d.through) && !d.target) { run(pickShape(b, hitShape(raw)?.id)); return; }
+    // Path array: a click picks the path, exactly where clicked.
+    if (d?.kind === "array" && d.pathA && !d.target) { run(arrayPathPick(b, hitShape(raw)?.id)); return; }
     // Fillet: a click on (within 10 px of) a corner rounds it; otherwise it picks the shape (a line,
     // or with P a whole shape). Exactly where clicked, not snapped.
     if (d?.kind === "fillet" || d?.kind === "chamfer") {
@@ -327,10 +367,17 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       run((d.kind === "fillet" ? filletPick : chamferPick)(b, best ? { ...best, at: raw } : { id: hitShape(raw, (s) => !s.comp)?.id, at: raw }, newId));
       return;
     }
+    // Area: after O a click measures the shape under the pointer; a click on the first corner measures the corners.
+    if (d?.kind === "area" && d.obj) { run(areaPick(b, hitShape(raw)?.id)); return; }
+    if (d?.kind === "area" && d.pts.length >= 3 && dist(p, d.pts[0]) * k < 10) { run(areaClose(b)); return; }
+    // Hatch: the smallest closed shape round the point, exactly where clicked.
+    if (d?.kind === "hatch") { run(hatchPick(b, hitShape(raw, canHatch)?.id, newId)); return; }
     // Plate: a click picks the part under the pointer (or leaves it out again).
     if (d?.kind === "plate") { run(platePick(b, hitShape(raw)?.id)); return; }
     // Dimension: a click on an edge, circle or arc picks it (exactly where clicked); then a click places the line.
     if (d?.kind === "dim") { run(d.dimT ? pointInput(b, raw, next, newId) : dimPick(b, pickDimTarget(visibleSketch(b.sk), raw, 10 / k))); return; }
+    // Break: the first click picks the nearest edge, exactly where clicked; the second point snaps.
+    if (d?.kind === "break" && !d.target) { run(breakPick(b, trimPick(visibleSketch(b.sk), raw, 10 / k), raw)); return; }
     // Trim: the piece under the pointer, exactly where clicked.
     if (d?.kind === "trim") { run(trimClick(b, raw, 10 / k, newId)); return; }
     // Extend: the end nearest to the pointer.
@@ -352,9 +399,9 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       setSk({ ...drag.before, grid: sk.grid, shapes: drag.before.shapes.map((s) => (moves(s) ? { ...s, pts: s.pts.map((q, i) => (drag.vertex < 0 || drag.vertex === i ? mv(q) : q)) } : s)) });
       return;
     }
-    if (tool === "select" || tool === "trim" || tool === "extend") { setCursor(raw); setSnapHit(null); return; }
+    if (tool === "select" || tool === "trim" || tool === "extend") { setCursor(raw); setSnapHit(null); setPolarHit(null); return; }
     const at = snapAt(raw, draft?.pts.at(-1) ?? null);
-    setCursor(at.p); setSnapHit(at.hit);
+    setCursor(at.p); setSnapHit(at.hit); setPolarHit(at.polar ?? null);
   };
   // A drag is one command: recorded once, when the button is let go, and only if something moved.
   const onUp = () => { setPan(null); if (drag && sk !== drag.before) commit(sk, undefined, drag.before); setDrag(null); };
@@ -363,7 +410,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     setView({ k: nk, cx: at[0] - (at[0] - cx) * (k / nk), cy: at[1] - (at[1] - cy) * (k / nk) });
   };
   const exportPlan = (kind: "dxf" | "svg") => {
-    const text = kind === "dxf" ? planDxf(sk, { dims: dxfDims }) : planSvg(sk, { title: part.name });
+    const text = kind === "dxf" ? planDxf(sk, { dims: dxfDims, hatch: dxfHatch }) : planSvg(sk, { title: part.name, hatch: true });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type: kind === "dxf" ? "application/dxf" : "image/svg+xml" }));
     a.download = `${(part.name || "plan").replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "") || "plan"}-plan.${kind}`;
@@ -430,7 +477,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
   /** Shapes that rise into the solid (lines, arcs and open polylines stay flat). */
   // A part's holes with no plate round them make nothing.
   // A part's mounting holes are never solids (on their own they make nothing).
-  const solids = valid.filter((s) => !isFlat(s) && s.comp?.role !== "hole");
+  const solids = valid.filter((s) => (!isFlat(s) && s.comp?.role !== "hole") || (s.kind === "text" && s.relief?.mode === "raise"));
 
   const done = () => { onDone(made); };
   // Typing "12" into a height field is one change, not two.
@@ -516,14 +563,16 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     if (draft?.kind === "offset") {
       // The picked shape highlighted, and its copy where it would go for the side the pointer is on.
       const src = draft.target ? sk.shapes.find((x) => x.id === draft.target) : undefined;
-      if (!src || !cursor || !draft.dist) return null;
-      const r = offsetShape(src, draft.dist, cursor, () => "ghost");
+      if (!src || !cursor || !(draft.dist || draft.through)) return null;
+      // Through: the copy passes through the pointer.
+      const path = draft.through ? pathOf(src) : null, far = path ? nearestOn(path, cursor).d : draft.dist!;
+      const r = far >= 0.01 ? offsetShape(src, far, cursor, () => "ghost") : { error: "" };
       const line = (s: SkShape, cls: string) => shapeLines(s).map((l, j) => { const P = l.closed ? "polygon" : "polyline"; return <P key={`${cls}${j}`} points={l.pts.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} className={cls} />; });
       const [sx, sy] = toS(cursor);
       return <g className="ws-sk-ghost" data-testid="sk-offset-ghost">
         {line(src, "picked")}
         {"shape" in r ? line(r.shape, "") : null}
-        <text x={sx + 12} y={sy + 18} className="ws-sk-live">{"shape" in r ? `offset ${f1(draft.dist)} mm` : r.error}</text>
+        <text x={sx + 12} y={sy + 18} className="ws-sk-live">{"shape" in r ? `offset ${f1(far)} mm` : r.error}</text>
       </g>;
     }
     if (draft && (draft.kind === "move" || draft.kind === "copy" || draft.kind === "rotate") && draft.chosen && draft.pts.length && cursor) {
@@ -576,6 +625,64 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         <text x={sx + 12} y={sy + 18} className="ws-sk-live">{draft.flats ? "flats" : "corners"} R {f1(dist(cursor, draft.pts[0]))} mm</text>
       </g>;
     }
+    if (draft?.kind === "stretch" && draft.pts.length && (cursor || draft.pts.length > 1)) {
+      // The crossing window, then the shapes as they would be stretched for the pointer.
+      const a = draft.pts[0], b2 = draft.pts.length > 1 ? draft.pts[1] : cursor!, [ax, ay] = toS(a), [bx, by] = toS(b2);
+      let ghost: SkShape[] = [];
+      if (draft.pts.length === 3 && cursor) {
+        const r = stretchShapes(sk, a, b2, [cursor[0] - draft.pts[2][0], cursor[1] - draft.pts[2][1]]);
+        if ("sketch" in r) ghost = r.sketch.shapes.filter((x, i) => x !== sk.shapes[i]);
+      }
+      return <g className="ws-sk-ghost" data-testid="sk-stretch-ghost">
+        <rect x={Math.min(ax, bx)} y={Math.min(ay, by)} width={Math.abs(bx - ax)} height={Math.abs(by - ay)} className="ws-sk-window" />
+        {ghost.flatMap((x, i) => shapeLines(x).map((l, j) => { const P = l.closed ? "polygon" : "polyline"; return <P key={`${i}.${j}`} points={l.pts.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} />; }))}
+        {draft.pts.length === 3 && cursor ? <line x1={toS(draft.pts[2])[0]} y1={toS(draft.pts[2])[1]} x2={toS(cursor)[0]} y2={toS(cursor)[1]} className="ws-sk-rubber" /> : null}
+      </g>;
+    }
+    if (draft?.kind === "break" && draft.target && cursor) {
+      // The piece the second point would take out, in red.
+      const r = breakAt(sk, draft.target, draft.pts[0], cursor, () => "ghost");
+      const [sx, sy] = toS(cursor);
+      return <g data-testid="sk-break-ghost">
+        {"sketch" in r && r.removed.length > 1 ? <polyline points={r.removed.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} fill="none" stroke="#ff6b6b" strokeWidth={4} strokeLinecap="round" pointerEvents="none" /> : null}
+        {"error" in r ? <text x={sx + 12} y={sy + 18} className="ws-sk-live">{r.error}</text> : null}
+      </g>;
+    }
+    if (draft?.kind === "ellipse" && draft.pts.length && cursor) {
+      const [c] = draft.pts, e = draft.pts[1] ?? cursor, a = dist(c, e), [sx, sy] = toS(cursor);
+      const minor = draft.pts[1] && a > 1e-9 ? Math.abs((e[0] - c[0]) * (cursor[1] - c[1]) - (e[1] - c[1]) * (cursor[0] - c[0])) / a : null;
+      return <g className="ws-sk-ghost" data-testid="sk-ellipse-ghost">
+        {minor && minor > 0.05 ? <polygon points={ellipsePoints(c, e, minor, 0.2).map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} /> : null}
+        <line x1={toS(c)[0]} y1={toS(c)[1]} x2={toS(e)[0]} y2={toS(e)[1]} className="ws-sk-rubber" />
+        <text x={sx + 12} y={sy - 10} className="ws-sk-live">{minor !== null ? `${f2(2 * a)} × ${f2(2 * minor)} mm` : `half-axis ${f2(a)} mm`}</text>
+      </g>;
+    }
+    if (draft?.kind === "text" && draft.pts.length) {
+      // The height or angle being shown, then the words as they are typed.
+      const base = draft.pts[0], c = cursor ?? base, [bx, by] = toS(base), [sx, sy] = toS(c);
+      const h = draft.th ?? dist(base, c), ang = draft.ang ?? (draft.th !== undefined && dist(base, c) > 1e-9 ? angleOf(base, c) : 0);
+      const words = draft.th !== undefined && draft.ang !== undefined ? typed : "TEXT";
+      const strokes = h >= 0.5 ? textStrokes({ pts: textPoints(base, h, ang), text: words || " " }) : [];
+      return <g className="ws-sk-ghost" data-testid="sk-text-ghost">
+        {strokes.map((st, i) => <polyline key={i} points={st.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} />)}
+        {draft.ang === undefined ? <line x1={bx} y1={by} x2={sx} y2={sy} className="ws-sk-rubber" /> : null}
+        {draft.ang === undefined ? <text x={sx + 12} y={sy - 10} className="ws-sk-live">{draft.th === undefined ? `height ${f2(h)} mm` : `${f2(ang)}°`}</text> : null}
+      </g>;
+    }
+    if (draft?.kind === "dist" || draft?.kind === "area") {
+      // What is being measured: the points so far to the pointer, or the last result, until the next one.
+      const live = draft.pts.length ? (cursor && !draft.obj ? [...draft.pts, cursor] : draft.pts) : draft.shown ?? [];
+      if (live.length < 2) return null;
+      const scr = live.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" "), end = toS(live.at(-1)!);
+      let label: string;
+      if (draft.kind === "dist") { const m = measureDist(live[0], live[1]); label = `${f2(m.dist)} mm · ΔX ${f2(m.dx)} · ΔY ${f2(m.dy)} · ${f2(m.angle)}°`; }
+      else label = live.length >= 3 ? `${areaText(pointsArea(live).area)} · perimeter ${f2(pointsArea(live).perimeter)} mm` : `${f2(dist(live[0], live[1]))} mm`;
+      return <g className="ws-sk-measure" data-testid="sk-measure-ghost">
+        {draft.kind === "area" && live.length >= 3 ? <polygon points={scr} /> : <polyline points={scr} />}
+        {live.map((q, i) => { const [x, y] = toS(q); return <circle key={i} cx={x} cy={y} r={3} />; })}
+        <text x={end[0] + 12} y={end[1] - 10} className="ws-sk-live">{label}</text>
+      </g>;
+    }
     if (draft?.kind === "insert") {
       // The part as it will be placed, with its lower-left corner at the pointer.
       const d = draft.part ? partData(draft.part) : undefined;
@@ -626,6 +733,12 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
 
   /** One row per placed component (on its first piece): its name, how it is fixed, and its holes. */
   /** The layer a shape (a placed part as a whole) is on, changeable. */
+  // An open menu keeps every key typed (the page never sees them), so a command typed after choosing a row
+  // would be lost. The first click on a row only chooses it; its menus open once it is chosen.
+  const chooseFirst = (e: React.MouseEvent, id: string, chosen: boolean) => {
+    if (chosen || !(e.target instanceof HTMLSelectElement)) return;
+    e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); setSel(id);
+  };
   const layerSelect = (s: SkShape, i: number, label: string) => <select value={layerOf(s)} onClick={(e) => e.stopPropagation()} onChange={(e) => { const why = lockedWhy(sk, s); if (why) { setMsg({ kind: "error", text: why }); return; } commit(moveToLayer(sk, [s.id], e.target.value)); }}
     aria-label={`${label}: layer`} title="The layer it is on" data-testid={`sk-layer-of-${i}`} className={isHiddenShape(sk, s) ? "ws-sk-hiddenrow" : undefined}>{layerList(sk).map((l) => <option key={l.name} value={l.name}>{l.name}{l.hidden ? " (hidden)" : ""}{l.locked ? " (locked)" : ""}</option>)}</select>;
   const partRow = (s: SkShape, i: number) => {
@@ -637,7 +750,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     const sizes = [...new Set(holes.map((h) => (h.comp?.boardD ? plateHole(h.comp.boardD, mount).label : "")).filter(Boolean))].join(" / ");
     const nThrough = holes.filter((h) => holeHasPlate(resolved, h.id)).length;
     const todo = d ? unverified(d).filter((x) => x === "mounting holes" || x === "board outline") : [];
-    return <li key={g} className={`ws-sk-part${selGroup === g ? " sel" : ""}`} onClick={() => setSel(s.id)} data-testid={`sk-part-${i}`}>
+    return <li key={g} className={`ws-sk-part${selGroup === g ? " sel" : ""}`} onMouseDownCapture={(e) => chooseFirst(e, s.id, selGroup === g)} onClick={() => setSel(s.id)} data-testid={`sk-part-${i}`}>
       <span className="ws-sk-name">{i + 1}. {d?.name ?? c.id}{todo.length ? <span className="pcb-warn" title={`Not verified in the data: ${todo.join(", ")}. Measure your part before printing.`} data-testid={`sk-unverified-${i}`}> ⚠ not verified</span> : null}</span>
       {holes.length ? <>
         <select value={mount} onClick={(e) => e.stopPropagation()} onChange={(e) => commit({ ...sk, shapes: setGroupMount(sk.shapes, g, e.target.value as Mount) })} aria-label={`${d?.name ?? "Part"}: how it is fixed`} data-testid={`sk-part-mount-${i}`}>{MOUNTS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</select>
@@ -646,6 +759,28 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       {layerSelect(s, i, d?.name ?? "Part")}
       <button type="button" className="kit-clear" onClick={(e) => { e.stopPropagation(); commit({ ...sk, shapes: without(sk.shapes, s.id) }); }} aria-label={`Remove ${d?.name ?? "part"} ${i + 1}`}>✕</button>
     </li>;
+  };
+  /** A text in the shape list: its words, and flat, raised or engraved with depth and stroke width. */
+  const textRow = (s: SkShape, i: number) => {
+    const rel = s.relief, h = dist(s.pts[0], s.pts[1]), stroke = rel?.stroke ?? autoStroke(h), host = rel ? textHost(sk, s, resolved) : undefined;
+    const setRel = (r: SkShape["relief"]) => setShape(s.id, { relief: r });
+    const warn = !rel ? null
+      : rel.mode === "engrave" && !host ? "Draw it on a solid shape to engrave it."
+      : rel.mode === "engrave" && host && rel.depth >= host.h ? `${rel.depth} mm goes right through the ${host.h} mm shape: a stencil (the middles of A, B, O… fall out).`
+      : stroke < MIN_PRINT_STROKE ? `Strokes ${stroke} mm wide are too thin for a 0.4 mm nozzle: make them ${MIN_PRINT_STROKE} mm or more, or the letters taller.`
+      : null;
+    return <>
+      <input value={s.text ?? ""} maxLength={200} onClick={(e) => e.stopPropagation()} onChange={(e) => { if (e.target.value.trim()) setShape(s.id, { text: e.target.value }); }} aria-label={`Shape ${i + 1}: text`} data-testid={`sk-text-${i}`} />
+      <select value={rel?.mode ?? "flat"} onClick={(e) => e.stopPropagation()} onChange={(e) => { const m = e.target.value; setRel(m === "flat" ? undefined : { mode: m as "raise" | "engrave", depth: rel?.depth ?? 1, ...(rel?.stroke ? { stroke: rel.stroke } : {}) }); }}
+        aria-label={`Shape ${i + 1}: flat, raised or engraved`} title="Flat: a label on the drawing only. Raised: letters standing on the top of the solid under them. Engraved: cut down into it." data-testid={`sk-relief-${i}`}>
+        <option value="flat">flat label</option><option value="raise">raised</option><option value="engrave">engraved</option>
+      </select>
+      {rel ? <>
+        <label title={rel.mode === "raise" ? "How high the letters stand" : "How deep the letters are cut"}>{rel.mode === "raise" ? "up" : "down"} <input type="number" min={0.2} step={0.2} value={rel.depth} onChange={(e) => setRel({ ...rel, depth: Math.max(0.2, Number(e.target.value) || 0.2) })} aria-label={`Shape ${i + 1}: relief depth`} data-testid={`sk-relief-depth-${i}`} /></label>
+        <label title="Width of each stroke of the letters (empty: 15% of the letter height)">w <input type="number" min={0.2} step={0.1} value={rel.stroke ?? ""} placeholder={String(autoStroke(h))} onChange={(e) => { const v = Number(e.target.value); const { stroke: _s, ...rest } = rel; void _s; setRel(v > 0 ? { ...rest, stroke: Math.max(0.2, v) } : rest); }} aria-label={`Shape ${i + 1}: stroke width`} data-testid={`sk-relief-stroke-${i}`} /></label>
+      </> : null}
+      {warn ? <small className="pcb-warn" data-testid={`sk-relief-warn-${i}`}>{warn}</small> : null}
+    </>;
   };
   const hint = TOOLS.find((t) => t.id === tool)!.hint;
   const r = shown;
@@ -656,7 +791,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       <div className="ws-bp-bar">
         <b>Drawing board</b>
         <span className="ws-sk-tools" role="toolbar" aria-label="Drawing tools">
-          {TOOLS.map((t) => <button key={t.id} type="button" className={tool === t.id ? "active" : ""} aria-pressed={tool === t.id} onClick={() => pickTool(t.id)} title={t.id === "select" ? "Select (Esc)" : `${t.label}: type ${t.key} and Enter`} data-testid={`sk-tool-${t.id}`}>{t.label} <kbd>{t.key}</kbd></button>)}
+          {TOOLS.filter((t) => !t.hide).map((t) => <button key={t.id} type="button" className={tool === t.id ? "active" : ""} aria-pressed={tool === t.id} onClick={() => pickTool(t.id)} title={t.id === "select" ? "Select (Esc)" : `${t.label}: type ${t.key} and Enter`} data-testid={`sk-tool-${t.id}`}>{t.label} <kbd>{t.key}</kbd></button>)}
         </span>
         <label title="Place a real component on the plan (type I and its name)">Part <select value={draft?.kind === "insert" ? draft.part ?? "" : ""} onChange={(e) => { const id = e.target.value; e.target.blur(); if (!id) return; setText(""); run(startInsert(latest().board, id), PART_LIST.find((p) => p.id === id)?.typed); }} aria-label="Part to place" data-testid="sk-part">
           <option value="">choose…</option>
@@ -668,7 +803,8 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
           <label title="Object snaps on or off (F3)"><input type="checkbox" checked={osOn} onChange={(e) => setOs(e.target.checked, osKinds)} data-testid="sk-osnap" /> Snap to</label>
           {SNAP_KINDS.map((x) => <label key={x} title={`Snap to ${SNAP_NAME[x].toLowerCase()}s`} className={osOn ? "" : "off"}><input type="checkbox" checked={osKinds.includes(x)} onChange={(e) => setOs(osOn, e.target.checked ? SNAP_KINDS.filter((y) => y === x || osKinds.includes(y)) : osKinds.filter((y) => y !== x))} data-testid={`sk-os-${x}`} /> {SNAP_NAME[x].replace("Intersection", "Cross").replace("point", "")}</label>)}
         </span>
-        <label>Angle <select value={mode} onChange={(e) => setMode(e.target.value as SnapMode)} aria-label="Snap angle" data-testid="sk-snap"><option value="angle">15° steps</option><option value="ortho">Ortho 90° (F8)</option><option value="free">Free</option></select></label>
+        <label>Angle <select value={mode} onChange={(e) => setMode(e.target.value as SnapMode)} aria-label="Snap angle" data-testid="sk-snap"><option value="angle">15° steps</option><option value="polar">Polar tracking (F10)</option><option value="ortho">Ortho 90° (F8)</option><option value="free">Free</option></select></label>
+        {mode === "polar" ? <label title="Polar tracking: the pointer is pulled onto multiples of this angle when it comes near one">Every <select value={polarInc} onChange={(e) => setPolarInc(Number(e.target.value))} aria-label="Polar tracking angle" data-testid="sk-polar-inc">{POLAR_INCS.map((a) => <option key={a} value={a}>{a}°</option>)}</select></label> : null}
         <label title="Height of the next shape">Height <input type="number" min={0.2} step={1} value={next.h} onChange={(e) => setNext({ ...next, h: Math.max(0.2, Number(e.target.value) || 0.2) })} data-testid="sk-next-h" /></label>
         <label title="Height and thickness of the next wall">Wall <input type="number" min={0.2} step={1} value={next.wallH} onChange={(e) => setNext({ ...next, wallH: Math.max(0.2, Number(e.target.value) || 0.2) })} aria-label="Wall height" /> × <input type="number" min={0.4} step={0.5} value={next.thick} onChange={(e) => setNext({ ...next, thick: Math.max(0.4, Number(e.target.value) || 0.4) })} aria-label="Wall thickness" data-testid="sk-next-thick" /></label>
         <select value={next.op} onChange={(e) => setNext({ ...next, op: e.target.value as SkShape["op"] })} aria-label="Next shape: solid or hole" title="Automatic: a shape drawn inside another is a hole through it; a shape inside a hole is solid again" data-testid="sk-next-op"><option value="auto">Auto: inside = hole</option><option value="add">Always solid</option><option value="cut">Always a hole</option></select>
@@ -678,6 +814,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         <button type="button" onClick={() => dxfInput.current?.click()} title="Open a DXF drawing (AutoCAD, LibreCAD, Fusion 360, laser-cutting sites) and add it to this plan" data-testid="sk-open-dxf">Open DXF</button>
         <input ref={dxfInput} type="file" accept=".dxf" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void openDxf(f); }} aria-label="DXF file" data-testid="sk-dxf-file" />
         <button type="button" onClick={() => exportPlan("dxf")} disabled={!sk.shapes.length} title="Download the plan as DXF (millimetres, 1:1) for a laser cutter, CNC router or other CAD. Holes are exactly as drawn (no print compensation); placed parts' outlines are left out." data-testid="sk-export-dxf">Save DXF</button>
+        <label title="Put the hatching in the DXF (lines on their own HATCH layer; a solid fill is not written). Leave off for a laser cutter or CNC, so the hatch lines are not cut."><input type="checkbox" checked={dxfHatch} onChange={(e) => setDxfHatch(e.target.checked)} data-testid="sk-dxf-hatch" /> Hatch</label>
         <label title="Put the dimensions in the DXF (on their own DIMS layer). Leave off for a laser cutter or CNC, so they are not cut."><input type="checkbox" checked={dxfDims} onChange={(e) => setDxfDims(e.target.checked)} data-testid="sk-dxf-dims" /> Dims</label>
         <button type="button" onClick={() => exportPlan("svg")} disabled={!sk.shapes.length} title="Download the plan as SVG at 1:1 in millimetres" data-testid="sk-export-svg">Save SVG</button>
         <button type="button" className="ws-sk-done" onClick={done} disabled={!solids.length} title={solids.length ? undefined : "Draw a closed shape (rectangle, circle, closed polyline or wall) to make a solid"} data-testid="sk-done">Done: make 3D</button>
@@ -689,10 +826,20 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
           <svg ref={svgRef} width="100%" height="100%" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onLostPointerCapture={onUp} onPointerLeave={() => { setCursor(null); setSnapHit(null); }} onWheel={onWheel}
             onDoubleClick={() => { const b = latest().board, d = b.draft; if (d && multi(d.kind)) run(finish(b, false, next, newId)); }} onContextMenu={(e) => e.preventDefault()} data-testid="sk-plan" style={{ cursor: tool === "select" ? "default" : "crosshair" }}>
             <g className="ws-sk-grid">{grid}</g>
+            <g data-testid="sk-hatches">{shownHatches(shownSk).map((h) => {
+              if (h.pattern === "solid") return <path key={h.id} d={path(hatchRegion(sk, h.shape))} fillRule="evenodd" className="ws-sk-hatch solid" data-hatch={h.shape} />;
+              const ls = hatchLines(sk, h) ?? [];
+              return <g key={h.id} className="ws-sk-hatch" data-hatch={h.shape}>{ls.map(([a, b2], i) => { const [x1, y1] = toS(a), [x2, y2] = toS(b2); return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} />; })}</g>;
+            })}</g>
             {[...shownSk.shapes].sort((a, b) => Number(b.id === sel) - Number(a.id === sel)).map(shapeEl)}
             <g data-testid="sk-dims">{dimsEl(shownSk)}</g>
             {draftEl}
             {cursor && tool !== "select" ? (() => { const [x, y] = toS(cursor); return <g className="ws-sk-cursor"><line x1={x - 10} x2={x + 10} y1={y} y2={y} /><line x1={x} x2={x} y1={y - 10} y2={y + 10} /></g>; })() : null}
+            {polarHit && !snapHit && cursor && tool !== "select" ? (() => {
+              // Polar tracking: a dashed ray from the last point along the tracking angle, and its length and angle.
+              const [x1, y1] = toS(polarHit.from), [x2, y2] = toS(polarRayEnd(polarHit.from, polarHit.hit.ang, 4000 / k)), [cx, cy] = toS(cursor);
+              return <g className="ws-sk-polar" data-testid="sk-polar" data-ang={polarHit.hit.ang}><line x1={x1} y1={y1} x2={x2} y2={y2} /><text x={cx + 14} y={cy + 22}>{polarText(polarHit.hit)}</text></g>;
+            })() : null}
             {snapHit && tool !== "select" ? (() => {
               // The snap marker, shaped as in AutoCAD: square endpoint, triangle midpoint, circle centre, X intersection.
               const [x, y] = toS(snapHit.pt), s = 7;
@@ -722,10 +869,11 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
           <div className="ws-sk-3d" ref={host3d} data-testid="sk-3d"><button type="button" onClick={() => preview.current?.fit()} className="ws-sk-fit3d">Fit view</button></div>
           <p className="ws-sk-facts" data-testid="sk-facts" aria-live="polite">{!made.features.length ? (sk.shapes.some((s) => s.comp) ? "Parts are guides: draw a plate round them (a rectangle is fine) and their holes go through it." : sk.shapes.length ? "Only flat lines so far: close a polyline, or draw a rectangle, circle or wall, to make a solid." : "Nothing drawn yet.") : cur?.error ? <span className="pcb-bad">{cur.error}</span> : r ? <>{solidSize!.map(f1).join(" × ")} mm · {(r.volume / 1000).toFixed(2)} cm³ · {r.watertight ? <span className="pcb-ok">watertight</span> : <span className="pcb-bad">not watertight</span>}{!cur ? " · updating…" : ""}</> : "Building the solid…"}</p>
           <ul className="ws-sk-list" aria-label="Shapes" data-testid="sk-list">
-            {sk.shapes.map((s, i) => { if (s.comp) return partRow(s, i); const prob = shapeProblem(s); return <li key={s.id} className={s.id === sel ? "sel" : ""} onClick={() => setSel(s.id)}>
+            {sk.shapes.map((s, i) => { if (s.comp) return partRow(s, i); const prob = shapeProblem(s); return <li key={s.id} className={s.id === sel ? "sel" : ""} onMouseDownCapture={(e) => chooseFirst(e, s.id, s.id === sel)} onClick={() => setSel(s.id)}>
               <span className="ws-sk-name">{i + 1}. {shapeName(s)}{s.kind === "wall" ? (s.closed ? " (room)" : "") : ""}</span>
               {layerSelect(s, i, `Shape ${i + 1}`)}
-              {isFlat(s) ? <span className="pcb-muted" title="Lines, arcs and open polylines are drawing lines: they do not rise into the solid" data-testid={`sk-flat-${i}`}>flat drawing line</span> : <><select value={s.op} onChange={(e) => setShape(s.id, { op: e.target.value as SkShape["op"] })} aria-label={`Shape ${i + 1}: solid or hole`} data-testid={`sk-op-${i}`}>
+              {s.kind === "text" ? <>{textRow(s, i)}</>
+              : isFlat(s) ? <span className="pcb-muted" title="Lines, arcs and open polylines are drawing lines: they do not rise into the solid" data-testid={`sk-flat-${i}`}>flat drawing line</span> : <><select value={s.op} onChange={(e) => setShape(s.id, { op: e.target.value as SkShape["op"] })} aria-label={`Shape ${i + 1}: solid or hole`} data-testid={`sk-op-${i}`}>
                 {s.v === 2 && s.kind !== "wall" ? <option value="auto">auto: {isHole(s) ? "hole" : "solid"}</option> : null}
                 <option value="add">solid</option><option value="cut">hole</option>
               </select>

@@ -10,6 +10,7 @@
 // The measured value is always computed from the geometry, never stored, so a dimension can never
 // show a number the shape does not have.
 
+import { pruneHatches } from "./hatch";
 import { arcGeom, bulgeArc, dist, isBent, shapeProblem, type DimKind, type SkDim, type Sketch, type SkPt, type SkShape } from "./sketch";
 
 export type { DimKind, SkDim };
@@ -84,9 +85,10 @@ export function liveDims(sk: Sketch): SkDim[] {
   return (sk.dims ?? []).filter((d) => dimGeom(sk, d));
 }
 export function pruneDims(sk: Sketch): Sketch {
-  if (!sk.dims?.length) return sk;
+  // Hatches of shapes that are gone go the same way.
+  if (!sk.dims?.length) return pruneHatches(sk);
   const dims = liveDims(sk);
-  return dims.length === sk.dims.length ? sk : { ...sk, dims };
+  return pruneHatches(dims.length === sk.dims.length ? sk : { ...sk, dims });
 }
 
 /** Which kinds of dimension fit a shape's edge or rim. */

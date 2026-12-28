@@ -14,14 +14,15 @@
 
 import { dimGeom, liveDims } from "./dims";
 import { visibleSketch } from "./layers";
-import { arcGeom, bulgeArc, corners, DEFAULT_LAYER, dist, isFlat, layerOf, resolveSketch, shapeProblem, wallPolys, type Sketch, type SkPt, type SkShape } from "./sketch";
+import { hatchLines, shownHatches } from "./hatch";
+import { arcGeom, bulgeArc, corners, DEFAULT_LAYER, dist, isFlat, layerOf, resolveSketch, shapeLines, shapeProblem, wallPolys, type Sketch, type SkPt, type SkShape } from "./sketch";
 
 /** What a piece is (its colour, and its DXF layer on the Default drawing layer). */
-export type PlanLayer = "OUTLINE" | "HOLES" | "LINES" | "GUIDES" | "DIMS";
+export type PlanLayer = "OUTLINE" | "HOLES" | "LINES" | "GUIDES" | "DIMS" | "HATCH";
 /** The DXF layer for a piece: its role, after its drawing layer's name unless that is Default. */
 export const dxfLayer = (drawing: string, role: PlanLayer) => (drawing === DEFAULT_LAYER ? role : `${drawing.toUpperCase()}_${role}`);
 /** The role a DXF layer name ends with. */
-export const roleOf = (layer: string): PlanLayer => (layer.match(/(OUTLINE|HOLES|LINES|GUIDES|DIMS)$/)?.[1] ?? "LINES") as PlanLayer;
+export const roleOf = (layer: string): PlanLayer => (layer.match(/(OUTLINE|HOLES|LINES|GUIDES|DIMS|HATCH)$/)?.[1] ?? "LINES") as PlanLayer;
 /** One polyline vertex; `bulge` is the arc to the next vertex: tan(sweep / 4), positive = anticlockwise, 0 = straight. */
 export type PlanVertex = { p: SkPt; bulge: number };
 /** `layer`: the DXF layer name (see dxfLayer). */
@@ -35,8 +36,8 @@ export type PlanEntity =
   | { type: "text"; layer: string; at: SkPt; h: number; text: string; angle: number };
 
 /** Colours (AutoCAD colour index): white, red, green, grey. */
-export const LAYER_COLOUR: Record<PlanLayer, number> = { OUTLINE: 7, HOLES: 1, LINES: 3, GUIDES: 8, DIMS: 5 };
-const SVG_COLOUR: Record<PlanLayer, string> = { OUTLINE: "#000000", HOLES: "#ff0000", LINES: "#008000", GUIDES: "#999999", DIMS: "#0050c8" };
+export const LAYER_COLOUR: Record<PlanLayer, number> = { OUTLINE: 7, HOLES: 1, LINES: 3, GUIDES: 8, DIMS: 5, HATCH: 9 };
+const SVG_COLOUR: Record<PlanLayer, string> = { OUTLINE: "#000000", HOLES: "#ff0000", LINES: "#008000", GUIDES: "#999999", DIMS: "#0050c8", HATCH: "#8a8a8a" };
 /** Dimension text height and arrow length (mm). */
 const DIM_TEXT = 2.5, ARROW = 2;
 
@@ -70,6 +71,8 @@ export function shapeEntities(s: SkShape, layer: string): PlanEntity[] {
   if (shapeProblem(s)) return [];
   switch (s.kind) {
     case "line": return [{ type: "line", layer, a: s.pts[0], b: s.pts[1] }];
+    // Text: its strokes, as lines a laser or CNC can engrave in one pass.
+    case "text": return shapeLines(s).map((l) => ({ type: "poly", layer, v: straight(l.pts), closed: false }));
     case "circle": return [{ type: "circle", layer, c: s.pts[0], r: dist(s.pts[0], s.pts[1]) }];
     case "arc": {
       const g = arcGeom(s.pts[0], s.pts[1], s.pts[2]);
@@ -118,7 +121,7 @@ export function dimEntities(sk: Sketch): PlanEntity[] {
 }
 
 /** Everything on the plan, layered. Guides and dimensions are left out unless asked for. */
-export function planEntities(sk0: Sketch, opts: { guides?: boolean; dims?: boolean } = {}): PlanEntity[] {
+export function planEntities(sk0: Sketch, opts: { guides?: boolean; dims?: boolean; hatch?: boolean } = {}): PlanEntity[] {
   // Holes are worked out with every shape (a hidden plate still makes its holes holes); only what is shown is written.
   const res = resolveSketch(sk0), sk = visibleSketch(sk0), out: PlanEntity[] = [];
   for (const s of sk.shapes) {
@@ -130,6 +133,11 @@ export function planEntities(sk0: Sketch, opts: { guides?: boolean; dims?: boole
     out.push(...shapeEntities(s, dxfLayer(layerOf(s), layer)));
   }
   if (opts.dims) out.push(...dimEntities(sk));
+  // Hatch lines, on each shape's own HATCH layer (a solid fill has no lines to write).
+  if (opts.hatch) for (const h of shownHatches(sk0)) {
+    const layer = dxfLayer(layerOf(sk.shapes.find((s) => s.id === h.shape)!), "HATCH");
+    for (const [a, b] of hatchLines(sk0, h) ?? []) out.push({ type: "line", layer, a, b });
+  }
   return out;
 }
 
@@ -163,7 +171,7 @@ export function planBounds(es: PlanEntity[]): { min: SkPt; max: SkPt } | null {
 const num = (n: number) => { const s = (Math.round(n * 1e6) / 1e6).toString(); return s === "-0" ? "0" : s; };
 
 /** The plan as an R12 DXF document, in millimetres. */
-export function planDxf(sk: Sketch, opts: { guides?: boolean; dims?: boolean } = {}): string {
+export function planDxf(sk: Sketch, opts: { guides?: boolean; dims?: boolean; hatch?: boolean } = {}): string {
   const es = planEntities(sk, opts), b = planBounds(es) ?? { min: [0, 0] as SkPt, max: [0, 0] as SkPt };
   // The three main layers always; any other layer an entity is on.
   const layers = [...new Set<string>(["OUTLINE", "HOLES", "LINES", ...es.map((e) => e.layer)])];
@@ -206,7 +214,7 @@ export function planDxf(sk: Sketch, opts: { guides?: boolean; dims?: boolean } =
 }
 
 /** The plan as an SVG at 1:1 (its width and height in mm), Y up as on the board, with its dimensions unless `dims: false`. */
-export function planSvg(sk: Sketch, opts: { guides?: boolean; dims?: boolean; title?: string } = {}): string {
+export function planSvg(sk: Sketch, opts: { guides?: boolean; dims?: boolean; hatch?: boolean; title?: string } = {}): string {
   const es = planEntities(sk, { ...opts, dims: opts.dims !== false }), b = planBounds(es) ?? { min: [0, 0] as SkPt, max: [10, 10] as SkPt };
   const m = 2, x0 = b.min[0] - m, y1 = b.max[1] + m, w = b.max[0] - b.min[0] + 2 * m, h = b.max[1] - b.min[1] + 2 * m;
   const X = (x: number) => num(x - x0), Y = (y: number) => num(y1 - y);   // flip: SVG's Y runs down

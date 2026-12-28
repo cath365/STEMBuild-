@@ -12,17 +12,19 @@
 //   again (an island). Any shape can be switched to "add" (solid) or "cut" (hole) by hand.
 // Shapes without v: 2 (drawn before) build exactly as they always did.
 
+import { autoStroke, textReliefPolys, textStrokes, type TextRelief } from "./font";
 import type { Feature, PartDef } from "./cad";
 import { ensureCCW, offsetPolygon } from "@/lib/design/geometry";
 import { offsetPath } from "./path-offset";
 
 export type SkPt = [number, number];
-export type SkKind = "poly" | "rect" | "circle" | "wall" | "line" | "arc";
+export type SkKind = "poly" | "rect" | "circle" | "wall" | "line" | "arc" | "text";
 export type SkShape = {
   id: string; kind: SkKind;
   /**
    * poly / wall: the points; rect: two opposite corners; circle: centre and a point on the rim;
-   * line: its two ends; arc: start, a point on the arc, end.
+   * line: its two ends; arc: start, a point on the arc, end; text: the start of the baseline and the top of
+   * the letters above it (lib/workshop/font).
    */
   pts: SkPt[];
   /** Polylines only: an open polyline (no area: it stays a flat drawing line). Closed when absent. */
@@ -55,7 +57,14 @@ export type SkShape = {
   comp?: CompRef;
   /** The drawing layer it is on (lib/workshop/layers); none: the Default layer. */
   layer?: string;
+  /** Text only: what it says. */
+  text?: string;
+  /** Text only: raised from, or engraved into, the top of the solid under it (none: a flat label). */
+  relief?: TextRelief;
 };
+/** Hatching (HATCH) inside a closed shape, which it follows; shapes inside that shape (islands) stay clear. */
+export type SkHatch = { id: string; shape: string; pattern: HatchPattern; /** Line spacing (mm). */ gap: number; /** Line angle (degrees). */ ang: number };
+export type HatchPattern = "lines" | "cross" | "solid";
 export type CompRef = {
   /** The component's data id (data/components/*.json). */
   id: string;
@@ -94,7 +103,7 @@ export const layerOf = (s: SkShape) => s.layer ?? DEFAULT_LAYER;
 const layerFlag = (sk: Sketch, s: SkShape, f: "hidden" | "locked") => !!sk.layers?.some((l) => l.name === layerOf(s) && l[f]);
 export const isHiddenShape = (sk: Sketch, s: SkShape) => layerFlag(sk, s, "hidden");
 export const isLockedShape = (sk: Sketch, s: SkShape) => layerFlag(sk, s, "locked");
-export type Sketch = { shapes: SkShape[]; grid: number; dims?: SkDim[]; layers?: SkLayer[] };
+export type Sketch = { shapes: SkShape[]; grid: number; dims?: SkDim[]; layers?: SkLayer[]; hatches?: SkHatch[] };
 
 export const SKETCH_PREFIX = "sk-";
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -156,7 +165,7 @@ export function wallPolys(pts: SkPt[], t: number, closed: boolean): SkPt[][] {
  * Lines, arcs and open polylines have no area: they stay flat on the drawing (construction and
  * outline geometry, like AutoCAD's), are never raised into the solid and never make holes.
  */
-export const isFlat = (s: SkShape) => !!s.guide || s.kind === "line" || s.kind === "arc" || (s.kind === "poly" && !!s.open);
+export const isFlat = (s: SkShape) => !!s.guide || s.kind === "line" || s.kind === "arc" || s.kind === "text" || (s.kind === "poly" && !!s.open);
 
 /** The circle through three points (centre, radius), or null when they are in a line. */
 export function circleThrough(a: SkPt, b: SkPt, c: SkPt): { c: SkPt; r: number } | null {
@@ -316,6 +325,7 @@ export function roundedPath(pts: SkPt[], radii: number[] | undefined, closed: bo
 /** How a shape is drawn on the plan: its lines, each closed or open. */
 export function shapeLines(s: SkShape): { pts: SkPt[]; closed: boolean }[] {
   if (s.kind === "line") return [{ pts: s.pts.slice(0, 2), closed: false }];
+  if (s.kind === "text") return textStrokes(s).map((pts) => ({ pts, closed: false }));
   if (s.kind === "arc") return s.pts.length === 3 ? [{ pts: arcPoints(s.pts[0], s.pts[1], s.pts[2]), closed: false }] : [];
   if (s.kind === "poly" && s.open) return [{ pts: hasRadii(s) || hasBends(s) ? roundedPath(s.pts, s.radii, false, false, 0.01, s.bulges) : s.pts, closed: false }];
   return outlinePolys(s).map((pts) => ({ pts, closed: true }));
@@ -327,7 +337,7 @@ export function shapePolys(s: SkShape): SkPt[][] {
 }
 /** The closed outline(s) a shape is drawn with, even when it is a guide (a component outline). */
 export function outlinePolys(s: SkShape): SkPt[][] {
-  if (s.kind === "line" || s.kind === "arc" || (s.kind === "poly" && s.open)) return [];
+  if (s.kind === "line" || s.kind === "arc" || s.kind === "text" || (s.kind === "poly" && s.open)) return [];
   switch (s.kind) {
     case "rect": {
       const [[x1, y1], [x2, y2]] = s.pts;
@@ -347,6 +357,8 @@ export function shapeProblem(s: SkShape): string | null {
   if (!isFlat(s) && !(s.h > 0)) return "Give it a height above 0 mm.";
   if (s.kind === "rect") { const [[x1, y1], [x2, y2]] = s.pts; if (Math.abs(x2 - x1) < 0.1 || Math.abs(y2 - y1) < 0.1) return "The rectangle has no area."; }
   if (s.kind === "circle" && dist(s.pts[0], s.pts[1]) < 0.05) return "The circle has no size.";
+  if (s.kind === "text" && (s.pts.length !== 2 || dist(s.pts[0], s.pts[1]) < 0.5)) return "Text needs a height of at least 0.5 mm.";
+  if (s.kind === "text" && !s.text?.trim()) return "The text is empty.";
   if (s.kind === "line" && (s.pts.length !== 2 || dist(s.pts[0], s.pts[1]) < 0.001)) return "The line has no length.";
   if (s.kind === "arc" && (s.pts.length !== 3 || !arcGeom(s.pts[0], s.pts[1], s.pts[2]))) return "No arc passes through these points (they are in a line, or the start is the end).";
   if (s.kind === "poly" && s.open && (s.pts.length < 2 || s.pts.slice(1).every((p) => dist(p, s.pts[0]) < 0.001))) return "A polyline needs at least 2 different points.";
@@ -491,6 +503,44 @@ export function sketchFeatures(sk: Sketch, opts: SketchBuild = {}): Feature[] {
     const grow = hole && s.kind !== "wall" && !s.comp ? Math.max(0, opts.holeComp ?? 0) / 2 : 0;
     out.push({ id, type: "outline", name: s.name ?? (s.kind === "wall" ? "Wall" : hole ? "Hole" : "Sketch"), polys: exactPolys(s, hole, grow), h, at: [0, 0, z], op });
   }
+  out.push(...textFeatures(sk, res));
+  return out;
+}
+
+/** The solid a text stands on or is engraved into: the smallest solid shape under the middle of its letters. */
+export function textHost(sk: Sketch, s: SkShape, res: Map<string, Resolved> = resolveSketch(sk)): SkShape | undefined {
+  const pts = textStrokes(s).flat();
+  if (!pts.length) return undefined;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), c: SkPt = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+  let best: SkShape | undefined, bestA = Infinity;
+  for (const a of sk.shapes) {
+    if (isFlat(a) || shapeProblem(a) || res.get(a.id)?.op !== "add" || a.comp) continue;
+    const polys = shapePolys(a);
+    let inside = false;
+    for (const poly of polys) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > c[1]) !== (yj > c[1]) && c[0] < ((xj - xi) * (c[1] - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    const area = Math.abs(polyArea(polys[0] ?? []));
+    if (inside && area < bestA) { best = a; bestA = area; }
+  }
+  return best;
+}
+/** Raised and engraved text: letters on the top of the solid under them, or cut down into it. After every other feature. */
+function textFeatures(sk: Sketch, res: Map<string, Resolved>): Feature[] {
+  const out: Feature[] = [];
+  for (const s of sk.shapes) {
+    if (s.kind !== "text" || !s.relief || shapeProblem(s)) continue;
+    const host = textHost(sk, s, res), top = host ? (host.z ?? 0) + host.h : (s.z ?? 0);
+    // Engraved text needs something to be cut into.
+    if (s.relief.mode === "engrave" && !host) continue;
+    const d = s.relief.depth, polys = textReliefPolys(s, s.relief.stroke ?? autoStroke(dist(s.pts[0], s.pts[1])));
+    if (!polys.length) continue;
+    // Raised letters sink 0.01 mm into the top so they fuse with it; an engraving starts 0.5 mm above the top so it cuts cleanly.
+    const raise = s.relief.mode === "raise", sunk = host && raise ? 0.01 : 0;
+    out.push({ id: `${SKETCH_PREFIX}${s.id}`, type: "outline", name: `Text "${s.text}"`, polys, union: true,
+      h: raise ? d + sunk : d + 0.5, at: [0, 0, raise ? top - sunk : top - d], op: raise ? "add" : "cut" });
+  }
   return out;
 }
 
@@ -520,7 +570,7 @@ export function forPrinting(part: PartDef, comp: number): PartDef {
 /** Lengths of every straight edge of a shape, for the dimensions shown on the plan. */
 export function edgeLengths(s: SkShape): { a: SkPt; b: SkPt; len: number }[] {
   if (s.kind === "circle") return [];
-  if (s.kind === "arc") return [];
+  if (s.kind === "arc" || s.kind === "text") return [];
   const p = s.kind === "rect" ? outlinePolys(s)[0] : s.pts;
   const closed = s.kind === "wall" ? !!s.closed : s.kind !== "line" && !s.open;
   const out: { a: SkPt; b: SkPt; len: number }[] = [];
@@ -555,16 +605,18 @@ export function cleanSketch(raw: unknown): Sketch | undefined {
   }
   const shapes = d.shapes.slice(0, MAX_SHAPES).flatMap((x): SkShape[] => {
     const s = x as Record<string, unknown>;
-    if (!s || typeof s.id !== "string" || !/^[\w-]{1,40}$/.test(s.id) || !["poly", "rect", "circle", "wall", "line", "arc"].includes(s.kind as string)) return [];
+    if (!s || typeof s.id !== "string" || !/^[\w-]{1,40}$/.test(s.id) || !["poly", "rect", "circle", "wall", "line", "arc", "text"].includes(s.kind as string)) return [];
     const pts = Array.isArray(s.pts) ? s.pts.slice(0, 1000).map(pt).filter((p): p is SkPt => !!p) : [];
     const kind = s.kind as SkKind;
     if ((kind === "rect" || kind === "circle" || kind === "line") && pts.length !== 2) return [];
     if (kind === "arc" && pts.length !== 3) return [];
+    if (kind === "text" && (pts.length !== 2 || typeof s.text !== "string" || !s.text.trim())) return [];
     const v2 = s.v === 2;
     return [{ id: s.id, kind, pts, h: num(s.h, 0, 100000, 10), op: s.op === "cut" ? "cut" : s.op === "auto" && v2 ? "auto" : "add", ...(v2 ? { v: 2 as const } : {}),
       ...(s.closed === true ? { closed: true } : {}), ...(kind === "poly" && s.open === true ? { open: true as const } : {}), ...(s.z !== undefined ? { z: num(s.z, -100000, 100000, 0) } : {}),
       ...(kind === "wall" ? { thick: num(s.thick, 0.1, 10000, 4) } : {}), ...(typeof s.name === "string" ? { name: s.name.slice(0, 60) } : {}),
       ...(s.guide === true ? { guide: true as const } : {}), ...(cleanComp(s.comp) ?? {}),
+      ...(kind === "text" ? { text: (s.text as string).slice(0, MAX_TEXT), ...cleanRelief(s.relief) } : {}),
       ...(typeof s.layer === "string" && s.layer !== DEFAULT_LAYER && LAYER_NAME.test(s.layer) && layers.some((l) => l.name === s.layer) ? { layer: s.layer } : {}),
       // Rounded corners: one radius per point, each a number from 0 up; anything else is dropped.
       ...(kind === "poly" && Array.isArray(s.radii) && s.radii.length === pts.length && s.radii.every((r) => typeof r === "number" && Number.isFinite(r) && r >= 0 && r <= 100000) && (s.radii as number[]).some((r) => r > 0)
@@ -573,8 +625,32 @@ export function cleanSketch(raw: unknown): Sketch | undefined {
       ...(kind === "poly" && Array.isArray(s.bulges) && s.bulges.length === pts.length && s.bulges.every((b) => typeof b === "number" && Number.isFinite(b) && Math.abs(b) <= MAX_BULGE) && (s.bulges as number[]).some((b) => b !== 0)
         ? { bulges: (s.bulges as number[]).slice() } : {}) }];
   });
-  const dims = cleanDims(d.dims, shapes);
-  return { shapes, grid: num(d.grid, 0, 1000, 5), ...(dims ? { dims } : {}), ...(layers.length ? { layers } : {}) };
+  const dims = cleanDims(d.dims, shapes), hatches = cleanHatches(d.hatches, shapes);
+  return { shapes, grid: num(d.grid, 0, 1000, 5), ...(dims ? { dims } : {}), ...(layers.length ? { layers } : {}), ...(hatches ? { hatches } : {}) };
+}
+/** A text's relief read from a file, checked. */
+function cleanRelief(raw: unknown): { relief: TextRelief } | Record<string, never> {
+  const r = raw as Record<string, unknown> | undefined;
+  if (!r || (r.mode !== "raise" && r.mode !== "engrave") || typeof r.depth !== "number" || !(r.depth > 0) || r.depth > 1000) return {};
+  const stroke = typeof r.stroke === "number" && r.stroke >= 0.1 && r.stroke <= 100 ? r.stroke : undefined;
+  return { relief: { mode: r.mode, depth: r.depth, ...(stroke ? { stroke } : {}) } };
+}
+/** The longest text a text shape keeps. */
+export const MAX_TEXT = 200;
+/** Hatches read from a saved file, checked: one per shape at most, on a shape that is there. */
+export function cleanHatches(raw: unknown, shapes: SkShape[]): SkHatch[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const ids = new Set(shapes.map((s) => s.id)), seen = new Set<string>();
+  const out = raw.slice(0, MAX_SHAPES).flatMap((x): SkHatch[] => {
+    const h = x as Record<string, unknown>;
+    if (!h || typeof h.id !== "string" || !/^[\w-]{1,40}$/.test(h.id) || typeof h.shape !== "string" || !ids.has(h.shape) || seen.has(h.shape)) return [];
+    if (!["lines", "cross", "solid"].includes(h.pattern as string)) return [];
+    const gap = typeof h.gap === "number" && Number.isFinite(h.gap) ? Math.min(100, Math.max(0.2, h.gap)) : 2;
+    const ang = typeof h.ang === "number" && Number.isFinite(h.ang) ? ((h.ang % 180) + 180) % 180 : 45;
+    seen.add(h.shape);
+    return [{ id: h.id, shape: h.shape, pattern: h.pattern as HatchPattern, gap, ang }];
+  });
+  return out.length ? out : undefined;
 }
 
 /** Dimensions read from a saved file, checked. */
