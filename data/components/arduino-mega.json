@@ -1,0 +1,27 @@
+{
+  "id": "arduino-mega",
+  "name": "Arduino Mega 2560",
+  "category": "Microcontrollers",
+  "outline": { "length": 101.52, "width": 53.34, "verified": false, "note": "The datasheet rounds to whole millimetres: 53 mm wide, and 99 mm long to the step at the far end. The full length past the step is not dimensioned. Measure yours." },
+  "board": { "thickness": 1.6, "verified": false, "note": "Typical board thickness; not in the datasheet." },
+  "height": { "value": 15, "verified": false, "note": "Typical, taken as the same as the Uno; not in the datasheet." },
+  "holes": [
+    { "name": "Hole near DC jack", "x": 13.97, "y": 2.54, "d": 3.2 },
+    { "name": "Hole near USB-B", "x": 15.24, "y": 50.8, "d": 3.2 },
+    { "name": "Hole middle, lower", "x": 66.04, "y": 7.62, "d": 3.2 },
+    { "name": "Hole middle, upper", "x": 66.04, "y": 35.56, "d": 3.2 },
+    { "name": "Hole far end, upper", "x": 90.17, "y": 50.8, "d": 3.2 },
+    { "name": "Hole far end, lower", "x": 96.52, "y": 2.54, "d": 3.2 }
+  ],
+  "holesVerified": false,
+  "holesNote": "The first four match the Uno, whose positions come from Arduino's board file. The Mega datasheet only confirms the 75 mm between the two holes on the digital side, and rounds the size to Ø3.",
+  "headers": { "height": 8.5, "verified": false, "note": "Taken as the same headers as the Uno.", "jumperAllowance": 20, "jumperVerified": false, "jumperNote": "Room above the headers for jumper wires: a typical 2.54 mm Dupont housing (~14 mm) plus a bend in the wire. Not from a drawing." },
+  "ports": [
+    { "id": "usb-b", "name": "USB-B", "side": "-x", "from": 32.2, "to": 44, "overhang": 6.34, "height": 11, "heightVerified": false, "verified": false, "matingPlug": {"width": 16, "height": 12, "depth": 30, "verified": false, "note": "Moulded body of a typical USB-B printer-cable plug (envelope, mm). Cables vary: measure yours."}, "note": "Taken as the same place as on the Uno, which has the same front end. The Mega datasheet draws both sockets and gives 31 mm between them, rounded (30.3 mm here). Measure yours." },
+    { "id": "dc-jack", "name": "Power jack (2.1 mm)", "side": "-x", "from": 3.3, "to": 12.29, "overhang": 1.8, "height": 11, "heightVerified": false, "verified": false, "matingPlug": {"width": 10, "height": 10, "depth": 25, "verified": false, "note": "Body of a typical 5.5 × 2.1 mm barrel plug (Ø10 mm grip, modelled as a 10 × 10 mm square envelope). Measure yours."}, "note": "Taken as the same place as on the Uno, which has the same front end. The Mega datasheet draws both sockets and gives 31 mm between them, rounded (30.3 mm here). Measure yours." }
+  ],
+  "sources": [
+    { "title": "Arduino Mega 2560 Rev3 datasheet, section 6: board outline and mount holes", "url": "https://docs.arduino.cc/resources/datasheets/A000067-datasheet.pdf" },
+    { "title": "Arduino UNO R3 CAD files: positions shared with the Uno", "url": "https://docs.arduino.cc/hardware/uno-rev3/" }
+  ]
+}

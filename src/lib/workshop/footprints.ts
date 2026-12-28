@@ -46,9 +46,13 @@ const TYPED: Record<string, string> = {
   DHT22: "dht22", DHT: "dht22",
   BUTTON: "tactile-switch-6x6", "TACTILE-SWITCH-6X6": "tactile-switch-6x6",
   STEPPER: "stepper-28byj48", "28BYJ48": "stepper-28byj48", "28BYJ-48": "stepper-28byj48", "STEPPER-28BYJ48": "stepper-28byj48",
+  PICO: "pi-pico", PI5: "raspberry-pi-5", RPI5: "raspberry-pi-5",
+  LCD: "lcd-1602", LCD1602: "lcd-1602", OLED: "oled-096-i2c",
+  SG90: "sg90", SERVO: "sg90", HCSR04: "hc-sr04", SONAR: "hc-sr04", L298N: "l298n",
+  NANO: "arduino-nano", MEGA: "arduino-mega", MICROBIT: "microbit-v2",
 };
 /** The short name shown in prompts for each component. */
-export const TYPED_NAME: Record<string, string> = { "arduino-uno": "UNO", "raspberry-pi-4": "PI4", "esp32-devkitc-v4": "ESP32", dht22: "DHT22", "tactile-switch-6x6": "BUTTON", "stepper-28byj48": "28BYJ48" };
+export const TYPED_NAME: Record<string, string> = { "arduino-uno": "UNO", "raspberry-pi-4": "PI4", "esp32-devkitc-v4": "ESP32", dht22: "DHT22", "tactile-switch-6x6": "BUTTON", "stepper-28byj48": "28BYJ48", "pi-pico": "PICO", "raspberry-pi-5": "PI5", "lcd-1602": "LCD", "oled-096-i2c": "OLED", sg90: "SG90", "hc-sr04": "HCSR04", l298n: "L298N", "arduino-nano": "NANO", "arduino-mega": "MEGA", "microbit-v2": "MICROBIT" };
 export const PART_LIST = Object.values(COMPONENT_DATA).map((d) => ({ id: d.id, name: d.name, typed: TYPED_NAME[d.id] ?? d.id.toUpperCase() }));
 /** The data of a component by its id; undefined for anything else (never Object.prototype names read from a file). */
 export const partData = (id: string): ComponentData | undefined => (Object.hasOwn(COMPONENT_DATA, id) ? COMPONENT_DATA[id] : undefined);
@@ -88,6 +92,8 @@ export function footprintShapes(d: ComponentData, base: SkPt, rot: number, mount
   for (const k of d.keepOut ?? []) {
     if (k.length > 0 && k.width > 0) out.push({ id: newId(), kind: "rect", pts: rect([k.x, k.y], [k.x + k.length, k.y + k.width]), h, op: "add", v: 2, guide: true, name: k.name, comp: comp("keepout") });
   }
+  // A display's screen: a guide showing where to cut the window.
+  if (d.window) out.push({ id: newId(), kind: "rect", pts: rect([d.window.x, d.window.y], [d.window.x + d.window.length, d.window.y + d.window.width]), h, op: "add", v: 2, guide: true, name: d.window.name, comp: comp("keepout") });
   for (const hole of d.holes) {
     const ph = plateHole(hole.d, mount), c = place([hole.x, hole.y], base, rot, size);
     out.push({ id: newId(), kind: "circle", pts: [c, [Math.round((c[0] + ph.d / 2) * 1000) / 1000, c[1]]], h, op: "auto", v: 2, name: hole.name, comp: comp("hole", { boardD: hole.d, mount }) });
@@ -108,7 +114,8 @@ export function setGroupMount(shapes: SkShape[], group: string, mount: Mount): S
 export function placeNote(d: ComponentData, mount: Mount): { text: string; warn: boolean } {
   const todo = unverified(d).filter((x) => x === "mounting holes" || x === "board outline");
   const notes: string[] = [];
-  if (!d.holes.length) notes.push(`${d.name} has no mounting holes: hold it with a clip, standoffs or its pin rows.`);
+  if (!d.holes.length && !d.holesVerified) notes.push(`${d.name}: no holes drawn. ${d.holesNote ?? "Their positions are not published."}`);
+  else if (!d.holes.length) notes.push(`${d.name} has no mounting holes: hold it with a clip, standoffs or its pin rows.`);
   else {
     const sizes = [...new Set(d.holes.map((x) => plateHole(x.d, mount).label))];
     notes.push(`${d.name}: ${d.holes.length} hole${d.holes.length === 1 ? "" : "s"}, ${sizes.join(" / ")}. Draw a plate round it and they go through.`);

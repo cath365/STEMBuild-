@@ -15,7 +15,7 @@ function add(p: WorkshopProject, stockId: string, pos: [number, number, number] 
 
 test("development boards: every board has a size, a programming note and holes inside its outline", () => {
   const boards = STOCK.filter((s) => s.category === "Microcontrollers" || s.category === "Computers");
-  assert.deepEqual(boards.map((b) => b.id), ["arduino-uno", "arduino-nano", "arduino-mega", "esp32-devkitc-v4", "esp32-devkit", "pi-pico", "microbit-v2", "raspberry-pi-4", "kit-uno"]);
+  assert.deepEqual(boards.map((b) => b.id), ["arduino-uno", "arduino-nano", "arduino-mega", "esp32-devkitc-v4", "esp32-devkit", "pi-pico", "microbit-v2", "raspberry-pi-4", "raspberry-pi-5", "kit-uno"]);
   for (const b of boards) {
     assert.ok(b.program?.text, b.id);
     for (const h of b.holes) assert.ok(h.at[0] > 0 && h.at[0] < b.size[0] && h.at[1] > 0 && h.at[1] < b.size[1], `${b.id} ${h.name}`);
@@ -23,6 +23,8 @@ test("development boards: every board has a size, a programming note and holes i
   // Published hole patterns.
   const span = (id: string) => { const xs = STOCK_BY_ID[id].holes.map((h) => h.at[0]), ys = STOCK_BY_ID[id].holes.map((h) => h.at[1]); return [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)].map((v) => Math.round(v * 100) / 100); };
   assert.deepEqual(span("raspberry-pi-4"), [58, 49]);
+  assert.deepEqual(span("raspberry-pi-5"), [58, 49]);
+  assert.deepEqual(span("lcd-1602"), [75, 31]);
   assert.deepEqual(span("pi-pico"), [47, 11.4]);
   // The Mega's first four holes are the Uno's.
   assert.deepEqual(STOCK_BY_ID["arduino-mega"].holes.slice(0, 4).map((h) => h.at).sort(), STOCK_BY_ID["arduino-uno"].holes.map((h) => h.at).sort());

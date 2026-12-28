@@ -1,0 +1,39 @@
+{
+  "id": "lcd-1602",
+  "name": "16×2 character LCD (80 × 36 mm)",
+  "category": "Displays",
+  "enclosable": false,
+  "outline": { "length": 80, "width": 36, "verified": true, "note": "80.0 ± 0.5 × 36.0 ± 0.5 mm board." },
+  "board": { "thickness": 1.6, "verified": true },
+  "height": { "value": 13.2, "verified": true, "note": "Largest overall depth with a high LED backlight (12.1 mm low LED, 9.7 mm without). An I2C backpack on the rear adds more." },
+  "holes": [
+    { "name": "Hole lower left", "x": 2.5, "y": 2.5, "d": 2.5 },
+    { "name": "Hole lower right", "x": 77.5, "y": 2.5, "d": 2.5 },
+    { "name": "Hole upper left (pin 1 side)", "x": 2.5, "y": 33.5, "d": 2.5 },
+    { "name": "Hole upper right", "x": 77.5, "y": 33.5, "d": 2.5 }
+  ],
+  "holesVerified": true,
+  "holesNote": "Ø2.5 on a 75 × 31 mm rectangle, 2.5 mm in from the edges. Other makers' 1602 modules often have larger holes: measure yours.",
+  "window": { "name": "Viewing area", "x": 7.55, "y": 9.7, "length": 66, "width": 16, "verified": true, "note": "66.0 × 16.0 mm, 7.55 mm from the left edge and 10.3 mm from the top edge." },
+  "ports": [],
+  "pins": [
+    { "n": 1, "name": "VSS", "type": "ground" },
+    { "n": 2, "name": "VDD", "type": "power", "voltage": "5 V", "note": "A 3 V version is also made: check yours." },
+    { "n": 3, "name": "V0", "type": "analog", "note": "Contrast: the middle leg of a potentiometer." },
+    { "n": 4, "name": "RS", "type": "digital" },
+    { "n": 5, "name": "R/W", "type": "digital", "note": "Usually wired to ground (write only)." },
+    { "n": 6, "name": "E", "type": "digital" },
+    { "n": 7, "name": "DB0", "type": "digital" }, { "n": 8, "name": "DB1", "type": "digital" },
+    { "n": 9, "name": "DB2", "type": "digital" }, { "n": 10, "name": "DB3", "type": "digital" },
+    { "n": 11, "name": "DB4", "type": "digital" }, { "n": 12, "name": "DB5", "type": "digital" },
+    { "n": 13, "name": "DB6", "type": "digital" }, { "n": 14, "name": "DB7", "type": "digital" },
+    { "n": 15, "name": "A", "type": "power", "note": "Backlight +. Use a series resistor unless your module has one." },
+    { "n": 16, "name": "K", "type": "ground", "note": "Backlight −" }
+  ],
+  "pinsNote": "16 holes at 2.54 mm along the top edge; pin 1 is 8.0 mm from the left edge.",
+  "electrical": { "supply": "4.7–5.3 V (5 V version)", "current": "1.2 mA typical, 1.5 mA max, without the backlight", "verified": true },
+  "connector": "16 solder holes for a 2.54 mm pin header",
+  "sources": [
+    { "title": "Vishay LCD-016N002B datasheet (document 37295): dimensions, pin functions, electrical", "url": "https://www.vishay.com/docs/37295/lcd016n002b.pdf" }
+  ]
+}

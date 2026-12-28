@@ -466,7 +466,7 @@ export function Workshop() {
       {PART_TEMPLATES.map((t) => <div key={t.id} className="pcb-lib-item"><span className="pcb-lib-name" title={t.summary}>{t.title}</span>
         <button type="button" className="pcb-lib-add" onClick={() => { editPart({ ...t.make(), id: wid("p") }); setMode("part"); }} aria-label={`Design ${t.title}`}>Design</button></div>)}
     </details>
-    {(["Microcontrollers", "Computers", "Sensors", "Motors", "Drivers", "Power", "Mechanical", "Test objects"] as const).map((cat) => <details key={cat} open={cat === "Microcontrollers"}><summary>{cat}</summary>
+    {(["Microcontrollers", "Computers", "Displays", "Sensors", "Motors", "Drivers", "Power", "Mechanical", "Test objects"] as const).map((cat) => <details key={cat} open={cat === "Microcontrollers"}><summary>{cat}</summary>
       {STOCK.filter((s) => s.category === cat).map((s) => <div key={s.id} className="pcb-lib-item" draggable title="Drag into the 3D view, or click Add" onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind: "stock", id: s.id })); e.dataTransfer.effectAllowed = "copy"; }}><span className="pcb-lib-name" title={s.source}>{s.name}{s.accuracy === "nominal" ? <small className="pcb-muted"> · nominal</small> : null}</span>
         <button type="button" className="pcb-lib-add" onClick={() => addStock(s.id)} aria-label={`Add ${s.name}`}>Add</button></div>)}
     </details>)}

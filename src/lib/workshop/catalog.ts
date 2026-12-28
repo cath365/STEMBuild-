@@ -14,7 +14,7 @@ export type Accuracy = "datasheet" | "nominal";
 export type StockBody = {
   id: string;
   name: string;
-  category: "Microcontrollers" | "Computers" | "Sensors" | "Motors" | "Drivers" | "Power" | "Mechanical" | "Test objects";
+  category: "Microcontrollers" | "Computers" | "Displays" | "Sensors" | "Motors" | "Drivers" | "Power" | "Mechanical" | "Test objects";
   /** Size of the body's bounding box, mm (x, y, z), origin at its lower-left-bottom corner. */
   size: [number, number, number];
   colour: string;
@@ -39,25 +39,13 @@ export const STOCK: StockBody[] = [
     accuracy: "datasheet", source: unoData.sources.map((x) => `${x.title}: ${x.url}`).join("; "),
     program: { text: "Arduino C++, compiled by avr-gcc and run on the emulated ATmega328P right here: wire it in the Wire tab, write code in the Code tab." },
   },
-  {
-    id: "arduino-nano", name: "Arduino Nano", category: "Microcontrollers", size: [43.18, 18.54, 8], colour: "#1b5e9e", studio: "uno",
-    holes: [
-      { name: "Hole USB end, D-side", at: [1.27, 1.27, 0], d: 1.78 }, { name: "Hole USB end, A-side", at: [1.27, 17.27, 0], d: 1.78 },
-      { name: "Hole far end, D-side", at: [41.91, 1.27, 0], d: 1.78 }, { name: "Hole far end, A-side", at: [41.91, 17.27, 0], d: 1.78 },
-    ],
-    accuracy: "nominal", source: "Arduino Nano 3 design files: 0.73 × 1.70 in board, two rows of 15 pins 0.6 in apart at 0.1 in pitch, four Ø0.07 in holes 0.05 in from the corners. USB end at x = 0. Clones vary slightly: measure yours.",
+  fromData("arduino-nano", "#1b5e9e", "Microcontrollers", {
+    studio: "uno",
     program: { text: "Same chip as the Uno (ATmega328P), so it is wired and programmed exactly like the Uno here: D0–D13 and A0–A5 are the same pins. One controller per project." },
-  },
-  {
-    id: "arduino-mega", name: "Arduino Mega 2560", category: "Microcontrollers", size: [101.52, 53.34, 15], colour: "#0f7f8f",
-    holes: [
-      { name: "Hole near DC jack", at: [13.97, 2.54, 0], d: 3.2 }, { name: "Hole near USB-B", at: [15.24, 50.8, 0], d: 3.2 },
-      { name: "Hole middle, lower", at: [66.04, 7.62, 0], d: 3.2 }, { name: "Hole middle, upper", at: [66.04, 35.56, 0], d: 3.2 },
-      { name: "Hole far end, upper", at: [90.17, 50.8, 0], d: 3.2 }, { name: "Hole far end, lower", at: [96.52, 2.54, 0], d: 3.2 },
-    ],
-    accuracy: "datasheet", source: "Arduino Mega 2560 Rev3 drawing: 4.0 × 2.1 in board. The first four holes match the Uno, so Uno brackets fit; two more at (3.55, 2.00) and (3.80, 0.10) in.",
+  }),
+  fromData("arduino-mega", "#0f7f8f", "Microcontrollers", {
     program: { text: "Arduino C++ like the Uno, but an ATmega2560 (54 digital pins, 256 KB flash). STEMBuild emulates the Uno's ATmega328P, not the 2560, so in the Workshop the Mega is a mechanical part: design its mounts and enclosure here, and practise the code on the Uno." },
-  },
+  }),
   {
     // Outline from data/components/esp32-devkitc-v4.json (Espressif's dimensions drawing).
     id: esp32cData.id, name: esp32cData.name, category: "Microcontrollers", size: [esp32cData.outline.length, esp32cData.outline.width, esp32cData.height.value], colour: "#222831",
@@ -71,24 +59,12 @@ export const STOCK: StockBody[] = [
     accuracy: "nominal", source: "Typical DOIT ESP32 DevKit V1: about 51.5 × 28.3 mm, two rows of 15 pins 25.4 mm apart, no mounting holes (hold it by its pins in headers or a clip). Many versions exist: measure yours.",
     program: { text: "MicroPython or Arduino C++ (ESP32 core). In the Workshop it is a mechanical part; program and test MicroPython on the virtual ESP32 trainer in the 3D Hardware Lab (official MicroPython running in your browser).", href: "/hardware-lab", link: "Open the 3D Hardware Lab" },
   },
-  {
-    id: "pi-pico", name: "Raspberry Pi Pico", category: "Microcontrollers", size: [51, 21, 3.9], colour: "#2f7d32",
-    holes: [
-      { name: "Hole USB end, top", at: [2, 4.8, 0], d: 2.1 }, { name: "Hole USB end, bottom", at: [2, 16.2, 0], d: 2.1 },
-      { name: "Hole far end, top", at: [49, 4.8, 0], d: 2.1 }, { name: "Hole far end, bottom", at: [49, 16.2, 0], d: 2.1 },
-    ],
-    accuracy: "datasheet", source: "Raspberry Pi Pico datasheet: 51 × 21 × 1 mm board, four Ø2.1 mm holes 11.4 mm apart across and 47 mm apart along (2 mm from the ends). Height includes the USB connector.",
+  fromData("pi-pico", "#2f7d32", "Microcontrollers", {
     program: { text: "MicroPython or C/C++ (Pico SDK) on the RP2040. In the Workshop it is a mechanical part; practise Python in the Developer Studio.", href: "/tools/developer-studio", link: "Open the Developer Studio" },
-  },
-  {
-    id: "microbit-v2", name: "BBC micro:bit V2", category: "Microcontrollers", size: [51.6, 42, 11.7], colour: "#3a3a3a",
-    holes: [
-      { name: "Ring 0", at: [6.2, 4, 0], d: 4 }, { name: "Ring 1", at: [16.85, 4, 0], d: 4 }, { name: "Ring 2", at: [27.5, 4, 0], d: 4 },
-      { name: "Ring 3V", at: [38.15, 4, 0], d: 4 }, { name: "Ring GND", at: [45.4, 4, 0], d: 4 },
-    ],
-    accuracy: "nominal", source: "micro:bit V2: 51.60 × 42.00 mm board (published). The five rings on the edge connector take 4 mm bolts or crocodile clips; ring positions here are approximate: measure yours.",
+  }),
+  fromData("microbit-v2", "#3a3a3a", "Microcontrollers", {
     program: { text: "MicroPython or MakeCode blocks. In the Workshop it is a mechanical part (design a case or a robot mount); practise Python in the Developer Studio.", href: "/tools/developer-studio", link: "Open the Developer Studio" },
-  },
+  }),
   {
     id: "raspberry-pi-4", name: "Raspberry Pi 4 Model B", category: "Computers", size: [85, 56, 17], colour: "#1e7a3c",
     holes: [
@@ -98,28 +74,18 @@ export const STOCK: StockBody[] = [
     accuracy: "datasheet", source: "Raspberry Pi 4 Model B mechanical drawing: 85 × 56 mm, four M2.5 holes (Ø2.7 mm) on a 58 × 49 mm rectangle, 3.5 mm in from the edges. Height to the top of the USB/Ethernet ports about 17 mm.",
     program: { text: "A full Linux computer: Python, C, JavaScript (Node.js) and more, using a terminal and Git. In the Workshop it is a mechanical part; practise the terminal, Git and Python in the Developer Studio.", href: "/tools/developer-studio", link: "Open the Developer Studio" },
   },
-  {
-    id: "hc-sr04", name: "HC-SR04 ultrasonic sensor", category: "Sensors", size: [45, 20, 15], colour: "#1f5fbf", studio: "ultrasonic",
-    holes: [{ name: "Hole top-left", at: [2.5, 17.5, 0], d: 1.8 }, { name: "Hole top-right", at: [42.5, 17.5, 0], d: 1.8 }, { name: "Hole bottom-left", at: [2.5, 2.5, 0], d: 1.8 }, { name: "Hole bottom-right", at: [42.5, 2.5, 0], d: 1.8 }],
-    accuracy: "nominal", source: "Typical HC-SR04 module: 45 × 20 mm PCB, transducers 16 mm Ø. Hole positions differ between makers: measure yours.",
-  },
-  {
-    id: "sg90", name: "SG90 micro servo", category: "Motors", size: [32.2, 12.2, 31], colour: "#2a62c9", studio: "servo",
-    holes: [{ name: "Left tab hole", at: [2.35, 6.1, 15.9], d: 2.0 }, { name: "Right tab hole", at: [29.85, 6.1, 15.9], d: 2.0 }],
-    shaft: { at: [10.6, 6.1, 31], axis: "z", d: 4.8 },
-    accuracy: "nominal", source: "TowerPro SG90 drawing (typical): body 22.2 × 11.8 mm, tab span 32.2 mm, tab holes 27.5 mm apart. Clones vary by ±0.5 mm.",
-  },
+  fromData("raspberry-pi-5", "#1e7a3c", "Computers", {
+    program: { text: "A full Linux computer: Python, C, JavaScript (Node.js) and more, using a terminal and Git. In the Workshop it is a mechanical part; practise the terminal, Git and Python in the Developer Studio.", href: "/tools/developer-studio", link: "Open the Developer Studio" },
+  }),
+  fromData("hc-sr04", "#1f5fbf", "Sensors", { studio: "ultrasonic" }),
+  fromData("sg90", "#2a62c9", "Motors", { studio: "servo" }),
   {
     id: "tt-motor", name: "TT geared DC motor (yellow)", category: "Motors", size: [70, 22.5, 18.8], colour: "#e3b505", studio: "dc-motor",
     holes: [{ name: "Upper fixing hole", at: [24, 11.25, 15.5], d: 3.0, axis: "y" }, { name: "Lower fixing hole", at: [24, 11.25, 3.3], d: 3.0, axis: "y" }],
     shaft: { at: [11.25, 11.25, 9.4], axis: "y", d: 5.4 },
     accuracy: "nominal", source: "Typical 1:48 TT gear motor; shaft is double-D, 5.4 mm across. Hole spacing varies: measure yours.",
   },
-  {
-    id: "l298n", name: "L298N motor driver module", category: "Drivers", size: [43, 43, 27], colour: "#c62828", studio: "l298n",
-    holes: [{ name: "Corner hole 1", at: [3, 3, 0], d: 3.0 }, { name: "Corner hole 2", at: [40, 3, 0], d: 3.0 }, { name: "Corner hole 3", at: [40, 40, 0], d: 3.0 }, { name: "Corner hole 4", at: [3, 40, 0], d: 3.0 }],
-    accuracy: "nominal", source: "Typical red L298N module, 43 × 43 mm with heatsink; holes about 37 mm apart. Measure yours.",
-  },
+  fromData("l298n", "#c62828", "Drivers", { studio: "l298n" }),
   {
     id: "battery-4aa", name: "4 × AA battery holder (6 V)", category: "Power", size: [62, 58, 15], colour: "#222222", studio: "battery",
     holes: [{ name: "Fixing hole 1", at: [31, 18, 0], d: 3.0 }, { name: "Fixing hole 2", at: [31, 40, 0], d: 3.0 }],
@@ -137,20 +103,23 @@ export const STOCK: StockBody[] = [
   fromData("dht22", "#e9e9e4", "Sensors"),
   fromData("tactile-switch-6x6", "#2b2b2b", "Sensors"),
   fromData("stepper-28byj48", "#c9cfd6", "Motors"),
+  fromData("lcd-1602", "#2f6f3e", "Displays"),
+  fromData("oled-096-i2c", "#1b2a4a", "Displays"),
   // The Robot Builder's kit parts (generated from its 3D models).
   ...KIT_STOCK,
 ];
 
 /** A library body from a component data file: outline, height, holes, shaft and source; flagged if any value is unverified. */
-function fromData(id: string, colour: string, category: StockBody["category"]): StockBody {
+function fromData(id: string, colour: string, category: StockBody["category"], extra: Pick<StockBody, "studio" | "program"> = {}): StockBody {
   const d = COMPONENT_DATA[id];
   const allVerified = unverified(d).length === 0;
   return {
     id: d.id, name: d.name, category, size: [d.outline.length, d.outline.width, d.height.value], colour,
-    holes: d.holes.map((h) => ({ name: h.name, at: [h.x, h.y, 0] as [number, number, number], d: h.d })),
+    holes: d.holes.map((h) => ({ name: h.name, at: [h.x, h.y, h.z ?? 0] as [number, number, number], d: h.d })),
     ...(d.shaft ? { shaft: { at: [d.shaft.x, d.shaft.y, d.height.value] as [number, number, number], axis: "z" as const, d: d.shaft.d } } : {}),
     accuracy: allVerified ? "datasheet" : "nominal",
-    source: `${d.sources.map((x) => `${x.title}: ${x.url}`).join("; ")}${allVerified ? "" : `. Not verified: ${unverified(d).join(", ")}.`}`,
+    source: `${d.sources.map((x) => `${x.title}: ${x.url}`).join("; ")}${allVerified ? "" : `. Not verified: ${unverified(d).join(", ")}. Measure yours.`}`,
+    ...extra,
   };
 }
 export const STOCK_BY_ID: Record<string, StockBody> = Object.fromEntries(STOCK.map((s) => [s.id, s]));

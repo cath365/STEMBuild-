@@ -1,0 +1,74 @@
+{
+  "id": "raspberry-pi-5",
+  "name": "Raspberry Pi 5",
+  "category": "Computers",
+  "outline": { "length": 85, "width": 56, "verified": true, "note": "85 × 56 mm. Raspberry Pi marks every dimension on this drawing as approximate and for reference." },
+  "board": { "thickness": 1.4, "verified": false, "note": "Not labelled on the drawing. Measure yours." },
+  "height": { "value": 17.4, "verified": false, "note": "Top of the USB stack above the board's underside, taken as the same as the Pi 4: not on the Pi 5 drawing. A cooler adds more." },
+  "holes": [
+    { "name": "Hole by the GPIO, left", "x": 3.5, "y": 52.5, "d": 2.7 },
+    { "name": "Hole by the GPIO, right", "x": 61.5, "y": 52.5, "d": 2.7 },
+    { "name": "Hole lower left", "x": 3.5, "y": 3.5, "d": 2.7 },
+    { "name": "Hole lower right", "x": 61.5, "y": 3.5, "d": 2.7 }
+  ],
+  "holesVerified": true,
+  "holesNote": "Ø2.7 on a 58 × 49 mm rectangle, 3.5 mm from the left edge. The two Ø3 holes for a cooler are not listed.",
+  "headers": {
+    "height": 8.5, "verified": false, "note": "Same 40-pin header as the Pi 4; its height is not on the Pi 5 drawing.",
+    "jumperAllowance": 20, "jumperVerified": false,
+    "jumperNote": "Room above the GPIO header for jumper wires: a typical 2.54 mm Dupont housing (~14 mm) plus a bend. Not from a drawing."
+  },
+  "cableHeader": {
+    "name": "40-pin GPIO header", "x0": 7.1, "y0": 49.96, "x1": 57.9, "y1": 55.04, "verified": false,
+    "note": "Centre 32.5 mm from the left edge (3.5 + 29) is on the drawing; 2 × 20 pins at 2.54 mm give 50.8 × 5.08 mm. Drawn on the line of the top holes, but that is not dimensioned."
+  },
+  "enclosureDefaults": { "vents": true, "headerSlot": true, "mount": "screw" },
+  "ports": [
+    {
+      "id": "microsd", "name": "microSD slot (underside)", "side": "-x", "face": "bottom", "from": 22, "to": 34, "overhang": 0,
+      "height": 1.5, "heightVerified": false, "verified": false,
+      "matingPlug": { "width": 16, "height": 5, "depth": 15, "verified": false, "note": "Room for a fingertip to push and pull the card: not a drawing value." },
+      "removable": { "name": "microSD card", "width": 11, "thickness": 1.0, "length": 15, "verified": true, "note": "11 × 15 × 1.0 mm, the SD Association's microSD card size." },
+      "note": "Position, width and height are the Pi 4's typical values; none is dimensioned on the Pi 5 drawing. Measure yours."
+    },
+    {
+      "id": "usb-c", "name": "USB-C power", "side": "-y", "from": 6.7, "to": 15.7, "overhang": 1.0,
+      "height": 3.2, "heightVerified": true, "verified": false,
+      "matingPlug": { "width": 12, "height": 7, "depth": 25, "verified": false, "note": "Typical USB-C cable plug body. Measure yours." },
+      "note": "Centre 11.2 mm from the left edge and height 3.2 are on the drawing; the 9 mm width and 1 mm overhang are typical values."
+    },
+    {
+      "id": "hdmi0", "name": "Micro-HDMI 0", "side": "-y", "from": 22.55, "to": 29.05, "overhang": 1.0,
+      "height": 3.4, "heightVerified": true, "verified": false,
+      "matingPlug": { "width": 11, "height": 7, "depth": 25, "verified": false, "note": "Typical micro-HDMI cable plug body. Measure yours." },
+      "note": "Centre 25.8 mm and height 3.4 are on the drawing; the 6.5 mm width and 1 mm overhang are typical values."
+    },
+    {
+      "id": "hdmi1", "name": "Micro-HDMI 1", "side": "-y", "from": 35.95, "to": 42.45, "overhang": 1.0,
+      "height": 3.4, "heightVerified": false, "verified": false,
+      "matingPlug": { "width": 11, "height": 7, "depth": 25, "verified": false, "note": "Typical micro-HDMI cable plug body. Measure yours." },
+      "note": "Centre 39.2 mm is on the drawing; the height is taken from the other micro-HDMI connector; the 6.5 mm width and 1 mm overhang are typical values."
+    },
+    {
+      "id": "ethernet", "name": "Ethernet", "side": "+x", "from": 2.2, "to": 18.2, "overhang": 3.0,
+      "height": 13.5, "heightVerified": false, "verified": false,
+      "matingPlug": { "width": 14, "height": 13.5, "depth": 30, "verified": false, "note": "Typical RJ45 plug with boot. Measure yours." },
+      "note": "Centre 10.2 mm from the bottom edge and 3 mm overhang are on the drawing; the 16 mm width and the height are typical values."
+    },
+    {
+      "id": "usb-lower", "name": "USB pair next to Ethernet", "side": "+x", "from": 22.5, "to": 35.7, "overhang": 3.0,
+      "height": 16.0, "heightVerified": false, "verified": false,
+      "matingPlug": { "width": 16, "height": 16, "depth": 30, "verified": false, "note": "Two typical USB-A plugs stacked. Measure yours." },
+      "note": "Centre 29.1 mm from the bottom edge is on the drawing; the 13.2 mm width and height are typical, and the overhang is taken as the drawing's 3 mm."
+    },
+    {
+      "id": "usb-upper", "name": "USB pair by the GPIO", "side": "+x", "from": 40.4, "to": 53.6, "overhang": 3.0,
+      "height": 16.0, "heightVerified": false, "verified": false,
+      "matingPlug": { "width": 16, "height": 16, "depth": 30, "verified": false, "note": "Two typical USB-A plugs stacked. Measure yours." },
+      "note": "Centre 47 mm from the bottom edge is on the drawing; the 13.2 mm width and height are typical, and the overhang is taken as the drawing's 3 mm."
+    }
+  ],
+  "sources": [
+    { "title": "Raspberry Pi 5 mechanical drawing: outline, holes, connector centres", "url": "https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-mechanical-drawing.pdf" }
+  ]
+}

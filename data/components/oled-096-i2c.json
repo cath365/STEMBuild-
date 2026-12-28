@@ -1,0 +1,25 @@
+{
+  "id": "oled-096-i2c",
+  "name": "0.96\" OLED display, I2C (Soldered 333099)",
+  "category": "Displays",
+  "enclosable": false,
+  "outline": { "length": 30, "width": 30, "verified": true, "note": "30 × 30 mm for this maker's board. Other 0.96\" modules are often about 27 mm: measure yours." },
+  "board": { "thickness": 1.6, "verified": false, "note": "Typical board thickness; not on the datasheet." },
+  "height": { "value": 5, "verified": false, "note": "Typical board plus display, without pins; not on the datasheet. Measure yours." },
+  "holes": [],
+  "holesVerified": false,
+  "holesNote": "The photos show a hole in each corner, but their size and position are not published on the datasheet, so none is drawn. Measure yours.",
+  "ports": [],
+  "pins": [
+    { "n": 1, "name": "GND", "type": "ground" },
+    { "n": 2, "name": "VCC", "type": "power", "voltage": "5 V", "note": "The board has its own 3.3 V regulator." },
+    { "n": 3, "name": "SDA", "type": "i2c-sda" },
+    { "n": 4, "name": "SCL", "type": "i2c-scl" }
+  ],
+  "pinsNote": "Order as printed on the board. Some other makers swap GND and VCC: read the labels before connecting power.",
+  "electrical": { "supply": "5 V", "current": "about 20 mA, depending on lit pixels", "logic": "5 V on the I2C header: check before wiring straight to a 3.3 V board such as an ESP32", "address": "0x3C", "verified": true },
+  "connector": "4 solder holes for a pin header, plus two easyC sockets",
+  "sources": [
+    { "title": "Soldered 333099 Display OLED I2C 0.96\" SSD1306 datasheet", "url": "https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5858/333099%20Display%20OLED%20I2C%20White%200.96%20INCH%20SSD1306%20datasheet.pdf" }
+  ]
+}

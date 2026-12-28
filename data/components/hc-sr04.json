@@ -1,0 +1,29 @@
+{
+  "id": "hc-sr04",
+  "name": "HC-SR04 ultrasonic sensor",
+  "category": "Sensors",
+  "enclosable": false,
+  "outline": { "length": 45, "width": 20, "verified": false, "note": "The user guide disagrees with itself: 45 × 20 mm in its table, 43 × 20 mm on its drawing. Measure yours." },
+  "board": { "thickness": 1.6, "verified": false, "note": "Typical board thickness; not in the user guide." },
+  "height": { "value": 15, "verified": true, "note": "15 mm in the table and on the drawing, without the pins." },
+  "holes": [
+    { "name": "Hole top-left", "x": 2.5, "y": 17.5, "d": 1.8 },
+    { "name": "Hole top-right", "x": 42.5, "y": 17.5, "d": 1.8 },
+    { "name": "Hole bottom-left", "x": 2.5, "y": 2.5, "d": 1.8 },
+    { "name": "Hole bottom-right", "x": 42.5, "y": 2.5, "d": 1.8 }
+  ],
+  "holesVerified": false,
+  "holesNote": "40 mm apart along the board is on the drawing; the 15 mm spacing across, the Ø1.8 size and the distance from the edges are typical values. Boards measured by users differ (about 42 × 17 mm).",
+  "ports": [],
+  "pins": [
+    { "n": 1, "name": "VCC", "type": "power", "voltage": "3.3–5 V on this V2.0 module; the first version needs 5 V" },
+    { "n": 2, "name": "TRIG", "type": "digital", "note": "10 µs pulse starts a measurement." },
+    { "n": 3, "name": "ECHO", "type": "digital", "note": "Powered from 5 V it can put out 5 V: use a voltage divider or level shifter into a 3.3 V board such as an ESP32." },
+    { "n": 4, "name": "GND", "type": "ground" }
+  ],
+  "electrical": { "supply": "3.3–5 V DC (V2.0 module)", "current": "15 mA measuring, under 2 mA idle", "verified": true },
+  "connector": "4 male pins at 2.54 mm (fits a female Dupont or a breadboard)",
+  "sources": [
+    { "title": "Handson Technology HC-SR04 user guide (MDU-1014): specification, mechanical dimensions, pins", "url": "https://digsys.upc.edu/csd/units/TIMER/HC_SR04_Ultrasonic.pdf" }
+  ]
+}

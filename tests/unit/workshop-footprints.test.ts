@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import Module from "manifold-3d";
 import { evaluatePart, type Kernel, type PartDef } from "../../src/lib/workshop/cad";
 import { COMPONENT_DATA } from "../../src/lib/workshop/component-data";
-import { findPart, footprintShapes, partData, place, placeNote, plateHole, screwFor, setGroupMount } from "../../src/lib/workshop/footprints";
+import { findPart, footprintShapes, partData, place, placeNote, plateHole, screwFor, setGroupMount, TYPED_NAME } from "../../src/lib/workshop/footprints";
 import { applySketch, circlePoly, cleanSketch, dist, forPrinting, hasCompensatedHoles, isFlat, polyArea, resolveSketch, sketchFeatures, type Sketch, type SkPt, type SkShape } from "../../src/lib/workshop/sketch";
 import { cancel, drawing, prompt, textInput, type Board, type Defaults, type Step } from "../../src/lib/workshop/sketch-commands";
 import { snapPoints } from "../../src/lib/workshop/snaps";
@@ -231,4 +231,23 @@ test("saved and opened again: parts keep their guides, roles and fixing", () => 
   // A broken comp is dropped, the shape is kept.
   const bad = cleanSketch({ grid: 5, shapes: [{ ...fp[0], comp: { id: "x y!", group: "g", role: "outline" } }] })!;
   assert.equal(bad.shapes.length, 1); assert.equal(bad.shapes[0].comp, undefined);
+});
+
+test("every component has a short name to type, and a display shows its screen window as a guide", () => {
+  for (const d of Object.values(COMPONENT_DATA)) assert.equal(findPart(TYPED_NAME[d.id] ?? "")?.id, d.id, d.id);
+  const lcd = footprintShapes(COMPONENT_DATA["lcd-1602"], [0, 0], 0, "clear", 3, newId, "g");
+  const screen = lcd.find((s) => s.name === "Viewing area")!;
+  assert.equal(screen.guide, true);
+  nearPt(screen.pts[0], [7.55, 9.7], "window corner"); nearPt(screen.pts[1], [73.55, 25.7], "window far corner");
+  assert.equal(holesOf(lcd).length, 4);
+});
+
+test("notes: holes that exist but are not published are not called missing", () => {
+  const oled = placeNote(COMPONENT_DATA["oled-096-i2c"], "clear");
+  assert.equal(oled.warn, true); assert.match(oled.text, /not published/); assert.doesNotMatch(oled.text, /has no mounting holes/);
+});
+
+test("Nano holes follow Arduino's drawing: 40.64 × 15.24 mm, in line with the pin rows", () => {
+  const xs = COMPONENT_DATA["arduino-nano"].holes.map((h) => h.x), ys = COMPONENT_DATA["arduino-nano"].holes.map((h) => h.y);
+  near(Math.max(...xs) - Math.min(...xs), 40.64, 1e-6, "along"); near(Math.max(...ys) - Math.min(...ys), 15.24, 1e-6, "across");
 });

@@ -1,0 +1,27 @@
+{
+  "id": "pi-pico",
+  "name": "Raspberry Pi Pico",
+  "category": "Microcontrollers",
+  "outline": { "length": 51, "width": 21, "verified": true, "note": "51 × 21 mm on the drawing. USB end at x = 0." },
+  "board": { "thickness": 1, "verified": false, "note": "Usually given as 1 mm; not labelled on the product brief's drawing. Measure yours." },
+  "height": { "value": 3.9, "verified": false, "note": "Top of the USB connector above the board's underside, typical; not on the drawing. No pin headers fitted." },
+  "holes": [
+    { "name": "Hole USB end, top", "x": 2, "y": 4.8, "d": 2.1 },
+    { "name": "Hole USB end, bottom", "x": 2, "y": 16.2, "d": 2.1 },
+    { "name": "Hole far end, top", "x": 49, "y": 4.8, "d": 2.1 },
+    { "name": "Hole far end, bottom", "x": 49, "y": 16.2, "d": 2.1 }
+  ],
+  "holesVerified": true,
+  "holesNote": "Ø2.1, 4.8 mm from the long edge, 11.4 mm apart and 2 mm from the USB end are on the drawing. The far pair is drawn the same distance from its end.",
+  "ports": [
+    {
+      "id": "micro-usb", "name": "Micro-USB", "side": "-x", "from": 6.5, "to": 14.5, "overhang": 1.3,
+      "height": 2.9, "heightVerified": false, "verified": false,
+      "matingPlug": { "width": 11, "height": 7, "depth": 25, "verified": false, "note": "Typical micro-USB cable plug body. Measure yours." },
+      "note": "The 8 mm width and 1.3 mm (typ) overhang are on the drawing. It is drawn centred on the USB end, but its position is not dimensioned; the height is typical."
+    }
+  ],
+  "sources": [
+    { "title": "Raspberry Pi Pico product brief, physical specifications", "url": "https://datasheets.raspberrypi.com/pico/pico-product-brief.pdf" }
+  ]
+}

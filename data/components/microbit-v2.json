@@ -1,0 +1,25 @@
+{
+  "id": "microbit-v2",
+  "name": "BBC micro:bit V2",
+  "category": "Microcontrollers",
+  "enclosable": false,
+  "outline": { "length": 51.6, "width": 42, "verified": true, "note": "51.60 × 42.00 mm on the micro:bit hardware page." },
+  "board": { "thickness": 1.6, "verified": false, "note": "Typical board thickness; not published." },
+  "height": { "value": 11.65, "verified": true, "note": "Overall depth, counting parts on both faces: buttons 4.55 mm, speaker 3.00 mm and battery socket 5.50 mm from the board." },
+  "holes": [
+    { "name": "Ring 0", "x": 6.2, "y": 4, "d": 4 },
+    { "name": "Ring 1", "x": 16.85, "y": 4, "d": 4 },
+    { "name": "Ring 2", "x": 27.5, "y": 4, "d": 4 },
+    { "name": "Ring 3V", "x": 38.15, "y": 4, "d": 4 },
+    { "name": "Ring GND", "x": 45.4, "y": 4, "d": 4 }
+  ],
+  "holesVerified": false,
+  "holesNote": "The 4 mm holes are published; their positions are not, so these are approximate. Measure yours.",
+  "ports": [],
+  "portsNote": "The positions of the USB and battery sockets are not published, so no box is generated for it yet.",
+  "electrical": { "supply": "1.8–3.6 V", "current": "190 mA at most for parts on the edge connector", "verified": true },
+  "connector": "Edge connector: five rings for 4 mm plugs or crocodile clips",
+  "sources": [
+    { "title": "micro:bit V2.0 hardware page: mechanical and power tables", "url": "https://tech.microbit.org/hardware/2-0-revision/" }
+  ]
+}

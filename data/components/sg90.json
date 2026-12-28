@@ -1,0 +1,27 @@
+{
+  "id": "sg90",
+  "name": "SG90 micro servo",
+  "category": "Motors",
+  "enclosable": false,
+  "outline": { "length": 32.2, "width": 12.2, "verified": false, "note": "Span over the tabs × width, typical. The Luxorparts SG90 drawing gives 32.0 × 12.4 mm; other sheets differ by about 0.5 mm. Measure yours." },
+  "board": { "thickness": 0, "verified": true, "note": "Moulded body, no board." },
+  "height": { "value": 31, "verified": false, "note": "To the top of the output shaft, typical. The drawing gives 15.6 mm from the bottom to the underside of the tabs, and 15.8 mm from there to the top of the horn." },
+  "holes": [
+    { "name": "Left tab hole", "x": 2.35, "y": 6.1, "z": 15.9, "d": 2.0 },
+    { "name": "Right tab hole", "x": 29.85, "y": 6.1, "z": 15.9, "d": 2.0 }
+  ],
+  "holesVerified": false,
+  "holesNote": "27.5 mm apart is a typical value: the drawing shows the tab holes but does not dimension them.",
+  "shaft": { "x": 10.6, "y": 6.1, "d": 4.8, "verified": false, "note": "Typical position and spline diameter; not dimensioned on the drawing." },
+  "ports": [],
+  "pins": [
+    { "n": 1, "name": "Brown (−)", "type": "ground" },
+    { "n": 2, "name": "Red (+)", "type": "power", "voltage": "4.8–6 V" },
+    { "n": 3, "name": "Orange (signal)", "type": "pwm", "note": "50 Hz; 1 ms to 2 ms pulse on this datasheet" }
+  ],
+  "electrical": { "supply": "4.8–6 V", "current": "under 600 mA maximum: use a separate 5 V supply, not the board's 5 V pin, and join the grounds", "verified": true },
+  "connector": "3-pin servo plug, 2.54 mm female, on a 250 mm cable",
+  "sources": [
+    { "title": "Luxorparts SG90 datasheet: dimensions, wire colours, electrical", "url": "https://www.kjell.com/globalassets/mediaassets/701916_87897_datasheet_en.pdf" }
+  ]
+}

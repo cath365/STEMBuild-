@@ -1,0 +1,38 @@
+{
+  "id": "l298n",
+  "name": "L298N motor driver module",
+  "category": "Drivers",
+  "enclosable": false,
+  "outline": { "length": 43, "width": 43, "verified": true, "note": "43 × 43 mm on the board drawing. The same guide's text says 3.4 × 4.3 cm, which does not match its own drawing." },
+  "board": { "thickness": 1.6, "verified": false, "note": "Typical board thickness; not in the user guide." },
+  "height": { "value": 27, "verified": true, "note": "2.7 cm in the user guide, to the top of the heatsink. Another maker lists 23 mm." },
+  "holes": [
+    { "name": "Corner hole 1", "x": 3, "y": 3, "d": 3.0 },
+    { "name": "Corner hole 2", "x": 40, "y": 3, "d": 3.0 },
+    { "name": "Corner hole 3", "x": 40, "y": 40, "d": 3.0 },
+    { "name": "Corner hole 4", "x": 3, "y": 40, "d": 3.0 }
+  ],
+  "holesVerified": false,
+  "holesNote": "Ø3 on a 37 mm square is a reseller's figure; the user guide shows the holes but does not dimension them.",
+  "ports": [],
+  "portsNote": "The screw terminals' positions are not dimensioned, so no box is generated for this module yet: it would have no openings for the motor and power wires.",
+  "pins": [
+    { "n": 1, "name": "OUT1", "type": "coil", "note": "Motor A" },
+    { "n": 2, "name": "OUT2", "type": "coil", "note": "Motor A" },
+    { "n": 3, "name": "+12V", "type": "power", "voltage": "5–35 V motor supply" },
+    { "n": 4, "name": "GND", "type": "ground", "note": "Join it to the controller's ground." },
+    { "n": 5, "name": "+5V", "type": "power", "voltage": "5 V", "note": "An output while the 5V-enable jumper is on." },
+    { "n": 6, "name": "ENA", "type": "pwm", "note": "Motor A speed; jumper on = full speed" },
+    { "n": 7, "name": "IN1", "type": "digital" }, { "n": 8, "name": "IN2", "type": "digital" },
+    { "n": 9, "name": "IN3", "type": "digital" }, { "n": 10, "name": "IN4", "type": "digital" },
+    { "n": 11, "name": "ENB", "type": "pwm", "note": "Motor B speed; jumper on = full speed" },
+    { "n": 12, "name": "OUT3", "type": "coil", "note": "Motor B" },
+    { "n": 13, "name": "OUT4", "type": "coil", "note": "Motor B" }
+  ],
+  "pinsNote": "Numbered here for reference only; the board prints names, not numbers.",
+  "electrical": { "supply": "5–35 V for the motors", "current": "2 A peak", "verified": true },
+  "connector": "Screw terminals for power and motors; 2.54 mm male pins for control",
+  "sources": [
+    { "title": "Handson Technology L298N user guide (MDU-1049): board dimensions, pins, ratings", "url": "https://ece4873y202008.ece.gatech.edu/sd20f27/L298N-Datasheet.pdf" }
+  ]
+}
