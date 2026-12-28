@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoSize, checkBoard, checkCircuit, defaultBoard, demandWithDiversity, designCurrent, maxZs, newCircuit, parseBoard, workshopBoard, type Board, type CircuitDesign } from "@/lib/equipment/board-design";
+import { autoSize, checkBoard, checkCircuit, checkProject, defaultBoard, faultLevelAt, homeWithWorkshop, mainBoard, parseProject, tabulatedIt, withSubBoards, demandWithDiversity, designCurrent, maxZs, newCircuit, parseBoard, workshopBoard, type Board, type CircuitDesign } from "@/lib/equipment/board-design";
 import { railDevices, scheduleCsv, scheduleHtml } from "@/lib/equipment/board-schedule";
 
 const near = (a: number, b: number, tol = 0.01) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b} ± ${tol}`);
@@ -119,15 +119,107 @@ test("schedule: rail order, CSV and printed sheet are complete and safe to open"
   const b = defaultBoard();
   b.circuits[0].name = '=HYPERLINK("http://x")';
   b.circuits[1].name = "<script>alert(1)</script>";
-  const res = checkBoard(b);
   for (const x of [b, workshopBoard()]) {
     assert.deepEqual(railDevices(x).filter((d) => d.way).map((d) => d.way), x.circuits.map((_, i) => i + 1));
     assert.equal(railDevices(x).reduce((n, d) => n + d.modules, 0), checkBoard(x).modules);
   }
-  const csv = scheduleCsv(b, res);
+  const csv = scheduleCsv(checkProject(mainBoard(b)));
   assert.equal(csv.split("\r\n").length, b.circuits.length + 1);
   assert.ok(csv.includes('"\'=HYPERLINK(""http://x"")"'));
-  const html = scheduleHtml(b, res, "14/12/2026");
+  const html = scheduleHtml(checkProject(mainBoard(b)), "14/12/2026");
   assert.ok(!html.includes("<script>") && html.includes("&lt;script&gt;"));
   assert.ok(html.includes("not a certificate"));
+});
+
+test("cable tables match the published copies where earlier entries were wrong, and for armoured cable", () => {
+  assert.equal(tabulatedIt("TE", "103", 4, false), 18.5);
+  assert.equal(tabulatedIt("SC", "A", 2.5, false), 20);
+  assert.equal(tabulatedIt("SWA", "C", 16, false), 89);
+  assert.equal(tabulatedIt("SWA", "D2", 16, false), 83);
+  assert.equal(tabulatedIt("SWA", "D1", 25, true), 82);
+  assert.equal(tabulatedIt("SWA", "E", 95, true), 251);
+});
+
+test("buried armoured cable: ground heat, soil, grouping and the 0.9 factor, by hand", () => {
+  const c = newCircuit({ cable: "SWA", method: "D2", csa: 10, ambientC: 30, soil: 3, grouped: 2 });
+  near(checkCircuit(defaultBoard(), c).iz!, 64 * 0.89 * 0.75 * 0.9 * 0.9);
+  near(checkCircuit(defaultBoard(), { ...c, method: "C", ambientC: 40, grouped: 1 }).iz!, 67 * 0.87); // none of the ground factors in air
+});
+
+test("armour or a core as the earth changes Zs", () => {
+  const c = newCircuit({ cable: "SWA", method: "D2", csa: 16, lengthM: 50 });
+  near(checkCircuit(defaultBoard(), { ...c, earthBy: "armour" }).zs!, 0.35 + (1.15 + 3.7) * 0.05 * 1.2);
+  near(checkCircuit(defaultBoard(), { ...c, earthBy: "core" }).zs!, 0.35 + (1.15 + 1.15) * 0.05 * 1.2);
+  const five = checkCircuit(workshopBoard(), { ...c, phase: "3P", csa: 50, earthBy: "core" });
+  assert.equal(five.checks.find((x) => x.id === "cable")?.level, "fail");
+});
+
+test("sub-board: load goes up, Ze, fault level and voltage drop come down", () => {
+  const p = homeWithWorkshop(), [main, sub] = checkProject(p);
+  const feed = main.res.circuits.find(({ c }) => c.feeds === sub.b.id)!;
+  near(feed.r.ib, sub.res.maxDemandA);
+  near(sub.b.supply.ze, 0.35 + (1.15 + 3.7) * 0.035 * 1.2, 0.001);
+  near(sub.b.supply.pfcKa, 2.58);
+  assert.equal(sub.b.supply.mainFuseA, feed.c.ratingA);
+  const sockets = sub.res.circuits[0].r;
+  near(sockets.vdTotalPct!, feed.r.vdropPct! + sockets.vdropPct!);
+  for (const x of [main, sub]) assert.notEqual(x.res.level, "fail");
+  // A longer sub-main fails the lighting at the far end even though the lighting circuit itself is unchanged.
+  feed.c.lengthM = 130;
+  const far = checkProject({ boards: p.boards.map((b) => ({ ...b, circuits: b.circuits.map((c) => (c.feeds ? { ...c, lengthM: 130 } : c)) })) })[1];
+  assert.equal(far.res.circuits.find(({ c }) => c.kind === "lighting")!.r.checks.find((x) => x.id === "vd")!.level, "fail");
+});
+
+test("sub-board: earth rod, PME warning and RCD selectivity", () => {
+  const p = homeWithWorkshop();
+  const find = (q: typeof p, i: number, id: string) => { const x = checkProject(q)[i]; return [...x.res.checks, ...x.res.circuits.filter(({ c }) => i || c.feeds).flatMap(({ r }) => r.checks)].find((k) => k.id === id)?.level; };
+  assert.equal(find(p, 0, "pme"), "warn");
+  const rod = { boards: p.boards.map((b) => (b.id === "sub1" ? { ...b, earth: "rod" as const } : b)) };
+  assert.equal(find(rod, 0, "pme"), undefined);
+  assert.equal(checkProject(rod)[1].b.supply.earthing, "TT");
+  const onRcd = { boards: p.boards.map((b) => ({ ...b, circuits: b.circuits.map((c) => (c.feeds ? { ...c, rcdId: "RCD1" } : c)) })) };
+  assert.equal(find(onRcd, 1, "sel-up"), "fail");
+  assert.equal(find(p, 1, "sel-up"), undefined);
+});
+
+test("three-phase sub-board loads each phase of the main board with its own demand", () => {
+  const p = mainBoard(workshopBoard()), before = checkProject(p)[0].res.phaseDemand;
+  const sub = homeWithWorkshop().boards[1];
+  sub.circuits = [newCircuit({ id: "a", kind: "fixed", phase: "L1", powerKw: 2.3 }), newCircuit({ id: "b", kind: "fixed", phase: "L3", powerKw: 1.15 })];
+  p.boards[0].circuits.push(newCircuit({ id: "m", kind: "submain", phase: "3P", cable: "SWA", method: "D2", csa: 16, feeds: "sub1", ratingA: 40 }));
+  p.boards.push(sub);
+  const after = checkProject(p)[0].res.phaseDemand;
+  near(after.L1 - before.L1, 10); near(after.L2 - before.L2, 0); near(after.L3 - before.L3, 5);
+});
+
+test("fault level falls along the cable and never rises above the source", () => {
+  assert.equal(faultLevelAt(6, 16, 0, false, null), 6);
+  assert.ok(faultLevelAt(6, 16, 50, false, null) < faultLevelAt(6, 16, 20, false, null));
+  near(faultLevelAt(10, 25, 100, true, null), 230 / Math.hypot(0.023, 0.0727) / 1000);
+});
+
+test("auto-size a sub-main: leaves room for selectivity and voltage drop on the sub-board", () => {
+  const p = homeWithWorkshop(), [main] = checkProject(p), c = main.b.circuits.find((x) => x.feeds)!;
+  const fit = autoSize(main.b, { ...c, ratingA: 6, csa: 1.5 }, main.ctx)!;
+  assert.ok(fit.ratingA >= 32);
+  const r = checkCircuit(main.b, { ...c, ...fit }, main.ctx);
+  assert.equal(r.checks.find((x) => x.id === "vd")!.level, "ok");
+  assert.equal(r.checks.filter((x) => x.level === "fail").length, 0);
+});
+
+test("projects: saved files come back, old single boards open, loops and lost boards are removed", () => {
+  const p = homeWithWorkshop();
+  assert.deepEqual(parseProject(JSON.parse(JSON.stringify(p))), p);
+  assert.deepEqual(parseProject(JSON.parse(JSON.stringify(defaultBoard()))), mainBoard(defaultBoard()));
+  const loop = JSON.parse(JSON.stringify(p));
+  loop.boards[1].circuits[0].feeds = "main";
+  loop.boards.push({ ...loop.boards[1], id: "lost", circuits: [] });
+  const fixed = parseProject(loop)!;
+  assert.deepEqual(fixed.boards.map((b) => b.id), ["main", "sub1"]);
+  assert.equal(fixed.boards[1].circuits[0].feeds, null);
+  assert.equal(checkProject(fixed).length, 2);
+  assert.deepEqual([...withSubBoards(p, "main")], ["main", "sub1"]);
+  const html = scheduleHtml(checkProject(p), "14/12/2026");
+  assert.equal(html.split("<section>").length - 1, 2);
+  assert.ok(html.includes("2-core SWA 16/armour"));
 });

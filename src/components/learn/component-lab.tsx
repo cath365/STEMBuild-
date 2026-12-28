@@ -78,11 +78,12 @@ function CopyButton({ text }: { text: string }) {
   }}>{copied ? "Copied" : "Copy code"}</button>;
 }
 
-export function BoardPicker() {
+/** Labels default to English; the Learn page passes its own language (and number format, e.g. 3,3 V). */
+export function BoardPicker({ label = "Your board", logic = "{v} V logic", locale = "en" }: { label?: string; logic?: string; locale?: string }) {
   const [board, setBoard] = useBoard();
-  return <div className="mcu-picker" role="radiogroup" aria-label="Your board">
+  return <div className="mcu-picker" role="radiogroup" aria-label={label}>
     {BOARDS.map((b) => <button key={b.id} type="button" role="radio" aria-checked={board === b.id} className="mcu-choice" onClick={() => setBoard(b.id)}>
-      <strong>{b.name}</strong><span>{b.logic} V logic</span>
+      <strong>{b.name}</strong><span>{logic.replace("{v}", b.logic.toLocaleString(locale))}</span>
     </button>)}
   </div>;
 }

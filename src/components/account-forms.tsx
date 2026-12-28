@@ -5,25 +5,32 @@ import type { FormState } from "@/lib/account-actions";
 
 type Action = (state: FormState, formData: FormData) => Promise<FormState>;
 
-function PasswordFields() {
+export type PasswordText = { password: string; passwordHint: string; repeatPassword: string };
+const ENGLISH_PASSWORD: PasswordText = { password: "Password", passwordHint: "At least 12 characters. A short sentence is easy to remember and hard to guess.", repeatPassword: "Repeat password" };
+
+/** Labels default to English (setup, invite and reset pages); the public join and register pages pass their language. */
+export function PasswordFields({ t = ENGLISH_PASSWORD }: { t?: PasswordText }) {
   return <>
-    <div className="field"><label htmlFor="password">Password</label><input className="input" id="password" name="password" type="password" minLength={12} required autoComplete="new-password" /><span className="small muted">At least 12 characters. A short sentence is easy to remember and hard to guess.</span></div>
-    <div className="field"><label htmlFor="confirm">Repeat password</label><input className="input" id="confirm" name="confirm" type="password" minLength={12} required autoComplete="new-password" /></div>
+    <div className="field"><label htmlFor="password">{t.password}</label><input className="input" id="password" name="password" type="password" minLength={12} required autoComplete="new-password" /><span className="small muted">{t.passwordHint}</span></div>
+    <div className="field"><label htmlFor="confirm">{t.repeatPassword}</label><input className="input" id="confirm" name="confirm" type="password" minLength={12} required autoComplete="new-password" /></div>
   </>;
 }
 
 /** Join a class: creates a student account, or enrols an already signed-in student. */
-export function JoinForm({ action, code, signedInAs }: { action: Action; code: string; signedInAs: string | null }) {
+export type JoinText = PasswordText & { classCode: string; signedInAs: string; yourName: string; teacherSees: string; email: string; joining: string; joinClass: string; createAndJoin: string };
+
+export function JoinForm({ action, code, signedInAs, t }: { action: Action; code: string; signedInAs: string | null; t: JoinText }) {
   const [state, submit, pending] = useActionState(action, {});
+  const [before, after = ""] = t.signedInAs.split("{name}");
   return <form action={submit} className="form">
-    <div className="field"><label htmlFor="code">Class code</label><input className="input account-code" id="code" name="code" defaultValue={code} placeholder="STEM-1A2B3C" required autoComplete="off" autoCapitalize="characters" spellCheck={false} /></div>
-    {signedInAs ? <p className="small muted">You are signed in as <strong>{signedInAs}</strong>. The class will be added to your account.</p> : <>
-      <div className="field"><label htmlFor="displayName">Your name</label><input className="input" id="displayName" name="displayName" required autoComplete="name" maxLength={80} /><span className="small muted">Your teacher sees this name.</span></div>
-      <div className="field"><label htmlFor="email">Email</label><input className="input" id="email" name="email" type="email" required autoComplete="email" /></div>
-      <PasswordFields />
+    <div className="field"><label htmlFor="code">{t.classCode}</label><input className="input account-code" id="code" name="code" defaultValue={code} placeholder="STEM-1A2B3C" required autoComplete="off" autoCapitalize="characters" spellCheck={false} /></div>
+    {signedInAs ? <p className="small muted">{before}<strong>{signedInAs}</strong>{after}</p> : <>
+      <div className="field"><label htmlFor="displayName">{t.yourName}</label><input className="input" id="displayName" name="displayName" required autoComplete="name" maxLength={80} /><span className="small muted">{t.teacherSees}</span></div>
+      <div className="field"><label htmlFor="email">{t.email}</label><input className="input" id="email" name="email" type="email" required autoComplete="email" /></div>
+      <PasswordFields t={t} />
     </>}
     {state.error ? <div className="error" role="alert">{state.error}</div> : null}
-    <button className="btn btn-primary" disabled={pending}>{pending ? "Joining…" : signedInAs ? "Join class" : "Create account and join"}</button>
+    <button className="btn btn-primary" disabled={pending}>{pending ? t.joining : signedInAs ? t.joinClass : t.createAndJoin}</button>
   </form>;
 }
 

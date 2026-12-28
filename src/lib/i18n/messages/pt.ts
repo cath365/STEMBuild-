@@ -1,5 +1,10 @@
 // Português (norma europeia, como em Moçambique e Angola). First draft by the developer: to be reviewed by a native speaker before wide use.
 import type { Messages } from "./en";
+import { pagesPt } from "./pages/pt";
+import { learnPt } from "./learn/pt";
+import { infoPt } from "./info/pt";
+import { labsPt } from "./labs/pt";
+import { guidePt } from "./guide/pt";
 
 export const pt: Messages = {
   common: {
@@ -121,4 +126,9 @@ export const pt: Messages = {
     featOfflineTitle: "Aulas offline",
     featOfflineBody: "As aulas guardadas continuam disponíveis quando a ligação cai.",
   },
+  ...pagesPt,
+  ...learnPt,
+  ...infoPt,
+  ...labsPt,
+  ...guidePt,
 };

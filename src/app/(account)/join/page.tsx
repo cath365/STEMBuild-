@@ -4,27 +4,34 @@ import { PublicHeader } from "@/components/public-header";
 import { JoinForm } from "@/components/account-forms";
 import { joinWithCode } from "@/lib/account-actions";
 import { getCurrentUser } from "@/lib/session";
+import { getMessages } from "@/lib/i18n/server";
+import { fill } from "@/lib/i18n/locales";
 
-export const metadata: Metadata = { title: "Join your class", description: "Use the code from your teacher to create your STEMBuild account and join your class." };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t: { account: a } } = await getMessages();
+  return { title: a.joinEyebrow, description: a.joinMetaDescription };
+}
 export const dynamic = "force-dynamic";
 
 export default async function JoinPage({ searchParams }: { searchParams: Promise<{ code?: string }> }) {
   const { code } = await searchParams;
   const user = await getCurrentUser();
+  const { t: { account: a } } = await getMessages();
+  const role = user ? (a.roles as Record<string, string>)[user.role.toLowerCase()] ?? user.role.toLowerCase() : "";
   return <div className="auth-page"><PublicHeader /><main className="container auth-layout">
     <section className="auth-intro">
-      <div className="eyebrow">Join your class</div>
-      <h1>Your teacher gave you a code.</h1>
-      <p className="lead">Enter it here to create your account and see the lessons and projects your teacher has set. It takes a minute.</p>
-      <ul className="list small"><li>No email is sent: your teacher’s code is all you need.</li><li>Forgot your password later? Your teacher can give you a reset link.</li></ul>
+      <div className="eyebrow">{a.joinEyebrow}</div>
+      <h1>{a.joinTitle}</h1>
+      <p className="lead">{a.joinLead}</p>
+      <ul className="list small"><li>{a.joinNoEmail}</li><li>{a.joinForgot}</li></ul>
     </section>
     <section className="card login-card">
-      <h2>Join a class</h2>
+      <h2>{a.joinHeading}</h2>
       {user && user.role !== "STUDENT"
-        ? <p className="muted">You are signed in as a {user.role.toLowerCase()}. Class codes are for student accounts. <Link className="text-link" href={`/dashboard/${user.role.toLowerCase()}`}>Go to your dashboard</Link></p>
-        : <JoinForm action={joinWithCode} code={code ?? ""} signedInAs={user ? user.displayName : null} />}
+        ? <p className="muted">{fill(a.joinNotStudent, { role })} <Link className="text-link" href={`/dashboard/${user.role.toLowerCase()}`}>{a.goDashboard}</Link></p>
+        : <JoinForm action={joinWithCode} code={code ?? ""} signedInAs={user ? user.displayName : null} t={a} />}
       <hr />
-      <p className="small muted">Already have an account? <Link className="text-link" href="/login">Sign in</Link></p>
+      <p className="small muted">{a.haveAccount} <Link className="text-link" href="/login">{a.signIn}</Link></p>
     </section>
   </main></div>;
 }

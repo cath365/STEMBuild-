@@ -1,0 +1,60 @@
+// English text of the printable quick-start guide (/quick-start) and the contact line. **bold** and [link](/address) are
+// rendered by rich(). Menu and button names are the dashboard's own words, which are in English in every language.
+export const guideEn = {
+  quickStart: {
+    metaTitle: "Quick-start guide for schools",
+    metaDescription: "Set up STEMBuild in your school in an afternoon: register the school, invite teachers, make classes, print login cards and run the first lesson.",
+    eyebrow: "Quick-start guide · Print me",
+    title: "STEMBuild in your school, step by step",
+    lead: "One page for the school administrator, one for teachers, and what to tell pupils. Each step names the menu and button to press.",
+    print: "Print this guide",
+    link: "Quick-start guide",
+    englishMenus: "The dashboards are in English, so menu and button names are given in English, in bold.",
+    adminTitle: "For the school administrator",
+    adminLead: "The person who registers the school becomes its STEMBuild administrator.",
+    admin: [
+      "Register the school", "Fill in the [Register your school](/register-school) form. We check every request, usually within 2 working days, and contact you on the phone number you give.",
+      "Sign in", "Once approved, sign in on the [sign-in page](/login) with the email and password you chose on the form.",
+      "Invite your teachers", "Open **Users**, then **Invite a teacher** → **Create invitation link**. Send each teacher their own link (by WhatsApp, for example). A link works once and expires after 7 days; the teacher chooses their own password.",
+      "Help with forgotten passwords", "Open **Users**, choose the person, then **Create reset link**. The link works once, for 24 hours.",
+      "When someone leaves", "Open **Users**, choose the person, then **Disable account** or delete it. **Download their data (JSON)** gives a parent or guardian a copy of what STEMBuild keeps.",
+    ],
+    teacherTitle: "For teachers",
+    teacherLead: "Plan about 30 minutes before your first lesson.",
+    teacher: [
+      "Make your account", "Open the invitation link from your school administrator and choose a password of at least 12 characters.",
+      "Create a class", "Open **Classes** and press **Create class**.",
+      "Add your pupils", "Easiest for young pupils: in the class, use **Add pupils without email**. Type the pupils' names, one per line, press **Add pupils**, then **Print login cards**. Passwords are shown only once, so print before you leave the page. Older learners with email can instead join with the class code under **Let learners join** (**New code** changes it).",
+      "Assign work", "In the class, use **Assign lesson** (and **Assign project** if needed), with a due date if you want one. Check that the lesson matches the board in your kits.",
+      "Before the lesson", "Have pupils sign in on each device, open the assigned lesson and press **Download lesson**, so it works without internet. Check the kits: every part present, batteries charged.",
+      "After the lesson", "Open **Reviews**: look at each learner's photo, code and notes, score the rubric, and give feedback or ask for a revision.",
+      "Forgotten pupil password", "In the class, find the pupil under **Learners** and press **New password**, then **Print card**.",
+    ],
+    pupilsTitle: "What to tell pupils",
+    pupils: [
+      "Sign in with the username and password on your login card. Keep the card private, like a door key.",
+      "On a shared computer or phone, always press **Sign out** when you finish.",
+      "Photos and files you hand in must be 3.5 MB or smaller.",
+      "A build that does not work is still worth handing in: say honestly what you tried.",
+    ],
+    safetyTitle: "Safety rules for practical work",
+    safety: [
+      "A teacher checks the wiring before anything is switched on.",
+      "Work with real batteries, motors, mains electricity or tools only with a teacher watching.",
+      "A simulation that passes does not prove that real wiring is safe.",
+      "The electrical installation and distribution board tools are for learning only, until a registered electrician has reviewed them.",
+      "Do not type names or personal details into the AI helpers.",
+    ],
+    moreTitle: "More help",
+    more: [
+      "The [teacher guide](/teachers) walks through a whole practical session.",
+      "[Privacy and safety](/privacy) explains what STEMBuild keeps and how to download or delete it.",
+    ],
+    printed: "Printed from stembuild.vercel.app/quick-start",
+  },
+  contact: {
+    title: "Contact STEMBuild",
+    email: "Email",
+    whatsapp: "WhatsApp",
+  },
+};

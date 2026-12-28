@@ -4,25 +4,29 @@ import { PublicHeader } from "@/components/public-header";
 import { PublicFooter } from "@/components/public-footer";
 import { PageHeader } from "@/components/page-header";
 import { ProjectExplorer } from "@/components/project-explorer";
-import { buildProjects } from "@/lib/build-catalog";
+import { fill } from "@/lib/i18n/locales";
+import { getMessages } from "@/lib/i18n/server";
+import { localProjects } from "@/lib/i18n/projects-text";
 
-export const metadata: Metadata = {
-  title: "Projects",
-  description: "Choose a hands-on STEMBuild project and learn electronics, robotics, programming and IoT by building it.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getMessages();
+  return { title: t.projects.title, description: t.projects.metaDescription };
+}
 
-export default function ProjectsPage() {
+export default async function ProjectsPage() {
+  const { locale, t: { projects: p } } = await getMessages();
+  const projects = localProjects(locale);
   return <div>
     <PublicHeader />
     <main>
       <PageHeader
-        crumbs={[{ label: "Home", href: "/" }, { label: "Projects" }]}
-        title="Projects"
-        description={`${buildProjects.length} guided builds, from a first LED to an autonomous robot. Choose by what you know now, not by what looks most impressive.`}
-        actions={<><Link className="btn btn-primary" href="/learning-paths/first-robot">Follow the First Robot Path</Link><Link className="btn" href="/components">Match projects to my kit</Link></>}
+        crumbs={[{ label: p.home, href: "/" }, { label: p.title }]}
+        title={p.title}
+        description={<>{fill(p.description, { count: projects.length })}{locale === "en" ? null : <><br /><span className="small">{p.englishSteps}</span></>}</>}
+        actions={<><Link className="btn btn-primary" href="/learning-paths/first-robot">{p.firstRobot}</Link><Link className="btn" href="/components">{p.matchKit}</Link></>}
       />
       <div className="container section">
-        <ProjectExplorer />
+        <ProjectExplorer projects={projects} t={p} />
       </div>
     </main>
     <PublicFooter />

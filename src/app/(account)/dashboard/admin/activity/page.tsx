@@ -27,7 +27,7 @@ export default async function AdminActivityLog({ searchParams }: { searchParams:
     <div className="table-wrap" style={{marginTop:14}}><table><thead><tr><th>When</th><th>Who</th><th>Did</th><th>About</th><th>Details</th></tr></thead><tbody>
       {entries.map((e) => <tr key={e.id}>
         <td>{formatDate(e.createdAt)} <span className="small muted">{e.createdAt.toISOString().slice(11, 16)} UTC</span></td>
-        <td>{e.actor ? <>{e.actor.displayName}<div className="small muted">{e.actor.email}</div></> : <span className="muted">A deleted account</span>}</td>
+        <td>{e.actor ? <>{e.actor.displayName}<div className="small muted">{e.actor.email}</div></> : <span className="muted">{e.action === "school.request" ? "Someone registering a school" : "A deleted account"}</span>}</td>
         <td>{AUDIT_LABEL[e.action] ?? e.action}</td>
         <td>{e.targetUserId ? <Link className="text-link" href={`/dashboard/admin/users/${e.targetUserId}`}>{e.targetLabel ?? "account"}</Link> : e.targetLabel ?? "—"}</td>
         <td className="small muted">{e.details && typeof e.details === "object" ? Object.entries(e.details as Record<string, unknown>).map(([k, v]) => `${k}: ${String(v)}`).join(", ") : ""}</td>

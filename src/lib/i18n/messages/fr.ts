@@ -1,5 +1,10 @@
 // Français. Machine-quality first draft by the developer: to be reviewed by a native speaker before wide use.
 import type { Messages } from "./en";
+import { pagesFr } from "./pages/fr";
+import { learnFr } from "./learn/fr";
+import { infoFr } from "./info/fr";
+import { labsFr } from "./labs/fr";
+import { guideFr } from "./guide/fr";
 
 export const fr: Messages = {
   common: {
@@ -121,4 +126,9 @@ export const fr: Messages = {
     featOfflineTitle: "Leçons hors ligne",
     featOfflineBody: "Les leçons enregistrées restent disponibles quand la connexion coupe.",
   },
+  ...pagesFr,
+  ...learnFr,
+  ...infoFr,
+  ...labsFr,
+  ...guideFr,
 };

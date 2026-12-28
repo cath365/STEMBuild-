@@ -1,4 +1,6 @@
 "use server";
+import { localizeError } from "@/lib/i18n/form-errors";
+import { actionLocale } from "@/lib/i18n/server";
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -25,7 +27,7 @@ async function siteOrigin() {
 
 // ---------- Students: join a class with its code ----------
 
-export async function joinWithCode(_: FormState, formData: FormData): Promise<FormState> {
+async function joinWithCodeInEnglish(_: FormState, formData: FormData): Promise<FormState> {
   const ip = await requestIp();
   const guesses = await peekRateLimit(POLICIES.joinCodeFailuresPerIp, ip);
   if (!guesses.allowed) return { error: guesses.message };
@@ -268,4 +270,10 @@ export async function newPupilPassword(classroomId: string, studentId: string, _
   await db.session.deleteMany({ where: { userId: studentId } });
   await audit(teacher.id, "pupil.password", { targetUserId: studentId, targetLabel: enrolled.student.displayName, schoolId: classroom.schoolId });
   return { cards: [{ name: enrolled.student.displayName, username: enrolled.student.username, password }], message: "New password made. The old one no longer works." };
+}
+
+/** The same action, with its message in the visitor's language. */
+export async function joinWithCode(state: FormState, formData: FormData): Promise<FormState> {
+  const result = await joinWithCodeInEnglish(state, formData);
+  return result.error ? { ...result, error: localizeError(result.error, await actionLocale()) } : result;
 }

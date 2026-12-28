@@ -15,6 +15,7 @@ export const POLICIES = {
   joinCodeFailuresPerIp: { name: "join-fail-ip", limit: 20, windowSeconds: 15 * MINUTE, message: "Too many incorrect class codes from this network. Wait a few minutes, then check the code with your teacher." },
   signupsPerIp: { name: "signup-ip", limit: 80, windowSeconds: 60 * MINUTE, message: "Too many new accounts were created from this network recently. Ask your teacher for help or try again later." },
   tokenFailuresPerIp: { name: "token-fail-ip", limit: 20, windowSeconds: 15 * MINUTE, message: "Too many invalid links were opened from this network. Wait a few minutes and try again." },
+  schoolRequestsPerIp: { name: "school-request-ip", limit: 5, windowSeconds: 60 * MINUTE, message: "Several schools were registered from this network in the last hour. Wait an hour and try again." },
   setupPerIp: { name: "setup-ip", limit: 10, windowSeconds: 60 * MINUTE, message: "Too many setup attempts. Wait and try again later." },
   evidenceUploadsPerUser: { name: "evidence-user", limit: 30, windowSeconds: 60 * MINUTE, message: "You have uploaded a lot of evidence in the last hour. Wait a while before uploading again." },
   mediaUploadsPerUser: { name: "media-user", limit: 60, windowSeconds: 60 * MINUTE, message: "Upload limit reached for this hour. Try again later." },

@@ -1,5 +1,11 @@
 // English, the source language. Every other language must have exactly these keys (the type checker enforces it).
 // {name} marks a value filled in by the page.
+import { pagesEn } from "./pages/en";
+import { learnEn } from "./learn/en";
+import { infoEn } from "./info/en";
+import { labsEn } from "./labs/en";
+import { guideEn } from "./guide/en";
+
 export const en = {
   common: {
     nav: { projects: "Projects", studio: "Maker Studio", workshop: "3D Workshop", virtualLab: "Virtual lab", lab3d: "3D Lab", learn: "Learn", tech: "Tech Intelligence", teachers: "For teachers" },
@@ -120,6 +126,11 @@ export const en = {
     featOfflineTitle: "Offline lessons",
     featOfflineBody: "Saved lessons stay available when the connection drops.",
   },
+  ...pagesEn,
+  ...learnEn,
+  ...infoEn,
+  ...labsEn,
+  ...guideEn,
 };
 
 /** The shape every language must follow: the same keys, with text (or lists of text) as values. */
