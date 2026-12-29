@@ -85,6 +85,33 @@ export function scaleShapes(shapes: SkShape[], ids: string[], c: SkPt, k: number
 }
 
 /**
+ * ALIGN (AL), as in AutoCAD: the picked shapes moved so source point s1 lands on destination d1, then (with a
+ * second pair) turned round d1 so the direction s1→s2 points along d1→d2, and (with `scale`) scaled round d1 so
+ * s2 lands on d2 as well. A placed part can be moved and turned in 90° steps, never scaled.
+ */
+export function alignShapes(shapes: SkShape[], ids: string[], s1: SkPt, d1: SkPt, second: [SkPt, SkPt] | null, scale: boolean): { shapes: SkShape[]; deg: number; k: number } | { error: string } {
+  let out = moveShapes(shapes, ids, [d1[0] - s1[0], d1[1] - s1[1]]);
+  if (!second) return { shapes: out, deg: 0, k: 1 };
+  const [s2, d2] = second, ls = dist(s1, s2), ld = dist(d1, d2);
+  if (ls < 1e-9) return { error: "The two source points are the same point: pick two different points on the shapes." };
+  if (ld < 1e-9) return { error: "The two destination points are the same point: pick two different points." };
+  let deg = (Math.atan2(d2[1] - d1[1], d2[0] - d1[0]) - Math.atan2(s2[1] - s1[1], s2[0] - s1[0])) * 180 / Math.PI;
+  deg = Math.round((((deg % 360) + 540) % 360 - 180) * 1e6) / 1e6 + 0;
+  if (Math.abs(deg) > 1e-9) {
+    const r = rotateShapes(out, ids, d1, deg);
+    if ("error" in r) return r;
+    out = r.shapes;
+  }
+  const k = scale ? ld / ls : 1;
+  if (scale && Math.abs(k - 1) > 1e-9) {
+    const r = scaleShapes(out, ids, d1, k);
+    if ("error" in r) return r;
+    out = r.shapes;
+  }
+  return { shapes: out, deg, k };
+}
+
+/**
  * The picked shapes mirrored in the line through a and b: as new shapes (`keep`), or in place of the
  * originals, whose dimensions then go with them. A circle keeps its exact size; a rectangle stays one
  * when the line is level, upright or at 45°, and becomes a closed polyline otherwise.

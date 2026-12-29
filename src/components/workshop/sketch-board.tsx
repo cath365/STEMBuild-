@@ -66,10 +66,11 @@ const TOOLS: { id: Tool; key: string; label: string; hint: string; hide?: true }
   { id: "chamfer", key: COMMAND_OF.chamfer, label: "Chamfer", hint: "Cut corners off straight: type the distance from the corner and Enter (2 is a 45° cut on a square corner; 2,3 is 2 across and 3 up), then click a corner of a rectangle or polyline. P then a click cuts every corner of a shape. Or click two lines to join them with a straight cut; 2<30 is 2 mm along the first line, cut at 30° to it. Shift+click on the second line: a sharp corner. T: No trim keeps the lines. Undo brings a corner back." },
   { id: "dim", key: COMMAND_OF.dim, label: "Dimension", hint: "Click an edge, a circle or an arc, then click where the dimension goes (H, V or A: horizontal, vertical or along the edge; D or R for a circle). Then type a new value and Enter to change the shape to it: the left (or bottom) end stays put and the shape stretches from the other end. Dimensions move with their shape, show in the SVG, and go in the DXF when you tick Dims. Change any of them later in the Dimensions list." },
   { id: "layer", key: COMMAND_OF.layer, label: "Layer", hint: "Type a layer name and Enter: new shapes go on it (a new name makes a new layer). In the Layers list: hide a layer (off the plan and out of the DXF / SVG, still in 3D), lock it (shown and snapped to, but nothing on it can be picked or changed), or move shapes to it from the shape list." },
-  { id: "move", key: COMMAND_OF.move, label: "Move", hint: "Click the shapes to move (or choose one first), Enter, then a base point and the point it goes to. Typed: @20,0 moves 20 mm right of the base point." },
+  { id: "move", key: COMMAND_OF.move, label: "Move", hint: "Click the shapes to move (or choose one first), Enter, then a base point and the point it goes to. Typed: @20,0 moves 20 mm right of the base point. D, then 20,10: moves by 20, 10 mm with no base point to click." },
   { id: "copy", key: COMMAND_OF.copy, label: "Copy", hint: "Like Move, but the shapes stay and copies are made: every click (or typed @dx,dy) makes another copy from the same base point. Enter ends." },
   { id: "array", key: COMMAND_OF.array, label: "Array", hint: "Many copies in one step: click the shapes, Enter, then how many across and up (4x3, the original included) and the spacing from one to the next (20, or 20,15). Or P for copies round a centre, such as a bolt circle: click or type the centre, then how many in all (6), or 5<180 for 5 over half a circle." },
-  { id: "rotate", key: COMMAND_OF.rotate, label: "Rotate", hint: "Click the shapes, Enter, then the point to turn round and the angle (90, -45…), or click to show it. A placed part turns in 90° steps." },
+  { id: "rotate", key: COMMAND_OF.rotate, label: "Rotate", hint: "Click the shapes, Enter, then the point to turn round and the angle (90, -45…), or click to show it. C turns a copy and keeps the originals. R turns from a reference angle (typed, or two points along an edge) to a new one, e.g. to make a slanted edge level. A placed part turns in 90° steps." },
+  { id: "align", key: COMMAND_OF.align, label: "Align", hint: "Move and turn shapes onto other shapes in one go: click the shapes, Enter, then a point on them and where it goes, then a second point and where it goes (Enter after the first pair only moves). Y also scales them so both pairs meet. Good for lining a bracket up with an edge or a mounting hole." },
   { id: "scale", key: COMMAND_OF.scale, label: "Scale", hint: "Click the shapes, Enter, then the point that stays put and the factor (2 doubles). R: type a length you measured and the length it should be. Heights stay; placed parts keep their real size." },
   { id: "mirror", key: COMMAND_OF.mirror, label: "Mirror", hint: "Click the shapes, Enter, then two points of the mirror line (it can be any line, not only one that is drawn). Then Enter keeps the originals, or Y erases them. Draw half of a plate and mirror it. A placed part is a real board, so it cannot be mirrored." },
   { id: "stretch", key: COMMAND_OF.stretch, label: "Stretch", hint: "Make a shape longer or shorter without redrawing it: click two corners of a window round the corners or ends that should move, then a base point and where it goes (typed: @20,0 is 20 mm to the right). Points inside the window move, the rest stay put; a shape wholly inside moves. A circle moves when its centre is inside. A placed part is a real board: it moves whole when its lower-left corner is inside, and is never stretched." },
@@ -587,10 +588,20 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         <text x={sx + 12} y={sy + 18} className="ws-sk-live">{"shape" in r ? `offset ${f1(far)} mm` : r.error}</text>
       </g>;
     }
-    if (draft && (draft.kind === "move" || draft.kind === "copy" || draft.kind === "rotate") && draft.chosen && draft.pts.length && cursor) {
+    if (draft?.kind === "align" && draft.chosen && draft.pts.length) {
+      // Each source point joined to its destination (the last one on to the pointer while it is placed).
+      const pts = draft.pts.length % 2 && cursor && draft.pts.length < 4 ? [...draft.pts, cursor] : draft.pts;
+      return <g className="ws-sk-ghost" data-testid="sk-align-ghost">
+        {[0, 2].filter((i) => pts[i + 1]).map((i) => { const [x1, y1] = toS(pts[i]), [x2, y2] = toS(pts[i + 1]); return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} className="ws-sk-rubber" />; })}
+        {pts.map((q, i) => { const [x, y] = toS(q); return <circle key={`p${i}`} cx={x} cy={y} r={4} className={i % 2 ? "" : "picked"} />; })}
+      </g>;
+    }
+    // Rotate by reference: nothing to show until the reference angle is known.
+    if (draft?.kind === "rotate" && draft.refRot && draft.rref === undefined) return null;
+    if (draft && (draft.kind === "move" || draft.kind === "copy" || draft.kind === "rotate") && draft.chosen && draft.pts.length && cursor && !draft.disp) {
       // The picked shapes where they would go for the pointer.
       const base = draft.pts[0], [sx, sy] = toS(cursor);
-      const ang = Math.round(((Math.atan2(cursor[1] - base[1], cursor[0] - base[0]) * 180) / Math.PI) * 10) / 10;
+      const ang = Math.round(((Math.atan2(cursor[1] - base[1], cursor[0] - base[0]) * 180) / Math.PI - (draft.kind === "rotate" ? draft.rref ?? 0 : 0)) * 10) / 10;
       const moved = draft.kind === "rotate"
         ? (() => { const r = rotateShapes(sk.shapes, draft.ids ?? [], base, ang); return "shapes" in r ? r.shapes.filter((x) => picked.has(x.id)) : []; })()
         : sk.shapes.filter((x) => picked.has(x.id)).map((x) => ({ ...x, pts: x.pts.map((q) => [q[0] + cursor[0] - base[0], q[1] + cursor[1] - base[1]] as SkPt) }));
