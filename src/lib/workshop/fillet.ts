@@ -4,6 +4,7 @@
 // - Every corner of a shape at once (the P option).
 // - Two lines: both are trimmed (or extended) to where the arc meets them, and the arc is added; the
 //   part of each line on the side clicked is kept. Radius 0 joins them in a sharp corner.
+// - Two parallel lines: a half circle joins their ends (a slot end), its diameter the gap between them.
 // A radius that does not fit (the edges are too short for it) is refused with a message.
 
 import { corners, dist, isBent, outlinePolys, type SkPt, type SkShape } from "./sketch";
@@ -95,8 +96,9 @@ export function trimmedTo(cuts: [SkShape, Arm, SkPt][]): { lines: SkShape[]; rem
  * where each line was clicked: that part of the line is kept. Returns the two changed lines (a line
  * used up entirely is left out) and the arc.
  */
-export function filletLines(l1: SkShape, at1: SkPt, l2: SkShape, at2: SkPt, r: number, newId: () => string): { lines: SkShape[]; arc?: SkShape; removed: string[] } | { error: string } {
+export function filletLines(l1: SkShape, at1: SkPt, l2: SkShape, at2: SkPt, r: number, newId: () => string): { lines: SkShape[]; arc?: SkShape; removed: string[]; /** Two parallel lines: the half circle's diameter (the gap). */ semi?: number } | { error: string } {
   if (!(r >= 0)) return { error: "The radius cannot be negative." };
+  if (r > 0 && parallel(l1, l2)) return filletParallel(l1, at1, l2, newId);
   const c = lineCorner(l1, at1, l2, at2);
   if ("error" in c) return c;
   const { P, k1, k2 } = c;
@@ -115,4 +117,32 @@ export function filletLines(l1: SkShape, at1: SkPt, l2: SkShape, at2: SkPt, r: n
   const M: SkPt = [r9(C[0] - bis[0] * r), r9(C[1] - bis[1] * r)];
   const arc: SkShape = { id: newId(), kind: "arc", pts: [T1, M, T2], h: l1.h, op: "add", v: 2 };
   return { lines, arc, removed };
+}
+
+/** Are two lines parallel (or on one straight line)? */
+function parallel(l1: SkShape, l2: SkShape): boolean {
+  if (l1.kind !== "line" || l2.kind !== "line" || l1.id === l2.id) return false;
+  const [a1, b1] = l1.pts, [a2, b2] = l2.pts;
+  const den = (b1[0] - a1[0]) * (b2[1] - a2[1]) - (b1[1] - a1[1]) * (b2[0] - a2[0]);
+  return Math.abs(den) < 1e-12 * dist(a1, b1) * dist(a2, b2);
+}
+/**
+ * FILLET on two parallel lines, as in AutoCAD: a half circle joins them (a slot end), whatever radius was
+ * typed; its diameter is the gap between them. It starts at the end of the first line nearer where it was
+ * clicked; the second line is trimmed or extended to end opposite it.
+ */
+function filletParallel(l1: SkShape, at1: SkPt, l2: SkShape, newId: () => string): { lines: SkShape[]; arc: SkShape; removed: string[]; semi: number } | { error: string } {
+  const [a1, b1] = l1.pts, [a2, b2] = l2.pts, L = dist(a1, b1);
+  const u: SkPt = [(b1[0] - a1[0]) / L, (b1[1] - a1[1]) / L], nrm: SkPt = [-u[1], u[0]];
+  const gap = (a2[0] - a1[0]) * nrm[0] + (a2[1] - a1[1]) * nrm[1], D = Math.abs(gap);
+  if (D < 1e-6) return { error: "The lines are on one straight line: there is no gap for a half circle to join." };
+  const fromA = dist(at1, a1) <= dist(at1, b1), E1 = fromA ? a1 : b1, out: SkPt = fromA ? [-u[0], -u[1]] : u;
+  const T2: SkPt = [r9(E1[0] + nrm[0] * gap), r9(E1[1] + nrm[1] * gap)];
+  // The end of the second line toward the half circle moves to T2.
+  const ta = (a2[0] - E1[0]) * out[0] + (a2[1] - E1[1]) * out[1], tb = (b2[0] - E1[0]) * out[0] + (b2[1] - E1[1]) * out[1];
+  const pts: SkPt[] = ta >= tb ? [T2, b2] : [a2, T2];
+  const M: SkPt = [r9((E1[0] + T2[0]) / 2 + out[0] * D / 2), r9((E1[1] + T2[1]) / 2 + out[1] * D / 2)];
+  const arc: SkShape = { id: newId(), kind: "arc", pts: [E1, M, T2], h: l1.h, op: "add", v: 2 };
+  const used = dist(pts[0], pts[1]) < 1e-6;
+  return { lines: used ? [] : [{ ...l2, pts }], arc, removed: used ? [l2.id] : [], semi: r3(D) };
 }

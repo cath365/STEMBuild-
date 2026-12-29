@@ -89,7 +89,7 @@ test("CHA: the command: distances remembered, P, lines joined, mistakes change n
   assert.match(errorOf(chamferPick(type(b0, "CHA"), { id: "p", vertex: 0, at: [0, 0] }, id)) ?? "", /Type the chamfer distance first/);
   let b = type(b0, "CHAMFER", "2, 3");
   assert.deepEqual(b.draft!.cham, [2, 3]); assert.match(prompt(b), /2 × 3 mm/); assert.equal(drawing(b.draft), false);
-  for (const [t, why] of [["0", /above 0/], ["-1", /above 0/], ["1,2,3", /as a number/], ["1,", /as a number/], ["3<4", /as a number/]] as [string, RegExp][]) { const s = textInput(b, t, null, DEF, id); assert.match(errorOf(s) ?? "", why, t); assert.equal(s.board, b); }
+  for (const [t, why] of [["0", /above 0/], ["-1", /above 0/], ["1,2,3", /as a number/], ["1,", /as a number/], ["3<", /length and the angle/], ["3<200", /between 0 and 180/]] as [string, RegExp][]) { const s = textInput(b, t, null, DEF, id); assert.match(errorOf(s) ?? "", why, t); assert.equal(s.board, b); }
   assert.match(errorOf(pointInput(b, [1, 1], DEF, id)) ?? "", /Click a corner/);
   for (const [pick, why] of [[{ id: "c" }, /works on corners/], [{ id: "p" }, /right on a corner/], [{ id: "k", vertex: 0 }, /locked/], [{}, /Nothing there/]] as [{ id?: string; vertex?: number }, RegExp][]) { const s = chamferPick(b, { ...pick, at: [0, 0] }, id); assert.match(errorOf(s) ?? "", why); assert.equal(s.board, b); }
   const all = chamferPick(type(b, "P"), { id: "p", at: [30, 0] }, id);

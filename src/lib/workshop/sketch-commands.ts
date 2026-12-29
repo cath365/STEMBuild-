@@ -19,7 +19,7 @@ import { canJoin, joinShapes } from "./join";
 import { findPart, footprintShapes, PART_LIST, placeNote, type Mount } from "./footprints";
 import { canOffset, offsetShape } from "./offset";
 import { canRound, filletAll, filletCorner, filletLines } from "./fillet";
-import { chamferAll, chamferCorner, chamferDims, chamferLines, sizeText, type ChamferSize } from "./chamfer";
+import { chamferAll, chamferCorner, chamferDims, chamferLines, chamText, isAngled, sizeText, type ChamferSpec } from "./chamfer";
 import { arrayGrid, arrayPath, arrayRound, type ArrayResult } from "./array";
 import { groupOfShape, placedGroups, plateAround } from "./plate";
 import { areaText, distText, measureDist, measureShape, mmText, pointsArea, shapeText } from "./measure";
@@ -65,13 +65,13 @@ export type Tool = "select" | SkKind | Special;
  * Measuring (dist, area): the points so far in `pts`; `obj` after O (area: click a shape); `shown` the last thing
  * measured, drawn on the plan until the next one.
  */
-export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string; radius?: number; all?: true; parts?: string[]; sides?: number; flats?: true; ids?: string[]; chosen?: true; refAsk?: true; ref?: number; cham?: ChamferSize; round?: true; upright?: true; grid?: [number, number]; dimT?: DimTarget; drive?: string; obj?: true; shown?: SkPt[]; th?: number; ang?: number; hatch?: HatchSet; through?: true; eraseSrc?: true; pathA?: true; align?: true } | null;
+export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string; radius?: number; all?: true; parts?: string[]; sides?: number; flats?: true; ids?: string[]; chosen?: true; refAsk?: true; ref?: number; cham?: ChamferSpec; round?: true; upright?: true; grid?: [number, number]; dimT?: DimTarget; drive?: string; obj?: true; shown?: SkPt[]; th?: number; ang?: number; hatch?: HatchSet; through?: true; eraseSrc?: true; pathA?: true; align?: true } | null;
 /** HATCH: what the next hatch will be. */
 export type HatchSet = Pick<SkHatch, "pattern" | "gap" | "ang">;
 export const HATCH_DEFAULT: HatchSet = { pattern: "lines", gap: 2, ang: 45 };
 /** The text height offered before one was typed (mm). */
 export const TEXT_H = 5;
-export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number; /** The last fillet radius (offered again). */ filletR?: number; /** The last chamfer distances (offered again). */ chamferD?: ChamferSize; /** The last plate margin (offered again). */ plateM?: number; /** The last number of polygon sides (offered again). */ polyN?: number; /** The shape chosen on the board before a command: an edit starts with it picked. */ sel?: string | null; /** The layer new shapes go on (none: Default). */ layer?: string; /** The last text height (offered again). */ textH?: number; /** The last hatch used (offered again). */ hatchSet?: HatchSet };
+export type Board = { sk: Sketch; tool: Tool; draft: Draft; /** The last drawing command, repeated by Enter. */ last?: SkKind | Special; /** The last offset distance (offered again). */ offsetD?: number; /** The last fillet radius (offered again). */ filletR?: number; /** The last chamfer distances (offered again). */ chamferD?: ChamferSpec; /** FILLET and CHAMFER between two lines leave the lines as they are (T: AutoCAD's No trim). */ noTrim?: true; /** The last plate margin (offered again). */ plateM?: number; /** The last number of polygon sides (offered again). */ polyN?: number; /** The shape chosen on the board before a command: an edit starts with it picked. */ sel?: string | null; /** The layer new shapes go on (none: Default). */ layer?: string; /** The last text height (offered again). */ textH?: number; /** The last hatch used (offered again). */ hatchSet?: HatchSet };
 /** `mount`: how placed components are fixed, which sizes their holes (default: screw + nut). */
 export type Defaults = { h: number; wallH: number; thick: number; op: SkShape["op"]; mount?: Mount };
 /** A message on the command line: a mistake (nothing changed), a warning (done, but check this), or information. */
@@ -201,12 +201,12 @@ export function prompt(b: Board): string {
     case "extend": return "Extend: click a line, arc or open polyline near the end to extend. It grows to the nearest shape ahead. Enter ends.";
     case "fillet":
       if (d?.radius === undefined) return `Fillet radius: type it (e.g. 3) and Enter${b.filletR !== undefined ? `; Enter on its own keeps ${b.filletR}` : ""}.`;
-      if (d.target) return `Second line: click it on the part to keep (radius ${d.radius} mm).`;
-      return d.all ? `Radius ${d.radius} mm on every corner: click a rectangle or polyline. Esc ends.` : `Radius ${d.radius} mm: click a corner of a rectangle or polyline, or the first of two lines. P: every corner of a shape. A number changes the radius.`;
+      if (d.target) return `Second line: click it on the part to keep (radius ${d.radius} mm; a parallel line gets a half circle). Shift+click: a sharp corner.${b.noTrim ? " No trim: the lines stay as they are." : ""}`;
+      return d.all ? `Radius ${d.radius} mm on every corner: click a rectangle or polyline. Esc ends.` : `Radius ${d.radius} mm: click a corner of a rectangle or polyline, or the first of two lines. P: every corner of a shape. T: ${b.noTrim ? "trim the lines again (now: No trim)" : "No trim (keep the lines as they are)"}. A number changes the radius.`;
     case "chamfer":
-      if (!d?.cham) return `Chamfer distance from the corner along each edge: type it (2, or 2,3 for 2 across and 3 up) and Enter${b.chamferD ? `; Enter on its own keeps ${sizeText(b.chamferD)}` : ""}.`;
-      if (d.target) return `Second line: click it on the part to keep (${d.cham[0] === d.cham[1] ? `${d.cham[0]} mm` : `${d.cham[0]} mm along the first line, ${d.cham[1]} along this one`}).`;
-      return d.all ? `Chamfer ${sizeText(d.cham)} mm on every corner: click a rectangle or polyline. Esc ends.` : `Chamfer ${sizeText(d.cham)} mm: click a corner of a rectangle or polyline, or the first of two lines. P: every corner of a shape. A number changes the distance.`;
+      if (!d?.cham) return `Chamfer distance from the corner along each edge: type it (2, or 2,3 for 2 across and 3 up), or a length and angle (2<30) and Enter${b.chamferD ? `; Enter on its own keeps ${sizeText(b.chamferD)}` : ""}.`;
+      if (d.target) return `Second line: click it on the part to keep (${isAngled(d.cham) ? `${d.cham.d} mm along the first line, the cut at ${d.cham.ang}° to it` : d.cham[0] === d.cham[1] ? `${d.cham[0]} mm` : `${d.cham[0]} mm along the first line, ${d.cham[1]} along this one`}). Shift+click: a sharp corner.${b.noTrim ? " No trim: the lines stay as they are." : ""}`;
+      return d.all ? `Chamfer ${chamText(d.cham)} on every corner: click a rectangle or polyline. Esc ends.` : `Chamfer ${chamText(d.cham)}: click a corner of a rectangle or polyline, or the first of two lines. P: every corner of a shape. T: ${b.noTrim ? "trim the lines again (now: No trim)" : "No trim (keep the lines as they are)"}. A number (or 2<30) changes it.`;
     case "plate": {
       const n = placedGroups(b.sk.shapes).length, picked = d?.parts?.length ?? 0;
       if (d?.dist === undefined) return `Plate round the parts: type the margin beyond their boards in mm (e.g. 5) and Enter; Enter on its own uses ${b.plateM ?? PLATE_MARGIN}.`;
@@ -558,7 +558,7 @@ function polygonText(b: Board, d: NonNullable<Draft>, t: string, cursor: SkPt | 
  * Fillet: what was clicked (from the board's picking): a corner (`vertex`, an index into
  * fillet.cornerPoints of the shape) or a shape (`id`) at point `at`; nothing when the click hit nothing.
  */
-export function filletPick(b: Board, pick: { id?: string; vertex?: number; at: SkPt }, newId: () => string): Step {
+export function filletPick(b: Board, pick: { id?: string; vertex?: number; at: SkPt; /** Shift held: the second line meets the first in a sharp corner (radius 0). */ sharp?: boolean }, newId: () => string): Step {
   const d = b.draft;
   if (b.tool !== "fillet" || d?.kind !== "fillet") return { board: b };
   if (d.radius === undefined) return err(b, "Type the fillet radius first (e.g. 3) and Enter.");
@@ -571,11 +571,7 @@ export function filletPick(b: Board, pick: { id?: string; vertex?: number; at: S
   if (d.target) {
     const first = b.sk.shapes.find((x) => x.id === d.target);
     if (!first || !d.pts[0]) return err(b, "Click the first line again.");
-    const res = filletLines(first, d.pts[0], s, pick.at, r, newId);
-    if ("error" in res) return err(b, res.error);
-    const changed = new Map(res.lines.map((l) => [l.id, l]));
-    const shapes = b.sk.shapes.filter((x) => !res.removed.includes(x.id)).map((x) => changed.get(x.id) ?? x);
-    return done(res.arc ? [...shapes, res.arc] : shapes, res.arc?.id);
+    return linesJoined(b, done, first, d.pts[0], s, pick.at, pick.sharp ? 0 : r, newId);
   }
   // A corner, or (P) every corner of a shape.
   if (d.all || pick.vertex !== undefined) {
@@ -589,8 +585,24 @@ export function filletPick(b: Board, pick: { id?: string; vertex?: number; at: S
   return err(b, canRound(s) ? "Click right on a corner to round it (or type P, then click the shape, for every corner)." : "Fillet works on corners of rectangles and polylines, and between two lines.");
 }
 
-/** Chamfer: what was clicked, as for filletPick. */
-export function chamferPick(b: Board, pick: { id?: string; vertex?: number; at: SkPt }, newId: () => string): Step {
+/**
+ * Two lines joined by a fillet arc of radius r (0: a sharp corner, which always trims them). With No trim the
+ * lines stay as they are and only the arc is added.
+ */
+function linesJoined(b: Board, done: (shapes: SkShape[], made?: string) => Step, first: SkShape, at1: SkPt, s: SkShape, at2: SkPt, r: number, newId: () => string): Step {
+  const res = filletLines(first, at1, s, at2, r, newId);
+  if ("error" in res) return err(b, res.error);
+  const trim = !b.noTrim || !res.arc;
+  const changed = new Map(trim ? res.lines.map((l) => [l.id, l]) : []);
+  const shapes = b.sk.shapes.filter((x) => !trim || !res.removed.includes(x.id)).map((x) => changed.get(x.id) ?? x);
+  const step = done(res.arc ? [...shapes, res.arc] : shapes, res.arc?.id ?? first.id);
+  const notes = [res.semi ? `A half circle Ø${res.semi} mm joins the parallel lines (its size is the gap between them).` : "", !r ? "Sharp corner: the lines now meet." : ""].filter(Boolean);
+  if (!trim) notes.push("No trim: the lines were left as they are.");
+  return notes.length ? { ...step, msg: { kind: "info", text: notes.join(" ") } } : step;
+}
+
+/** Chamfer: what was clicked, as for filletPick (Shift held on the second line: a sharp corner). */
+export function chamferPick(b: Board, pick: { id?: string; vertex?: number; at: SkPt; sharp?: boolean }, newId: () => string): Step {
   const d = b.draft;
   if (b.tool !== "chamfer" || d?.kind !== "chamfer") return { board: b };
   if (!d.cham) return err(b, "Type the chamfer distance first (e.g. 2) and Enter.");
@@ -602,8 +614,10 @@ export function chamferPick(b: Board, pick: { id?: string; vertex?: number; at: 
   if (d.target) {
     const first = b.sk.shapes.find((x) => x.id === d.target);
     if (!first || !d.pts[0]) return err(b, "Click the first line again.");
+    if (pick.sharp) return linesJoined(b, (shapes, made) => done({ ...b.sk, shapes }, made ?? first.id), first, d.pts[0], s, pick.at, 0, newId);
     const res = chamferLines(first, d.pts[0], s, pick.at, size, newId);
     if ("error" in res) return err(b, res.error);
+    if (b.noTrim) return { ...done({ ...b.sk, shapes: [...b.sk.shapes, res.cut] }, res.cut.id), msg: { kind: "info", text: "No trim: the lines were left as they are." } };
     const changed = new Map(res.lines.map((l) => [l.id, l]));
     return done({ ...b.sk, shapes: [...b.sk.shapes.filter((x) => !res.removed.includes(x.id)).map((x) => changed.get(x.id) ?? x), res.cut] }, res.cut.id);
   }
@@ -1022,6 +1036,13 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
       if (d.radius === undefined) return err(b, "Type the radius first (e.g. 3), then P.");
       return { board: { ...b, draft: { ...d, all: true, target: undefined, pts: [] } } };
     }
+    // Fillet and chamfer: T switches between trimming the two lines and leaving them as they are (No trim).
+    if ((d?.kind === "fillet" || d?.kind === "chamfer") && !d.target && (word === "T" || word === "TRIM")) {
+      const noTrim = b.noTrim ? undefined : true as const;
+      return { board: { ...b, noTrim }, msg: { kind: "info", text: noTrim ? "No trim: between two lines, the arc or cut is added and the lines stay as they are." : "Trim: between two lines, the lines are trimmed (or extended) to the arc or cut." } };
+    }
+    // Chamfer: A (angle) is typed as a length and an angle.
+    if (d?.kind === "chamfer" && !d.target && (word === "A" || word === "ANGLE")) return { board: b, msg: { kind: "info", text: "Chamfer by length and angle: type the length along the first line and the angle of the cut to it, e.g. 2<30, and Enter." } };
     // Chamfer: P (or ALL) cuts every corner of the next shape clicked.
     if (d?.kind === "chamfer" && (word === "P" || word === "ALL")) {
       if (!d.cham) return err(b, "Type the distance first (e.g. 2), then P.");
@@ -1102,6 +1123,14 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (v < 0) return err(b, "The radius cannot be negative (0 makes a sharp corner).");
     if (v > LIMIT) return err(b, `The radius must be smaller than ${LIMIT} mm.`);
     return { board: { ...b, draft: { ...d, radius: r3(v) } } };
+  }
+  if (d?.kind === "chamfer" && t.includes("<")) {
+    const [a, g, extra] = t.replace(/\s+/g, "").split("<"), len = num(a ?? ""), ang = num(g ?? "");
+    if (len === null || ang === null || extra !== undefined) return err(b, "Type the length and the angle as 2<30: 2 mm along the first line, the cut at 30° to it.");
+    if (!(len > 0)) return err(b, "The chamfer length must be above 0.");
+    if (len > LIMIT) return err(b, `The chamfer must be smaller than ${LIMIT} mm.`);
+    if (!(ang > 0 && ang < 180)) return err(b, "The chamfer angle must be between 0 and 180 degrees (45 cuts a square corner evenly).");
+    return { board: { ...b, draft: { ...d, cham: { d: r3(len), ang: r3(ang) } } } };
   }
   if (d?.kind === "chamfer") {
     const v = t.replace(/\s+/g, "").split(",").map(num), one = v[0], two = v.length > 1 ? v[1] : one;

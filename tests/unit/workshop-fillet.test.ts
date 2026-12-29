@@ -98,8 +98,11 @@ test("two lines: trimmed to the arc, the arc exact; radius 0 extends them to a s
   const cut = filletLines(x1, [-5, 0], x2, [0, 5], 2, newId);
   assert.ok(!("error" in cut));
   assert.deepEqual(cut.lines.map((l) => l.pts), [[[-10, 0], [-2, 0]], [[0, 2], [0, 10]]]);
+  // Parallel lines: a half circle joins them (the radius typed does not matter); with radius 0 they never meet.
   const par = filletLines(l1, [10, 0], { ...l2, pts: [[0, 5], [20, 5]] }, [10, 5], 1, newId);
-  assert.ok("error" in par && /parallel/.test(par.error));
+  assert.ok(!("error" in par) && par.semi === 5);
+  const par0 = filletLines(l1, [10, 0], { ...l2, pts: [[0, 5], [20, 5]] }, [10, 5], 0, newId);
+  assert.ok("error" in par0 && /parallel/.test(par0.error));
   const same = filletLines(l1, [10, 0], l1, [5, 0], 1, newId);
   assert.ok("error" in same && /different line/.test(same.error));
   const big = filletLines(l1, [15, 0], l2, [0, 15], 30, newId);
