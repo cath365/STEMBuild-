@@ -253,6 +253,7 @@
 .ws-sk-hatch.solid { fill: #94a3b855; stroke: none; pointer-events: none; }
 /* STRETCH: the crossing window (dashed green, as in AutoCAD). */
 .ws-sk-ghost rect.ws-sk-window { fill: #4ade8010; stroke: #4ade80; stroke-dasharray: 6 4; stroke-width: 1; pointer-events: none; }
+.ws-sk-fence polyline { fill: none; stroke: #f59e0b; stroke-dasharray: 5 3; stroke-width: 1.5; pointer-events: none; }
 /* Measuring (DI, AA): a cyan tape, never part of the drawing. */
 .ws-sk-measure polyline, .ws-sk-measure polygon { fill: #38bdf814; stroke: #38bdf8; stroke-width: 1.5; stroke-dasharray: 6 3; pointer-events: none; }
 .ws-sk-measure polyline { fill: none; }

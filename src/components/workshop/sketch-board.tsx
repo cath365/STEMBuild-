@@ -16,7 +16,7 @@ import { wid } from "@/lib/workshop/project";
 import { isHiddenShape, isLockedShape, layerOf } from "@/lib/workshop/sketch";
 import { textHost } from "@/lib/workshop/sketch";
 import { angleOf, applySketch, arcFromCentre, arcGeom, arcPoints, dist, edgeLengths, holeHasPlate, isFlat, outlinePolys, polyArea, resolveSketch, shapeLines, shapePolys, shapeProblem, snap, type Sketch, type SkKind, type SkPt, type SkShape } from "@/lib/workshop/sketch";
-import { areaClose, areaPick, arrayPathPick, breakPick, cancel, hatchPick, type HatchSet, chamferPick, COMMAND_OF, dimPick, drawing, editPick, EDITS, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, extendClick, textInput, trimClick, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
+import { areaClose, areaPick, arrayPathPick, breakPick, fencePoint, cancel, hatchPick, type HatchSet, chamferPick, COMMAND_OF, dimPick, drawing, editPick, EDITS, filletPick, finish, pickShape, platePick, pointInput, prompt, startInsert, startTool, extendClick, textInput, trimClick, type Board, type Draft, type Msg, type Special, type Step, type Tool } from "@/lib/workshop/sketch-commands";
 import { offsetShape } from "@/lib/workshop/offset";
 import type { ChamferSpec } from "@/lib/workshop/chamfer";
 import { POLAR_DEFAULT, POLAR_INCS, polarRayEnd, polarText, polarTrack, type PolarHit } from "@/lib/workshop/polar";
@@ -73,8 +73,8 @@ const TOOLS: { id: Tool; key: string; label: string; hint: string; hide?: true }
   { id: "scale", key: COMMAND_OF.scale, label: "Scale", hint: "Click the shapes, Enter, then the point that stays put and the factor (2 doubles). R: type a length you measured and the length it should be. Heights stay; placed parts keep their real size." },
   { id: "mirror", key: COMMAND_OF.mirror, label: "Mirror", hint: "Click the shapes, Enter, then two points of the mirror line (it can be any line, not only one that is drawn). Then Enter keeps the originals, or Y erases them. Draw half of a plate and mirror it. A placed part is a real board, so it cannot be mirrored." },
   { id: "stretch", key: COMMAND_OF.stretch, label: "Stretch", hint: "Make a shape longer or shorter without redrawing it: click two corners of a window round the corners or ends that should move, then a base point and where it goes (typed: @20,0 is 20 mm to the right). Points inside the window move, the rest stay put; a shape wholly inside moves. A circle moves when its centre is inside. A placed part is a real board: it moves whole when its lower-left corner is inside, and is never stretched." },
-  { id: "trim", key: COMMAND_OF.trim, label: "Trim", hint: "Click the piece to remove: it goes up to the nearest lines that cross it, shown in red before you click. Every shape shown cuts. Keeps going until Enter or Esc. A rectangle, circle or closed outline that is trimmed becomes a flat drawing line." },
-  { id: "extend", key: COMMAND_OF.extend, label: "Extend", hint: "Click a line, an arc or an open polyline near one end: that end grows to the nearest shape ahead of it, shown in green before you click. A line keeps its direction and an arc its circle. Keeps going until Enter or Esc." },
+  { id: "trim", key: COMMAND_OF.trim, label: "Trim", hint: "Click the piece to remove: it goes up to the nearest lines that cross it, shown in red before you click. Every shape shown cuts. Keeps going until Enter or Esc. A rectangle, circle or closed outline that is trimmed becomes a flat drawing line. Shift+click extends instead; F draws a fence that trims every piece it crosses; R erases a shape." },
+  { id: "extend", key: COMMAND_OF.extend, label: "Extend", hint: "Click a line, an arc or an open polyline near one end: that end grows to the nearest shape ahead of it, shown in green before you click. A line keeps its direction and an arc its circle. Keeps going until Enter or Esc. Shift+click trims instead; F draws a fence that extends every end it crosses." },
   { id: "break", key: COMMAND_OF.break, label: "Break", hint: "Take a gap out of a shape: click the shape where the gap starts, then click (or type) where it ends; the piece between is shown in red first. On a rectangle, circle or closed outline the gap runs from the first point onward round the outline, and the shape becomes a flat drawing line. Type @ as the second point to split a line in two with no gap. Keeps going until Enter or Esc." },
   { id: "join", key: COMMAND_OF.join, label: "Join", hint: "Make one shape of lines, arcs and open polylines whose ends meet: click them, then Enter. Or click one and Enter, and everything touching it end to end goes with it. When the ends go all the way round it is a closed outline: solid in 3D, or a hole inside another shape. Use it after Trim." },
   { id: "explode", key: COMMAND_OF.explode, label: "Explode", hint: "Turn a rectangle or polyline into its separate lines and arcs (rounded corners become exact arcs), so you can change one edge on its own. Click the shapes, then Enter. A solid or a hole becomes flat drawing lines; J joins them back into one outline." },
@@ -383,9 +383,12 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     // Break: the first click picks the nearest edge, exactly where clicked; the second point snaps.
     if (d?.kind === "break" && !d.target) { run(breakPick(b, trimPick(visibleSketch(b.sk), raw, 10 / k), raw)); return; }
     // Trim: the piece under the pointer, exactly where clicked.
-    if (d?.kind === "trim") { run(trimClick(b, raw, 10 / k, newId)); return; }
+    // Trim / extend with a fence (F): each click is a point of the fence (snapped like any point).
+    if ((d?.kind === "trim" || d?.kind === "extend") && d.fence) { run(fencePoint(b, p)); return; }
+    // Shift+click swaps: TRIM extends, EXTEND trims.
+    if (d?.kind === "trim") { run(trimClick(b, raw, 10 / k, newId, e.shiftKey)); return; }
     // Extend: the end nearest to the pointer.
-    if (d?.kind === "extend") { run(extendClick(b, raw, 10 / k)); return; }
+    if (d?.kind === "extend") { run(extendClick(b, raw, 10 / k, newId, e.shiftKey)); return; }
     // Edits: while picking, a click picks the shape under the pointer (or leaves it out again).
     if (d?.kind === "join") { run(editPick(b, (hitShape(raw, canJoin) ?? hitShape(raw))?.id)); return; }
     if (d && EDITS.includes(d.kind as never) && !d.chosen) { run(editPick(b, hitShape(raw)?.id)); return; }
@@ -403,7 +406,7 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
       setSk({ ...drag.before, grid: sk.grid, shapes: drag.before.shapes.map((s) => (moves(s) ? { ...s, pts: s.pts.map((q, i) => (drag.vertex < 0 || drag.vertex === i ? mv(q) : q)) } : s)) });
       return;
     }
-    if (tool === "select" || tool === "trim" || tool === "extend") { setCursor(raw); setSnapHit(null); setPolarHit(null); return; }
+    if (tool === "select" || ((tool === "trim" || tool === "extend") && !draft?.fence)) { setCursor(raw); setSnapHit(null); setPolarHit(null); return; }
     const at = snapAt(raw, draft?.pts.at(-1) ?? null);
     setCursor(at.p); setSnapHit(at.hit); setPolarHit(at.polar ?? null);
   };
@@ -549,6 +552,11 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
     </g>;
   };
   const draftEl = (() => {
+    if ((draft?.kind === "trim" || draft?.kind === "extend") && draft.fence && draft.pts.length) {
+      // The fence so far, on to the pointer: what it crosses is trimmed or extended on Enter.
+      const pts = cursor ? [...draft.pts, cursor] : draft.pts;
+      return <g className="ws-sk-ghost ws-sk-fence" data-testid="sk-fence"><polyline points={pts.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} /></g>;
+    }
     if ((draft?.kind === "fillet" || draft?.kind === "chamfer") && draft.target) {
       // The first of two lines, highlighted until the second is clicked.
       const first = sk.shapes.find((x) => x.id === draft.target);
@@ -603,12 +611,15 @@ export function SketchBoard({ part, onDone, onClose }: Props) {
         {"error" in r && dist(a, b) > 1e-6 ? <text x={bx + 12} y={by + 18} className="ws-sk-live">{r.error}</text> : null}
       </g>;
     }
-    if (draft?.kind === "extend" && cursor) {
+    // Shift swaps TRIM and EXTEND, so the preview swaps too. Nothing while a fence is drawn or R erases.
+    const swapped = shift && (draft?.kind === "trim" || draft?.kind === "extend");
+    if ((draft?.kind === "trim" || draft?.kind === "extend") && (draft.fence || draft.rm)) return null;
+    if (((draft?.kind === "extend" && !swapped) || (draft?.kind === "trim" && swapped)) && cursor) {
       // What a click here would add.
       const id = trimPick(sk, cursor, 10 / k, canExtend), r = id && editable(sk, sk.shapes.find((x) => x.id === id)!) ? extendAt(sk, id, cursor) : null;
       return r && "sketch" in r ? <polyline points={r.added.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} fill="none" stroke="#4ade80" strokeWidth={4} strokeLinecap="round" pointerEvents="none" data-testid="sk-extend-ghost" /> : null;
     }
-    if (draft?.kind === "trim" && cursor) {
+    if ((draft?.kind === "trim" || draft?.kind === "extend") && cursor) {
       // The piece a click would remove, in red.
       const id = trimPick(sk, cursor, 10 / k), r = id && editable(sk, sk.shapes.find((x) => x.id === id)!) ? trimAt(sk, id, cursor, () => "ghost") : null;
       return r && "sketch" in r ? <polyline points={r.removed.map((q) => toS(q).map((v) => v.toFixed(1)).join(",")).join(" ")} fill="none" stroke="#ff6b6b" strokeWidth={4} strokeLinecap="round" pointerEvents="none" data-testid="sk-trim-ghost" /> : null;

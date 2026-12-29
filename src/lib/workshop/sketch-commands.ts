@@ -15,6 +15,7 @@ import { canHatch, ellipsePoints, HATCH_NAME, hatchLines } from "./hatch";
 import { missingChars, textPoints } from "./font";
 import type { HatchPattern, SkHatch } from "./sketch";
 import { canExtend, extendAt } from "./extend";
+import { fenceExtend, fenceTrim } from "./fence";
 import { canJoin, joinShapes } from "./join";
 import { findPart, footprintShapes, PART_LIST, placeNote, type Mount } from "./footprints";
 import { canOffset, offsetShape } from "./offset";
@@ -61,11 +62,12 @@ export type Tool = "select" | SkKind | Special;
  * Text: the start point in `pts`, then `th` the height and `ang` the angle, then the words are typed.
  * Ellipse: the centre and the end of one axis in `pts`, then the other half-axis.
  * Hatch: `hatch` the pattern, spacing and angle to use.
+ * Trim and extend: `fence` after F (the fence's points in `pts`); `rm` after R in TRIM (the next click erases).
  * Stretch: the two corners of the window, then the base point, in `pts`. Break: `target` the shape and `pts` the first point.
  * Measuring (dist, area): the points so far in `pts`; `obj` after O (area: click a shape); `shown` the last thing
  * measured, drawn on the plan until the next one.
  */
-export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string; radius?: number; all?: true; parts?: string[]; sides?: number; flats?: true; ids?: string[]; chosen?: true; refAsk?: true; ref?: number; cham?: ChamferSpec; round?: true; upright?: true; grid?: [number, number]; dimT?: DimTarget; drive?: string; obj?: true; shown?: SkPt[]; th?: number; ang?: number; hatch?: HatchSet; through?: true; eraseSrc?: true; pathA?: true; align?: true } | null;
+export type Draft = { kind: SkKind | Special; pts: SkPt[]; centre?: true; part?: string; rot?: number; dist?: number; target?: string; radius?: number; all?: true; parts?: string[]; sides?: number; flats?: true; ids?: string[]; chosen?: true; refAsk?: true; ref?: number; cham?: ChamferSpec; round?: true; upright?: true; grid?: [number, number]; dimT?: DimTarget; drive?: string; obj?: true; shown?: SkPt[]; th?: number; ang?: number; hatch?: HatchSet; through?: true; eraseSrc?: true; pathA?: true; align?: true; fence?: true; rm?: true } | null;
 /** HATCH: what the next hatch will be. */
 export type HatchSet = Pick<SkHatch, "pattern" | "gap" | "ang">;
 export const HATCH_DEFAULT: HatchSet = { pattern: "lines", gap: 2, ang: 45 };
@@ -197,8 +199,13 @@ export function prompt(b: Board): string {
       return !d?.pts.length ? "Area, first corner: click or type x,y; or O, then click a shape for its exact area. Esc ends."
         : `Next corner: click or type it${d.pts.length >= 3 ? `; Enter (or a click on the first corner) measures the ${d.pts.length} corners` : ""}.`;
     case "zoom": return "Zoom: E (or Enter) shows the whole plan. Scroll to zoom in and out, right-drag to pan.";
-    case "trim": return "Trim: click the piece to remove. It goes up to the nearest lines that cross it (every shape shown cuts). Enter ends.";
-    case "extend": return "Extend: click a line, arc or open polyline near the end to extend. It grows to the nearest shape ahead. Enter ends.";
+    case "trim":
+      if (d?.rm) return "Erase: click the shape to erase (then you are back in TRIM).";
+      if (d?.fence) return d.pts.length < 2 ? `Fence: click (or type) ${d.pts.length ? "the next point" : "where it starts"}; every piece it crosses is trimmed.` : `Fence: click more points, or Enter to trim every piece it crosses (${d.pts.length} points).`;
+      return "Trim: click the piece to remove. It goes up to the nearest lines that cross it (every shape shown cuts). Shift+click extends instead. F: a fence across many pieces. R: erase a shape. Enter ends.";
+    case "extend":
+      if (d?.fence) return d.pts.length < 2 ? `Fence: click (or type) ${d.pts.length ? "the next point" : "where it starts"}; every line, arc and open polyline it crosses is extended at that end.` : `Fence: click more points, or Enter to extend everything it crosses (${d.pts.length} points).`;
+      return "Extend: click a line, arc or open polyline near the end to extend. It grows to the nearest shape ahead. Shift+click trims instead. F: a fence across many ends. Enter ends.";
     case "fillet":
       if (d?.radius === undefined) return `Fillet radius: type it (e.g. 3) and Enter${b.filletR !== undefined ? `; Enter on its own keeps ${b.filletR}` : ""}.`;
       if (d.target) return `Second line: click it on the part to keep (radius ${d.radius} mm; a parallel line gets a half circle). Shift+click: a sharp corner.${b.noTrim ? " No trim: the lines stay as they are." : ""}`;
@@ -452,8 +459,22 @@ function makeMirror(b: Board, d: NonNullable<Draft>, keep: boolean, newId: () =>
 }
 
 /** Trim: removes the piece at p (within `reach` mm of a shape's edge), one undo step; the tool stays on. */
-export function trimClick(b: Board, p: SkPt, reach: number, newId: () => string): Step {
+export function trimClick(b: Board, p: SkPt, reach: number, newId: () => string, shift = false): Step {
   if (b.tool !== "trim") return { board: b };
+  if (b.draft?.rm) return eraseHere(b, p, reach);
+  // Shift: extend instead (AutoCAD's Shift-select).
+  return shift ? extendHere(b, p, reach, "trim") : trimHere(b, p, reach, newId);
+}
+/** TRIM, R: the shape under p is erased; then back to trimming. */
+function eraseHere(b: Board, p: SkPt, reach: number): Step {
+  const id = trimPick(b.sk, p, reach);
+  if (!id) return err(b, "Nothing there: click right on the shape to erase.");
+  const s = b.sk.shapes.find((x) => x.id === id)!, why = lockedWhy(b.sk, s);
+  if (why) return err(b, why);
+  const n = withGroups(b.sk.shapes, [id]).size;
+  return { board: { ...b, sk: { ...b.sk, shapes: eraseShapes(b.sk.shapes, [id]) }, draft: { kind: "trim", pts: [] }, sel: b.sel === id ? null : b.sel }, msg: { kind: "info", text: `Erased ${plural(n, "shape")}. Back to trimming.` } };
+}
+function trimHere(b: Board, p: SkPt, reach: number, newId: () => string): Step {
   const id = trimPick(b.sk, p, reach);
   if (!id) return err(b, "Nothing there: click right on the piece to remove.");
   const why = lockedWhy(b.sk, b.sk.shapes.find((s) => s.id === id));
@@ -466,15 +487,36 @@ export function trimClick(b: Board, p: SkPt, reach: number, newId: () => string)
 }
 
 /** Extend: grows the end nearest to p (within `reach` mm of a shape), one undo step; the tool stays on. */
-export function extendClick(b: Board, p: SkPt, reach: number): Step {
+export function extendClick(b: Board, p: SkPt, reach: number, newId?: () => string, shift = false): Step {
   if (b.tool !== "extend") return { board: b };
+  // Shift: trim instead (AutoCAD's Shift-select).
+  return shift && newId ? trimHere(b, p, reach, newId) : extendHere(b, p, reach, "extend");
+}
+function extendHere(b: Board, p: SkPt, reach: number, last: "trim" | "extend"): Step {
   const id = trimPick(b.sk, p, reach, canExtend);
   if (!id) return err(b, "Nothing there: click right on a line, an arc or an open polyline, near the end to extend.");
   const why = lockedWhy(b.sk, b.sk.shapes.find((s) => s.id === id));
   if (why) return err(b, why);
   const r = extendAt(b.sk, id, p);
   if ("error" in r) return err(b, r.error);
-  return { board: { ...b, sk: r.sketch, last: "extend" }, keepLayers: true, msg: { kind: "info", text: `Extended by ${r3(r.by)} mm.` } };
+  return { board: { ...b, sk: r.sketch, last }, keepLayers: true, msg: { kind: "info", text: `Extended by ${r3(r.by)} mm.` } };
+}
+
+/** TRIM / EXTEND, F: a point of the fence (clicked or typed). */
+export function fencePoint(b: Board, p: SkPt): Step {
+  const d = b.draft;
+  if ((d?.kind !== "trim" && d?.kind !== "extend") || !d.fence) return { board: b };
+  if (d.pts.length && dist(d.pts[d.pts.length - 1], p) < 1e-6) return err(b, "That is the point before: click somewhere else, or Enter.");
+  return { board: { ...b, draft: { ...d, pts: [...d.pts, p] } } };
+}
+/** TRIM / EXTEND, Enter on a fence: everything it crosses is trimmed or extended, as one undo step. */
+function fenceApply(b: Board, d: NonNullable<Draft>, newId: () => string): Step {
+  const trim = d.kind === "trim", r = trim ? fenceTrim(b.sk, d.pts, newId) : fenceExtend(b.sk, d.pts);
+  const back: Board = { ...b, draft: { kind: d.kind, pts: [] } };
+  if ("error" in r) return err(back, r.error);
+  const skipped = r.skipped ? ` ${plural(r.skipped, "shape")} it crosses could not be ${trim ? "trimmed" : "extended"} (nothing to ${trim ? "trim" : "extend"} to).` : "";
+  const text = `${trim ? "Trimmed" : "Extended"} ${plural(r.done, trim ? "piece" : "shape")} along the fence.${skipped}${r.opened ? " A closed shape is open now: a flat drawing line, no longer solid or a hole." : ""} U undoes it.`;
+  return { board: { ...back, sk: r.sketch, last: d.kind as Special }, keepLayers: true, msg: { kind: r.opened || r.skipped ? "warn" : "info", text } };
 }
 
 /** Array: typed text: how many, then the spacing; or, round a centre, the centre and then how many. */
@@ -994,6 +1036,8 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
     if (d?.kind === "polygon" && !d.sides) return { board: { ...b, draft: { ...d, sides: b.polyN ?? 6 } } };
     if (d?.kind === "mirror" && d.pts.length > 1) return makeMirror(b, d, true, newId);
     if (d && isEdit(d.kind)) return !d.chosen ? applyEdit(b, d) : cancel(b);
+    // Trim / extend: Enter on a fence applies it (a fence of one point is dropped); otherwise Enter ends.
+    if ((d?.kind === "trim" || d?.kind === "extend") && (d.fence || d.rm)) return d.fence && d.pts.length >= 2 ? fenceApply(b, d, newId) : { board: { ...b, draft: { kind: d.kind, pts: [] } } };
     if (d?.kind === "trim" || d?.kind === "extend") return cancel(b);
     if (d?.kind === "layer") return cancel(b);
     if (d?.kind === "dist" || d?.kind === "stretch") return cancel(b);
@@ -1041,6 +1085,9 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
       const noTrim = b.noTrim ? undefined : true as const;
       return { board: { ...b, noTrim }, msg: { kind: "info", text: noTrim ? "No trim: between two lines, the arc or cut is added and the lines stay as they are." : "Trim: between two lines, the lines are trimmed (or extended) to the arc or cut." } };
     }
+    // Trim and extend: F draws a fence across many pieces; R (TRIM) erases a shape without leaving TRIM.
+    if ((d?.kind === "trim" || d?.kind === "extend") && !d.fence && (word === "F" || word === "FENCE")) return { board: { ...b, draft: { kind: d.kind, pts: [], fence: true } } };
+    if (d?.kind === "trim" && !d.fence && (word === "R" || word === "ERASE")) return { board: { ...b, draft: { kind: "trim", pts: [], rm: true } } };
     // Chamfer: A (angle) is typed as a length and an angle.
     if (d?.kind === "chamfer" && !d.target && (word === "A" || word === "ANGLE")) return { board: b, msg: { kind: "info", text: "Chamfer by length and angle: type the length along the first line and the angle of the cut to it, e.g. 2<30, and Enter." } };
     // Chamfer: P (or ALL) cuts every corner of the next shape clicked.
@@ -1086,6 +1133,10 @@ export function textInput(b: Board, text: string, cursor: SkPt | null, def: Defa
   }
   if (b.tool === "select") return err(b, `"${t}" is not a command. Type L, PL, REC, C, A, POL, DIM, WALL, I, O, F, CHA, PLATE, M, CO, AR, RO, SC, MI, S, TR, EX, BR, J, X, E, DI or AA first.`);
   if (d && isEdit(d.kind)) return editText(b, d, t, cursor, newId);
+  if ((d?.kind === "trim" || d?.kind === "extend") && d.fence) {
+    const at = parsePoint(t, d.pts.at(-1) ?? null, cursor);
+    return "error" in at ? err(b, at.error) : fencePoint(b, at.pt);
+  }
   if (d?.kind === "trim") {
     const at = parsePoint(t, null, null);
     return "error" in at ? err(b, "Click the piece to remove, or type a point on it as x,y.") : trimClick(b, at.pt, TYPED_REACH, newId);
